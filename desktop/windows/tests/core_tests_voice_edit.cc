@@ -1357,7 +1357,9 @@ void TestVoiceEditCoordinatorCaretMove() {
     harness.field().sel_len = 0;
     harness.ops().clear();
     assert(harness.RunCommand("删除", 172));
-    assert((harness.ops() == std::vector<std::string>{"move", "backspace"}));
+    // P1c 锚 anchor_end=4 = 字段末尾：Fake 的 MoveCaretTo(4) 按 >= doc.size()
+    // 记为 "end"（等价光标移动 op），随后退格 1 次删「界」。
+    assert((harness.ops() == std::vector<std::string>{"end", "backspace"}));
     assert(harness.field().doc == L"你好世");
     assert(harness.input().sent_key_combos.size() == 1);
 
@@ -1378,7 +1380,8 @@ void TestVoiceEditCoordinatorCaretMove() {
     h2.editor().move_fails = false;
     h2.ops().clear();
     assert(h2.RunCommand("删除", 175));
-    assert((h2.ops() == std::vector<std::string>{"move", "backspace"}));
+    // 同上：move 目标 = 字段末尾，Fake 记为 "end"。
+    assert((h2.ops() == std::vector<std::string>{"end", "backspace"}));
     assert(h2.field().doc == L"你好世");
 }
 
@@ -1472,11 +1475,16 @@ void TestTargetedCoordinatorFinalVerifyFailsInvalidates() {
     assert(harness.RunCommand("删除刚才的北京", 162));
     assert(harness.ui().timed_messages.back() ==
            TargetedToast(Tr(StringId::kVoiceTargetedUnconfirmed, harness.language()).c_str()));
-    // 记录已失效：再发 targeted 命令 → 没有可删除的语音输入。
+    // 记录已失效：再发 targeted 命令 → 域解析落整框（批次 2）→ 目标不在字段 →
+    // notFound（批次 1 为 no_injection——field_scope 下的有意变化，对齐 macOS
+    // CoordinatorFsmTests 同场景）。
     harness.input().swallow_backspace = false;
+    harness.field().doc = L"完全无关的新文本";
+    harness.field().sel_start = 7;
+    harness.field().sel_len = 0;
     assert(harness.RunCommand("删除刚才的北京", 163));
     assert(harness.ui().timed_messages.back() ==
-           TargetedToast(Tr(StringId::kVoiceEditNoTarget, harness.language()).c_str()));
+           TargetedToast(Tr(StringId::kVoiceTargetedNotFound, harness.language()).c_str()));
 }
 
 // verify_mode=off 且 UIA 不可读：targeted 恒 verified → 拒绝（严禁盲改）。
