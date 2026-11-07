@@ -336,6 +336,13 @@ void Win32App::ShowSettings() {
         RebuildTooltip();
         LogLine("Settings saved");
     };
+    // 「活跃度…」按钮与热词碟数据源（回调为空时按钮点击被吞、碟恒显空态，
+    // 见 settings_dialog.cc kIdHotwordActivity 与 RefreshHotwordTray 的判空兜底）。
+    settings_dialog_->on_open_hotword_activity = [this]() { ShowHotwordActivityDialog(); };
+    settings_dialog_->on_get_hotword_tray = [this]() {
+        return coordinator_ ? coordinator_->TakeHotwordTraySnapshot()
+                            : std::vector<HotwordTrayEntry>{};
+    };
     settings_dialog_->Show();
 }
 
