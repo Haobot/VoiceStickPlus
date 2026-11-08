@@ -1,5 +1,6 @@
 #include "xiaomi_keymap_hook.h"
 
+#include "key_spec.h"
 #include "log.h"
 #include "xiaomi_buttons.h"
 
@@ -162,6 +163,11 @@ void XiaomiKeymapHook::InjectVks(const std::vector<UINT>& vks, bool down) {
         inputs[i].ki.wScan =
             static_cast<WORD>(MapVirtualKeyW(vks[i], MAPVK_VK_TO_VSC));
         inputs[i].ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+        // 扩展键（方向键/Home/End 等）缺标志会被解释为小键盘数字（NumLock
+        // 开）/导航键（关），见 F5 反馈。
+        if (IsExtendedKeyVk(vks[i])) {
+            inputs[i].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        }
         inputs[i].ki.dwExtraInfo = kInjectExtraInfo;
     }
     if (SendInput(static_cast<UINT>(inputs.size()), inputs.data(),
@@ -254,6 +260,10 @@ LRESULT CALLBACK XiaomiKeymapHook::DispatchWndProc(HWND hwnd, UINT msg,
             self->OnBreakMessage(static_cast<int>(w_param), l_param != 0);
             return 0;
         }
+        if (msg == kMsgMakeEvidence) {
+            self->OnMakeMessage(static_cast<int>(w_param), l_param != 0);
+            return 0;
+        }
         if (msg == kMsgTapEdge) {
             self->OnTapEdge(static_cast<int>(w_param), l_param != 0);
             return 0;
@@ -314,6 +324,18 @@ void XiaomiKeymapHook::OnBreakMessage(int button_index, bool from_remote) {
         KillTimer(dispatch_hwnd_, kPendingTimerId);
         pending_timer_on_ = false;
     }
+}
+
+void XiaomiKeymapHook::OnMakeMessage(int button_index, bool from_remote) {
+    if (button_index < 0 ||
+        button_index >= static_cast<int>(kXiaomiMappableButtons.size())) {
+        return;
+    }
+    const auto button = kXiaomiMappableButtons[button_index];
+    // 仅直通中的遥控器长按有动作（回撤漏出）；其余在 interceptor 内忽略。
+    auto action = interceptor_.OnMakeEvidence(button, from_remote);
+    if (!action.has_value()) return;
+    ApplyAction(*action, "make-remote-withdraw", button);
 }
 
 void XiaomiKeymapHook::OnPendingTimer() {
@@ -527,9 +549,12 @@ void XiaomiKeymapHook::RawInputThreadMain() {
             const auto* raw =
                 reinterpret_cast<const RAWINPUT*>(buffer.data());
             if (raw->header.dwType != kRimTypeKeyboard) continue;
-            // 松开沿 = 设备归属证据（按下沿被吞的键不投递，松开沿随放行的
-            // keyup 正常到达，带 hDevice）。转主线程完成归属判定注入。
-            if ((raw->data.keyboard.Flags & RI_KEY_BREAK) == 0) continue;
+            // BREAK（松开沿）= 归属证据：按下沿被吞的键不投递，松开沿随
+            // 放行的 keyup 到达，带 hDevice。MAKE（按下沿）= 仅放行的键
+            // 产生（F4：repeat 直通中的遥控器长按回撤判定用）。两沿转主
+            // 线程完成归属判定。
+            const bool is_break =
+                (raw->data.keyboard.Flags & RI_KEY_BREAK) != 0;
             const auto button = XiaomiButtonFromVkScan(raw->data.keyboard.VKey,
                                                        raw->data.keyboard.MakeCode);
             if (!button.has_value()) continue;
@@ -537,7 +562,8 @@ void XiaomiKeymapHook::RawInputThreadMain() {
             if (idx < 0) continue;
             const bool from_remote = is_xiaomi_device(raw->header.hDevice);
             if (dispatch_hwnd_) {
-                PostMessageW(dispatch_hwnd_, kMsgBreakEvidence,
+                PostMessageW(dispatch_hwnd_,
+                             is_break ? kMsgBreakEvidence : kMsgMakeEvidence,
                              static_cast<WPARAM>(idx),
                              static_cast<LPARAM>(from_remote ? 1 : 0));
             }

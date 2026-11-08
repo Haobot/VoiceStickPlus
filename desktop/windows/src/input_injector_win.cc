@@ -129,6 +129,12 @@ void InputInjectorWin::SendKey(WORD virtual_key, bool key_down, DWORD flags) {
     INPUT input{};
     input.type = INPUT_KEYBOARD;
     input.ki.wVk = virtual_key;
+    // wScan 补齐（仅 wVk 时第三方输入法不响应，见 wechat_input_method_hotkey.cc）；
+    // 扩展键（方向键/Home/End 等）须带 KEYEVENTF_EXTENDEDKEY，否则被解释为
+    // 小键盘数字/导航键（F5）。
+    input.ki.wScan =
+        static_cast<WORD>(MapVirtualKeyW(virtual_key, MAPVK_VK_TO_VSC));
+    if (IsExtendedKeyVk(virtual_key)) flags |= KEYEVENTF_EXTENDEDKEY;
     input.ki.dwFlags = flags | (key_down ? 0 : KEYEVENTF_KEYUP);
     SendInput(1, &input, sizeof(INPUT));
 }
@@ -168,15 +174,9 @@ void InputInjectorWin::SendKeyCombo(const KeySpec& spec) {
     for (UINT mod : spec.modifiers) {
         SendKey(static_cast<WORD>(mod), true);
     }
-    // 主键带 scan code：仅 wVk 时第三方输入法不响应（见 wechat_input_method_hotkey.cc）。
-    const WORD scan = static_cast<WORD>(MapVirtualKeyW(spec.vk, MAPVK_VK_TO_VSC));
-    INPUT input{};
-    input.type = INPUT_KEYBOARD;
-    input.ki.wVk = static_cast<WORD>(spec.vk);
-    input.ki.wScan = scan;
-    SendInput(1, &input, sizeof(INPUT));
-    input.ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(1, &input, sizeof(INPUT));
+    // 主键 down/up 走 SendKey：扩展键标志与 wScan 由其统一处理。
+    SendKey(static_cast<WORD>(spec.vk), true);
+    SendKey(static_cast<WORD>(spec.vk), false);
     // 修饰键逆序释放。
     for (auto it = spec.modifiers.rbegin(); it != spec.modifiers.rend(); ++it) {
         SendKey(static_cast<WORD>(*it), false);

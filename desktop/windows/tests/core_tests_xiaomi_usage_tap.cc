@@ -516,13 +516,21 @@ void TestXiaomiKeymapInterceptor() {
         assert(local.HasPending());
         assert(local.PendingAwaitingBreak().empty());      // 尚未松开
     }
-    // pending 中自动重复 keydown：吞，不注入、不新建 pending。
+    // pending 中 OS auto-repeat keydown：放行并进入直通态（F4 修复
+    // 2026-11-08：repeat 由驱动层对真实按住状态产生，合成键不触发 OS 连发，
+    // 恢复物理键盘长按连发的唯一途径是放行真实 repeat 流；遥控器长按若也
+    // 产生 repeat，由 MAKE 沿设备判定回撤，见 OnMakeEvidence）。
     {
         XiaomiKeymapInterceptor local;
         local.OnKeyDown("home", VK_HOME, 0x71, kNow, key_map);
         const auto repeat = local.OnKeyDown("home", VK_HOME, 0x71, kNow + 200,
                                             key_map);
-        assert(repeat.swallow && repeat.inject.empty());
+        assert(!repeat.swallow && repeat.inject.empty());
+        assert(local.HasPending());  // pending 保留，松手后 BREAK 判定防重
+        // 直通态：后续 repeat 持续放行（OS 原生节拍）。
+        const auto repeat2 = local.OnKeyDown("home", VK_HOME, 0x71,
+                                             kNow + 233, key_map);
+        assert(!repeat2.swallow);
     }
     // keyup：pending 中放行（让 BREAK 沿投递提供设备证据），标记待判定。
     {
@@ -640,6 +648,97 @@ void TestXiaomiKeymapInterceptor() {
         const auto after = local.OnKeyDown("home", VK_HOME, 0x71, kNow + 10,
                                            key_map);
         assert(after.swallow);                               // 重新走 pending
+    }
+
+    // ---- F4 修复（2026-11-08）：恒等映射放行 / repeat 直通 / 遥控器回撤 ----
+
+    // 恒等映射（无修饰键且目标 VK == 原生翻译 VK）：放行不吞——原生翻译即
+    // 映射语义（扩展键标志/OS 长按连发/组合键全原生正确），拦截无收益且
+    // 误吞物理键盘同名键（F4 主诉）。
+    {
+        XiaomiKeymapInterceptor local;
+        const std::map<std::string, std::string> identity{
+            {"up", "up"}, {"ok", "enter"}};
+        const auto a = local.OnKeyDown("up", VK_UP, 0x48, kNow, identity);
+        assert(!a.swallow && a.inject.empty() && !local.HasPending());
+        const auto b = local.OnKeyDown("ok", VK_RETURN, 0x1C, kNow, identity);
+        assert(!b.swallow && !local.HasPending());
+        const auto up = local.OnKeyUp("up", kNow + 50, identity);
+        assert(!up.swallow && up.inject.empty());
+    }
+    // 带修饰键的同 VK 映射不放行（放行会漏出无修饰的原生键）：仍拦截。
+    {
+        XiaomiKeymapInterceptor local;
+        const std::map<std::string, std::string> combo{{"up", "ctrl+up"}};
+        const auto a = local.OnKeyDown("up", VK_UP, 0x48, kNow, combo);
+        assert(a.swallow && local.HasPending());
+    }
+    // repeat 直通态松手：BREAK 物理判定不再补偿（repeat 放行后系统已有
+    // 完整 down…up 流，补偿会多触发一次）——返回空动作仅清 pending。
+    {
+        XiaomiKeymapInterceptor local;
+        local.OnKeyDown("home", VK_HOME, 0x71, kNow, key_map);
+        local.OnKeyDown("home", VK_HOME, 0x71, kNow + 500, key_map);
+        local.OnKeyUp("home", kNow + 800, key_map);
+        const auto physical = local.OnBreakEvidence("home", kNow + 803, false,
+                                                    key_map);
+        assert(physical.has_value());
+        assert(physical->inject.empty() && physical->inject_up.empty());
+        assert(!local.HasPending());
+    }
+    // 直通态松手后 BREAK 丢失（兜底超时）：同样不补偿。
+    {
+        XiaomiKeymapInterceptor local;
+        local.OnKeyDown("home", VK_HOME, 0x71, kNow, key_map);
+        local.OnKeyDown("home", VK_HOME, 0x71, kNow + 500, key_map);
+        local.OnKeyUp("home", kNow + 800, key_map);
+        const auto bail = local.OnPendingTimeout(
+            "home",
+            kNow + 800 + XiaomiKeymapInterceptor::kBreakEvidenceWindowMs + 1);
+        assert(bail.has_value());
+        assert(bail->inject.empty() && bail->inject_up.empty());
+        assert(!local.HasPending());
+    }
+    // 遥控器长按产生 repeat（若发生）：放行后 MAKE 沿判定遥控器 → 注入
+    // 原生 up 终止漏出 + 转回撤态（后续 repeat 继续吞）；松手 BREAK 判定
+    // 仍注入映射。
+    {
+        XiaomiKeymapInterceptor local;
+        local.OnKeyDown("home", VK_HOME, 0x71, kNow, key_map);
+        local.OnKeyDown("home", VK_HOME, 0x71, kNow + 500, key_map);
+        const auto withdraw = local.OnMakeEvidence("home", true);
+        assert(withdraw.has_value());
+        assert(withdraw->inject.empty());
+        assert((withdraw->inject_up == std::vector<UINT>{VK_HOME}));
+        const auto repeat3 = local.OnKeyDown("home", VK_HOME, 0x71, kNow + 533,
+                                             key_map);
+        assert(repeat3.swallow);                             // 回撤后继续吞
+        local.OnKeyUp("home", kNow + 900, key_map);
+        const auto remote = local.OnBreakEvidence("home", kNow + 903, true,
+                                                  key_map);
+        assert(remote.has_value() && remote->swallow);
+        assert((remote->inject ==
+                std::vector<UINT>{VK_CONTROL, VK_SHIFT, 'V'}));
+        assert(!local.HasPending());
+    }
+    // 物理键的 MAKE 沿（直通中）：无动作，直通保持。
+    {
+        XiaomiKeymapInterceptor local;
+        local.OnKeyDown("home", VK_HOME, 0x71, kNow, key_map);
+        local.OnKeyDown("home", VK_HOME, 0x71, kNow + 500, key_map);
+        assert(!local.OnMakeEvidence("home", false).has_value());
+        const auto repeat2 = local.OnKeyDown("home", VK_HOME, 0x71, kNow + 533,
+                                             key_map);
+        assert(!repeat2.swallow);                            // 直通保持
+        local.OnKeyUp("home", kNow + 800, key_map);
+        const auto physical = local.OnBreakEvidence("home", kNow + 803, false,
+                                                    key_map);
+        assert(physical.has_value() && physical->inject.empty());
+    }
+    // 无 pending 的 MAKE 沿（恒等放行键/普通按键）：忽略。
+    {
+        XiaomiKeymapInterceptor local;
+        assert(!local.OnMakeEvidence("home", true).has_value());
     }
 
 }

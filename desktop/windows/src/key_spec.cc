@@ -176,4 +176,54 @@ KeySpec MakeKeySpecFromVk(const std::vector<UINT>& modifiers, UINT vk) {
     return spec;
 }
 
+// 扩展键静态集合（微软扩展扫描码语义，LLKHF_EXTENDED 同口径）。不用
+// MapVirtualKeyW(MAPVK_VK_TO_VSC_EX) 判定：实测（Win11 26300，2026-11-08）
+// 对方向键返回不带 0x0100 高位，文档语义落空。消费页键（音量/媒体/浏览器）
+// 真实设备扫描码均为 0xE0 前缀，同按扩展处理；VK_NUMLOCK 存在 0x45/0xE045
+// 歧义，保守按非扩展（注入场景罕见）。
+bool IsExtendedKeyVk(UINT vk) {
+    switch (vk) {
+        case VK_UP:
+        case VK_DOWN:
+        case VK_LEFT:
+        case VK_RIGHT:
+        case VK_HOME:
+        case VK_END:
+        case VK_PRIOR:
+        case VK_NEXT:
+        case VK_INSERT:
+        case VK_DELETE:
+        case VK_RMENU:
+        case VK_RCONTROL:
+        case VK_RWIN:
+        case VK_APPS:
+        case VK_DIVIDE:
+        case VK_SNAPSHOT:
+        case VK_CANCEL:
+        case VK_VOLUME_UP:
+        case VK_VOLUME_DOWN:
+        case VK_VOLUME_MUTE:
+        case VK_MEDIA_NEXT_TRACK:
+        case VK_MEDIA_PREV_TRACK:
+        case VK_MEDIA_STOP:
+        case VK_MEDIA_PLAY_PAUSE:
+        case VK_BROWSER_BACK:
+        case VK_BROWSER_FORWARD:
+        case VK_BROWSER_REFRESH:
+        case VK_BROWSER_STOP:
+        case VK_BROWSER_SEARCH:
+        case VK_BROWSER_FAVORITES:
+        case VK_BROWSER_HOME:
+        case VK_LAUNCH_MAIL:
+        case VK_LAUNCH_MEDIA_SELECT:
+        case VK_LAUNCH_APP1:
+        case VK_LAUNCH_APP2:
+        case VK_PLAY:
+        case VK_ZOOM:
+            return true;
+        default:
+            return false;
+    }
+}
+
 } // namespace voicestick

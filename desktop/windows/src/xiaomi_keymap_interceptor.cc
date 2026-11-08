@@ -154,17 +154,30 @@ XiaomiKeymapHookAction XiaomiKeymapInterceptor::OnKeyDown(
     std::string_view button, UINT vk, UINT scan_code, std::int64_t /*now_ms*/,
     const std::map<std::string, std::string>& key_map) {
     XiaomiKeymapHookAction action;
-    if (!XiaomiMappedSpec(button, key_map).has_value()) return action;
-    // 按住中的自动重复：持续吞（pending 未消费前不新建）。
-    if (FindPending(button) != pendings_.end()) {
+    const auto spec = XiaomiMappedSpec(button, key_map);
+    if (!spec.has_value()) return action;
+    // 恒等映射放行（F4 修复 2026-11-08）：无修饰键且目标 VK == 原生翻译 VK
+    // 时，系统原生翻译即映射语义（扩展键标志/OS 长按连发/组合键全原生正确），
+    // 拦截无收益且误吞物理键盘同名键。
+    if (spec->modifiers.empty() && spec->vk == vk) return action;
+    const auto pending = FindPending(button);
+    if (pending != pendings_.end()) {
+        // 按住中的 OS auto-repeat：放行进入直通态（F4——合成键不触发 OS
+        // 连发，恢复物理键盘长按连发只能放行真实 repeat 流；遥控器长按若
+        // 也产生 repeat，由 MAKE 沿设备判定回撤，见 OnMakeEvidence）。
+        if (pending->repeat_state != Pending::RepeatState::kWithdrawn) {
+            pending->repeat_state = Pending::RepeatState::kPassthrough;
+            return action;  // 默认放行
+        }
+        // 回撤态（遥控器长按已回收）：后续 repeat 继续吞。
         action.swallow = true;
         return action;
     }
-    Pending pending;
-    pending.button = std::string(button);
-    pending.vk = vk;
-    pending.scan = scan_code;
-    pendings_.push_back(std::move(pending));
+    Pending pending_new;
+    pending_new.button = std::string(button);
+    pending_new.vk = vk;
+    pending_new.scan = scan_code;
+    pendings_.push_back(std::move(pending_new));
     action.swallow = true;
     return action;
 }
@@ -188,6 +201,7 @@ std::optional<XiaomiKeymapHookAction> XiaomiKeymapInterceptor::OnBreakEvidence(
     if (pending == pendings_.end()) return std::nullopt;
     if (pending->released_ms == 0) return std::nullopt;  // 按住中/未放行
     const UINT vk = pending->vk;
+    const auto repeat_state = pending->repeat_state;
     ConsumePending(pending);
     XiaomiKeymapHookAction action;
     if (from_remote) {
@@ -198,10 +212,32 @@ std::optional<XiaomiKeymapHookAction> XiaomiKeymapInterceptor::OnBreakEvidence(
         action.inject_up = XiaomiKeymapInjectUpVks(*spec);
         return action;
     }
-    // 物理键盘同名键：补偿注入原键 down+up 对（功能无损，延迟到松手）。
+    // repeat 直通过（F4）：repeat 流已放行，系统已有完整 down…up 流，补偿
+    // 会多触发一次——返回空动作仅表示 pending 已清。
+    if (repeat_state == Pending::RepeatState::kPassthrough) return action;
+    // 物理键盘同名键（快速单击，无 repeat）：补偿注入原键 down+up 对
+    //（功能无损，延迟到松手）。
     action.swallow = true;
     action.inject.push_back(vk);
     action.inject_up.push_back(vk);
+    return action;
+}
+
+std::optional<XiaomiKeymapHookAction> XiaomiKeymapInterceptor::OnMakeEvidence(
+    std::string_view button, bool from_remote) {
+    const auto pending = FindPending(button);
+    // 仅直通态（repeat 已放行、原生 down 在系统内）需要设备判定。
+    if (pending == pendings_.end() ||
+        pending->repeat_state != Pending::RepeatState::kPassthrough) {
+        return std::nullopt;
+    }
+    if (!from_remote) return std::nullopt;  // 物理键盘：直通继续
+    // 遥控器长按漏出回收（F4）：注入原生 up 终止漏出的 down，转回撤态
+    //（后续 repeat 继续吞，松手后 BREAK 判定仍注入映射）。
+    pending->repeat_state = Pending::RepeatState::kWithdrawn;
+    XiaomiKeymapHookAction action;
+    action.swallow = true;
+    action.inject_up.push_back(pending->vk);
     return action;
 }
 
@@ -215,9 +251,12 @@ std::optional<XiaomiKeymapHookAction> XiaomiKeymapInterceptor::OnPendingTimeout(
     }
     // BREAK 异常丢失（正常 ~3ms 到达）：按物理键盘保守补偿。
     const UINT vk = pending->vk;
+    const auto repeat_state = pending->repeat_state;
     ConsumePending(pending);
     XiaomiKeymapHookAction action;
     action.swallow = true;
+    // repeat 直通过（F4）：系统已有完整流，不补偿。
+    if (repeat_state == Pending::RepeatState::kPassthrough) return action;
     action.inject.push_back(vk);
     action.inject_up.push_back(vk);
     return action;

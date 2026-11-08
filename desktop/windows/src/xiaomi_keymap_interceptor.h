@@ -103,10 +103,10 @@ private:
 
 // 消费端决策状态机（纯逻辑，时钟与佐证时刻由外部注入，可单测）。
 //
-// 归属佐证模型（keyup 后置决策版，2026-09-07 三次迭代定案）：LL 钩子是 RIT
-// 同步调用的，被钩子吞掉的按键不进系统翻译流——本次的 MAKE/BREAK raw 均不
-// 投递，按键时刻在用户态拿不到任何设备证据，先验判定（信用热快注入）必然
-// 存在物理键误映射率（真机：物理 Home 被删字）。因此决策整体后置：
+// 归属佐证模型（keyup 后置决策版，2026-09-07 三次迭代定案；2026-11-08 F4
+// 迭代补 repeat 直通）：LL 钩子是 RIT 同步调用的，被钩子吞掉的按键不进系统
+// 翻译流——本次的 MAKE/BREAK raw 均不投递，按键时刻在用户态拿不到任何设备
+// 证据。因此决策整体后置：
 //   - keydown：吞（零副作用，钩子零等待），登记 pending，不注入；
 //   - keyup：放行（孤立 up 无害），让 BREAK 沿随放行投递——BREAK raw 的
 //     hDevice 是可靠的设备证据；
@@ -114,7 +114,15 @@ private:
 //     补偿注入原键 down+up 对（功能无损，反馈延迟到松手）；
 //   - 兜底定时器：keyup 后 kBreakEvidenceWindowMs 内无 BREAK（异常丢失）
 //     → 按物理键盘补偿。
-// 按住连删退化为单击多次（每次 keyup 判定注入一对），属该模型的已知取舍。
+//
+// F4 修复（2026-11-08）补两条放行通道，恢复物理键盘原生体验：
+//   - 恒等映射放行：无修饰键且目标 VK == 原生翻译 VK 时 keydown 直接放行
+//     （原生翻译即映射语义，不登记 pending）；
+//   - repeat 直通：按住期间 OS auto-repeat keydown 到达即放行（驱动层对
+//     真实按住状态产生，合成键不触发 OS 连发，放行是恢复长按连发的唯一
+//     途径），并标记直通态——松手后 BREAK 判定不再补偿（系统已有完整流）。
+//     放行的 repeat 产生 MAKE raw，判定为遥控器长按时注入原生 up 终止
+//     漏出（OnMakeEvidence 回撤），后续 repeat 转回撤态继续吞。
 class XiaomiKeymapInterceptor {
 public:
     // LL keydown。有映射的候选键一律吞 + 登记 pending（vk/scan 存入供物理
@@ -133,6 +141,11 @@ public:
     std::optional<XiaomiKeymapHookAction> OnBreakEvidence(
         std::string_view button, std::int64_t now_ms, bool from_remote,
         const std::map<std::string, std::string>& key_map);
+    // MAKE 沿设备佐证（F4 repeat 直通路径，raw 线程转主线程调用）：直通中
+    // （repeat 已放行）的键若判定为遥控器，注入原生 up 终止漏出并转回撤态。
+    // 无 pending / 非直通态 / 物理键盘均返回 nullopt（直通继续）。
+    std::optional<XiaomiKeymapHookAction> OnMakeEvidence(
+        std::string_view button, bool from_remote);
     // 兜底超时（主线程 WM_TIMER 调用）：keyup 已放行但 kBreakEvidenceWindowMs
     // 内无 BREAK 佐证 → 按物理键盘补偿原键 down+up 对。无过期 pending 返回
     // nullopt。
@@ -158,6 +171,13 @@ private:
         UINT vk = 0;
         UINT scan = 0;
         std::int64_t released_ms = 0;  // 0 = 尚未松开（按住中）
+        // F4 repeat 直通态（2026-11-08）：pending 中收到 OS auto-repeat
+        // keydown 即放行（kPassthrough）——合成键不触发 OS 连发，恢复物理
+        // 键盘长按连发只能放行真实 repeat 流；放行的 repeat 产生 MAKE raw，
+        // 判定为遥控器（长按）时注入原生 up 终止漏出并转 kWithdrawn（后续
+        // repeat 继续吞，松手后 BREAK 判定仍注入映射）。
+        enum class RepeatState { kNone, kPassthrough, kWithdrawn };
+        RepeatState repeat_state = RepeatState::kNone;
     };
 
     std::vector<Pending>::iterator FindPending(std::string_view button);
