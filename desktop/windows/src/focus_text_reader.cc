@@ -65,6 +65,35 @@ std::string Utf8FromUtf16(std::wstring_view text) {
     return out;
 }
 
+// 焦点元素描述（失败诊断日志用）：ClassName/Name(截 16 字符)/PID。微信冷态
+//（MMUI a11y 树未激活，2026-11-04 实锤）与焦点漂移的判据——看拿到的是哪个元素。
+std::string DescribeElement(IUIAutomationElement* element) {
+    if (element == nullptr) return "element=null";
+    std::string out;
+    BSTR cls = nullptr;
+    if (SUCCEEDED(element->get_CurrentClassName(&cls)) && cls != nullptr) {
+        out += "class='";
+        out += Utf8FromUtf16(std::wstring_view(cls, SysStringLen(cls)));
+        out += "' ";
+        SysFreeString(cls);
+    }
+    BSTR name = nullptr;
+    if (SUCCEEDED(element->get_CurrentName(&name)) && name != nullptr) {
+        const UINT len = SysStringLen(name);
+        out += "name='";
+        out += Utf8FromUtf16(std::wstring_view(
+            name, len > 16 ? 16 : len));  // 只留前缀足够定位元素
+        out += "' ";
+        SysFreeString(name);
+    }
+    int pid = 0;
+    if (SUCCEEDED(element->get_CurrentProcessId(&pid))) {
+        out += "pid=" + std::to_string(pid);
+    }
+    return out;
+}
+
+
 class FocusTextReaderWin : public IFocusTextReader {
 public:
     bool ReadFocusedField(VoiceEditFieldState* out) override {
@@ -103,7 +132,9 @@ public:
                                           __uuidof(IUIAutomationTextPattern),
                                           reinterpret_cast<void**>(text_pattern.Put()));
         if (FAILED(hr) || !text_pattern) {
-            // 不支持 TextPattern 的控件（自绘编辑器/终端等）→ 不可验证。
+            // 不支持 TextPattern 的控件（自绘编辑器/终端等，微信冷态即此形态）→
+            // 不可验证；记焦点元素信息以区分「树未激活」与「焦点漂移」。
+            LogApp("voice edit: TextPattern unavailable " + DescribeElement(focused.Get()));
             return false;
         }
 
@@ -159,6 +190,8 @@ public:
         selections->get_Length(&selection_count);
         if (selection_count == 0) {
             // 无选区信息（部分控件不支持）→ 不可验证。
+            LogApp("voice edit: GetSelection returned 0 selections " +
+                   DescribeElement(focused.Get()));
             return false;
         }
         if (selection_count != 1) {
@@ -186,36 +219,20 @@ public:
                                              TextPatternRangeEndpoint_End, &at_end);
             if (FAILED(hr)) return false;
             out->caret_at_end = at_end == 0;
-            // 批次 1（字段内定位）：光标的绝对偏移 = doc_len - (光标→文档末尾字符数)；
-            // 再换算到尾部窗口内相对偏移（窗口外 = kCaretOutsideTail 哨兵）。
-            // TODO(win): 待 Windows 机编译+CTest 验证（UIA 偏移换算路径）。
+            // 批次 1（字段内定位）：尾窗内相对偏移 = 尾窗长度 - 光标到文档末尾
+            // 的字符数（无需文档总长度）。nCount 用「尾窗长度 + 1」而不是
+            // INT_MAX：RichEditD2DPT 对 INT_MAX 会内部溢出返回负数（2026-11-05
+            // 真机实锤 -9）；+1 足以区分「恰在尾窗起点（偏移 0）」与窗外。
             ComPtr<IUIAutomationTextRange> caret_measure;
             hr = selection->Clone(caret_measure.Put());
             if (SUCCEEDED(hr) && caret_measure) {
                 int to_end = 0;
                 hr = caret_measure->MoveEndpointByUnit(
-                    TextPatternRangeEndpoint_Start, TextUnit_Character, INT_MAX,
-                    &to_end);
-                if (SUCCEEDED(hr) && to_end >= 0) {
-                    int doc_len = 0;
-                    ComPtr<IUIAutomationTextRange> doc_measure;
-                    hr = document->Clone(doc_measure.Put());
-                    if (SUCCEEDED(hr) && doc_measure) {
-                        hr = doc_measure->MoveEndpointByUnit(
-                            TextPatternRangeEndpoint_Start, TextUnit_Character,
-                            INT_MAX, &doc_len);
-                        if (SUCCEEDED(hr)) {
-                            const std::size_t caret_abs =
-                                static_cast<std::size_t>(doc_len) - static_cast<std::size_t>(to_end);
-                            const std::size_t window_start =
-                                static_cast<std::size_t>(doc_len) >= out->tail_utf16_length
-                                    ? static_cast<std::size_t>(doc_len) - out->tail_utf16_length
-                                    : 0;
-                            out->caret_tail_utf16 = caret_abs >= window_start
-                                                        ? caret_abs - window_start
-                                                        : kCaretOutsideTail;
-                        }
-                    }
+                    TextPatternRangeEndpoint_Start, TextUnit_Character,
+                    static_cast<int>(out->tail_utf16_length) + 1, &to_end);
+                if (SUCCEEDED(hr)) {
+                    out->caret_tail_utf16 =
+                        VoiceEditCaretInTail(out->tail_utf16_length, to_end);
                 }
             }
         }
@@ -254,7 +271,13 @@ public:
         hr = focused->GetCurrentPatternAs(UIA_TextPatternId,
                                           __uuidof(IUIAutomationTextPattern),
                                           reinterpret_cast<void**>(text_pattern.Put()));
-        if (FAILED(hr) || !text_pattern) return false;
+        if (FAILED(hr) || !text_pattern) {
+            // 微信冷态实锤落点（2026-11-04）：MMUI a11y 树未激活时焦点元素无
+            // TextPattern——记元素信息供「树未激活 vs 焦点漂移」判别。
+            LogApp("voice edit: fulltext TextPattern unavailable " +
+                   DescribeElement(focused.Get()));
+            return false;
+        }
         ComPtr<IUIAutomationTextRange> document;
         hr = text_pattern->get_DocumentRange(document.Put());
         if (FAILED(hr) || !document) {
@@ -262,14 +285,27 @@ public:
                    std::to_string(static_cast<long long>(hr)));
             return false;
         }
-        // 全文长度（文档 range Start 前进 INT_MAX 的实际移动数）。
+        // 全文长度（文档 range Start 前进的实际移动数）。nCount 用「整框上限 +
+        // 1」而不是 INT_MAX：RichEditD2DPT（新版记事本）对 INT_MAX 会内部溢出
+        // 返回负数（2026-11-05 真机实锤 -9），有界 count 才拿得到真实值。超上限
+        // 时移动数被钳制到上限 + 1，仍足以判 full_truncated。
         ComPtr<IUIAutomationTextRange> measure;
         hr = document->Clone(measure.Put());
-        if (FAILED(hr) || !measure) return false;
+        if (FAILED(hr) || !measure) {
+            LogApp("voice edit: fulltext measure clone failed hr=" +
+                   std::to_string(static_cast<long long>(hr)));
+            return false;
+        }
         int doc_length = 0;
-        hr = measure->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,
-                                         TextUnit_Character, INT_MAX, &doc_length);
-        if (FAILED(hr)) return false;
+        hr = measure->MoveEndpointByUnit(
+            TextPatternRangeEndpoint_Start, TextUnit_Character,
+            static_cast<int>(kFieldScopeFullTextMaxUtf16) + 1, &doc_length);
+        if (FAILED(hr) || doc_length < 0) {
+            LogApp("voice edit: fulltext measure move failed hr=" +
+                   std::to_string(static_cast<long long>(hr)) +
+                   " moved=" + std::to_string(doc_length));
+            return false;
+        }
         // 超上限：不读全文（避免大文档 GetText 阻塞 UI 线程），置 truncated。
         if (static_cast<std::size_t>(doc_length) > kFieldScopeFullTextMaxUtf16) {
             out->full_truncated = true;
@@ -278,7 +314,11 @@ public:
         }
         BSTR full = nullptr;
         hr = document->GetText(-1, &full);
-        if (FAILED(hr)) return false;
+        if (FAILED(hr)) {
+            LogApp("voice edit: fulltext GetText failed hr=" +
+                   std::to_string(static_cast<long long>(hr)));
+            return false;
+        }
         if (full != nullptr) {
             const UINT length = SysStringLen(full);
             out->full_text = Utf8FromUtf16(std::wstring_view(full, length));
@@ -288,14 +328,26 @@ public:
         // 尾部窗口（与 ReadFocusedField 同一窗口定义；既有消费方保持可用）。
         ComPtr<IUIAutomationTextRange> tail;
         hr = document->Clone(tail.Put());
-        if (FAILED(hr) || !tail) return false;
+        if (FAILED(hr) || !tail) {
+            LogApp("voice edit: fulltext tail clone failed hr=" +
+                   std::to_string(static_cast<long long>(hr)));
+            return false;
+        }
         int moved = 0;
         hr = tail->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,
                                       TextUnit_Character, -kTailUtf16Limit, &moved);
-        if (FAILED(hr)) return false;
+        if (FAILED(hr)) {
+            LogApp("voice edit: fulltext tail move failed hr=" +
+                   std::to_string(static_cast<long long>(hr)));
+            return false;
+        }
         BSTR tail_text = nullptr;
         hr = tail->GetText(-1, &tail_text);
-        if (FAILED(hr)) return false;
+        if (FAILED(hr)) {
+            LogApp("voice edit: fulltext tail GetText failed hr=" +
+                   std::to_string(static_cast<long long>(hr)));
+            return false;
+        }
         if (tail_text != nullptr) {
             const UINT length = SysStringLen(tail_text);
             out->tail_text = Utf8FromUtf16(std::wstring_view(tail_text, length));
@@ -321,7 +373,11 @@ public:
         }
         int selection_count = 0;
         selections->get_Length(&selection_count);
-        if (selection_count == 0) return false;
+        if (selection_count == 0) {
+            LogApp("voice edit: fulltext GetSelection returned 0 selections " +
+                   DescribeElement(focused.Get()));
+            return false;
+        }
         if (selection_count != 1) {
             out->readable = true;
             out->selection_collapsed = false;
@@ -351,21 +407,19 @@ public:
             hr = selection->Clone(caret_measure.Put());
             if (SUCCEEDED(hr) && caret_measure) {
                 int to_end = 0;
+                // nCount 用已测得的文档长度（≤整框上限）而不是 INT_MAX：
+                // RichEditD2DPT 对 INT_MAX 返回负数（2026-11-05 真机实锤）。
                 hr = caret_measure->MoveEndpointByUnit(
-                    TextPatternRangeEndpoint_Start, TextUnit_Character, INT_MAX,
+                    TextPatternRangeEndpoint_Start, TextUnit_Character, doc_length,
                     &to_end);
-                if (SUCCEEDED(hr) && to_end >= 0) {
-                    const std::size_t caret_abs =
-                        static_cast<std::size_t>(doc_length) -
-                        static_cast<std::size_t>(to_end);
-                    out->caret_abs_utf16 = caret_abs;
-                    const std::size_t window_start =
-                        static_cast<std::size_t>(doc_length) >= out->tail_utf16_length
-                            ? static_cast<std::size_t>(doc_length) - out->tail_utf16_length
-                            : 0;
-                    out->caret_tail_utf16 = caret_abs >= window_start
-                                                ? caret_abs - window_start
-                                                : kCaretOutsideTail;
+                if (SUCCEEDED(hr)) {
+                    const auto caret_abs = VoiceEditCaretAbsolute(
+                        static_cast<std::size_t>(doc_length), to_end);
+                    if (caret_abs.has_value()) {
+                        out->caret_abs_utf16 = *caret_abs;
+                        out->caret_tail_utf16 =
+                            VoiceEditCaretInTail(out->tail_utf16_length, to_end);
+                    }
                 }
             }
         }
@@ -375,11 +429,10 @@ public:
 
 class TargetedFieldEditorWin : public ITargetedFieldEditor {
 public:
-    bool SelectAndReadBack(std::size_t tail_relative_start_utf16,
-                           std::size_t length_utf16,
-                           std::string* selected_text) override {
-        if (selected_text == nullptr) return false;
-        selected_text->clear();
+    // ---- 写选区（只写不读；读回走 ReadSelectedText 轮询，见头文件注释）----
+
+    bool SelectTailRange(std::size_t tail_relative_start_utf16,
+                         std::size_t length_utf16) override {
         ComPtr<IUIAutomation> automation;
         HRESULT hr = CoCreateInstance(
             __uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER,
@@ -443,10 +496,73 @@ public:
             TextPatternRangeEndpoint_End, TextUnit_Character,
             -(static_cast<int>(doc_len - abs_end)), &moved);
         if (FAILED(hr)) return false;
-        hr = selection->Select();
-        if (FAILED(hr)) return false;
+        return SUCCEEDED(selection->Select());
+    }
 
-        // 读回实际选中文本（GetSelection → 恰 1 个 range → GetText）。
+    bool SelectAbsoluteRange(std::size_t abs_start_utf16,
+                             std::size_t length_utf16) override {
+        ComPtr<IUIAutomation> automation;
+        HRESULT hr = CoCreateInstance(
+            __uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER,
+            __uuidof(IUIAutomation), reinterpret_cast<void**>(automation.Put()));
+        if (FAILED(hr) || !automation) return false;
+        ComPtr<IUIAutomationElement> focused;
+        hr = automation->GetFocusedElement(focused.Put());
+        if (FAILED(hr) || !focused) return false;
+        ComPtr<IUIAutomationTextPattern> text_pattern;
+        hr = focused->GetCurrentPatternAs(UIA_TextPatternId,
+                                          __uuidof(IUIAutomationTextPattern),
+                                          reinterpret_cast<void**>(text_pattern.Put()));
+        if (FAILED(hr) || !text_pattern) return false;
+        ComPtr<IUIAutomationTextRange> document;
+        hr = text_pattern->get_DocumentRange(document.Put());
+        if (FAILED(hr) || !document) return false;
+        ComPtr<IUIAutomationTextRange> measure;
+        hr = document->Clone(measure.Put());
+        if (FAILED(hr) || !measure) return false;
+        int doc_length = 0;
+        hr = measure->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,
+                                         TextUnit_Character, INT_MAX, &doc_length);
+        if (FAILED(hr)) return false;
+        const std::size_t doc_len = static_cast<std::size_t>(doc_length);
+        if (abs_start_utf16 + length_utf16 > doc_len) return false;
+        ComPtr<IUIAutomationTextRange> selection;
+        hr = document->Clone(selection.Put());
+        if (FAILED(hr) || !selection) return false;
+        int moved = 0;
+        hr = selection->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,
+                                           TextUnit_Character,
+                                           static_cast<int>(abs_start_utf16), &moved);
+        if (FAILED(hr) || static_cast<std::size_t>(moved) != abs_start_utf16) {
+            return false;
+        }
+        const std::size_t abs_end = abs_start_utf16 + length_utf16;
+        hr = selection->MoveEndpointByUnit(
+            TextPatternRangeEndpoint_End, TextUnit_Character,
+            -(static_cast<int>(doc_len - abs_end)), &moved);
+        if (FAILED(hr)) return false;
+        return SUCCEEDED(selection->Select());
+    }
+
+    // ---- 读选区（只读不写；轮询重入安全：每次现取焦点元素，选区属于焦点元素）----
+
+    bool ReadSelectedText(std::string* selected_text) override {
+        if (selected_text == nullptr) return false;
+        selected_text->clear();
+        ComPtr<IUIAutomation> automation;
+        HRESULT hr = CoCreateInstance(
+            __uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER,
+            __uuidof(IUIAutomation), reinterpret_cast<void**>(automation.Put()));
+        if (FAILED(hr) || !automation) return false;
+        ComPtr<IUIAutomationElement> focused;
+        hr = automation->GetFocusedElement(focused.Put());
+        if (FAILED(hr) || !focused) return false;
+        ComPtr<IUIAutomationTextPattern> text_pattern;
+        hr = focused->GetCurrentPatternAs(UIA_TextPatternId,
+                                          __uuidof(IUIAutomationTextPattern),
+                                          reinterpret_cast<void**>(text_pattern.Put()));
+        if (FAILED(hr) || !text_pattern) return false;
+        // 恰 1 个选区才可信（0 个 = 无 TextPattern 选区语义；多个 = 混乱状态）。
         ComPtr<IUIAutomationTextRangeArray> selections;
         hr = text_pattern->GetSelection(selections.Put());
         if (FAILED(hr) || !selections) return false;
@@ -466,9 +582,10 @@ public:
         return true;
     }
 
+
     bool MoveCaretTo(std::size_t tail_relative_utf16) override {
         // TODO(win): 待 Windows 机编译+CTest 验证（尾删前置光标移动路径）。
-        // 与 SelectAndReadBack 同一套窗口换算：tail 窗口起点 = doc_len - tail_len；
+        // 与 SelectTailRange 同一套窗口换算：tail 窗口起点 = doc_len - tail_len；
         // 光标 = clone 文档 range 折叠到绝对偏移 abs 后 Select。
         ComPtr<IUIAutomation> automation;
         HRESULT hr = CoCreateInstance(
@@ -525,74 +642,6 @@ public:
             -(static_cast<int>(doc_len - abs)), &moved);
         if (FAILED(hr)) return false;
         return SUCCEEDED(caret->Select());
-    }
-
-    // 批次 2（整框搜索域）：以文档绝对偏移设置选区并读回（无尾窗换算）。
-    // TODO(win): 待 Windows 机编译+CTest 验证。
-    bool SelectAndReadBackAbsolute(std::size_t abs_start_utf16,
-                                   std::size_t length_utf16,
-                                   std::string* selected_text) override {
-        if (selected_text == nullptr) return false;
-        selected_text->clear();
-        ComPtr<IUIAutomation> automation;
-        HRESULT hr = CoCreateInstance(
-            __uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER,
-            __uuidof(IUIAutomation), reinterpret_cast<void**>(automation.Put()));
-        if (FAILED(hr) || !automation) return false;
-        ComPtr<IUIAutomationElement> focused;
-        hr = automation->GetFocusedElement(focused.Put());
-        if (FAILED(hr) || !focused) return false;
-        ComPtr<IUIAutomationTextPattern> text_pattern;
-        hr = focused->GetCurrentPatternAs(UIA_TextPatternId,
-                                          __uuidof(IUIAutomationTextPattern),
-                                          reinterpret_cast<void**>(text_pattern.Put()));
-        if (FAILED(hr) || !text_pattern) return false;
-        ComPtr<IUIAutomationTextRange> document;
-        hr = text_pattern->get_DocumentRange(document.Put());
-        if (FAILED(hr) || !document) return false;
-        ComPtr<IUIAutomationTextRange> measure;
-        hr = document->Clone(measure.Put());
-        if (FAILED(hr) || !measure) return false;
-        int doc_length = 0;
-        hr = measure->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,
-                                         TextUnit_Character, INT_MAX, &doc_length);
-        if (FAILED(hr)) return false;
-        const std::size_t doc_len = static_cast<std::size_t>(doc_length);
-        if (abs_start_utf16 + length_utf16 > doc_len) return false;
-        ComPtr<IUIAutomationTextRange> selection;
-        hr = document->Clone(selection.Put());
-        if (FAILED(hr) || !selection) return false;
-        int moved = 0;
-        hr = selection->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,
-                                           TextUnit_Character,
-                                           static_cast<int>(abs_start_utf16), &moved);
-        if (FAILED(hr) || static_cast<std::size_t>(moved) != abs_start_utf16) {
-            return false;
-        }
-        const std::size_t abs_end = abs_start_utf16 + length_utf16;
-        hr = selection->MoveEndpointByUnit(
-            TextPatternRangeEndpoint_End, TextUnit_Character,
-            -(static_cast<int>(doc_len - abs_end)), &moved);
-        if (FAILED(hr)) return false;
-        if (FAILED(selection->Select())) return false;
-        ComPtr<IUIAutomationTextRangeArray> selections;
-        hr = text_pattern->GetSelection(selections.Put());
-        if (FAILED(hr) || !selections) return false;
-        int selection_count = 0;
-        selections->get_Length(&selection_count);
-        if (selection_count != 1) return false;
-        ComPtr<IUIAutomationTextRange> actual;
-        hr = selections->GetElement(0, actual.Put());
-        if (FAILED(hr) || !actual) return false;
-        BSTR selected = nullptr;
-        hr = actual->GetText(-1, &selected);
-        if (FAILED(hr)) return false;
-        if (selected != nullptr) {
-            *selected_text =
-                Utf8FromUtf16(std::wstring_view(selected, SysStringLen(selected)));
-            SysFreeString(selected);
-        }
-        return true;
     }
 
     // 批次 2（整框搜索域）：光标折叠定位到文档绝对偏移。

@@ -7,6 +7,7 @@
 #include "audio_opus_decoder.h"
 #include "audio_opus_encoder.h"
 #include "ble_protocol.h"
+#include "clipboard_field_reader.h"
 #include "correction_pairs.h"
 #include "session_history.h"
 #include "default_audio_device_controller.h"
@@ -249,6 +250,9 @@ class InputInjector {
 public:
     virtual ~InputInjector() = default;
     virtual void Paste(const std::string& text, bool press_enter) = 0;
+    // 全选粘贴整框替换：写剪贴板 text → Ctrl+A → Ctrl+V → 还原剪贴板快照
+    // （targeted 整框替换兜底；Ctrl+A 语义固定=全选，无光标算术无错位）。
+    virtual void ReplaceAllWithPaste(const std::string& text) = 0;
     virtual void SendEnter() = 0;
     // 注入一次下方向键，用于敲击手势在候选/选项间向下切换。
     virtual void SendArrowDown() = 0;
@@ -308,6 +312,11 @@ public:
     // 注入 targeted 编辑平台出口（UIA TextRange 精确选区 + 读回 + 末尾光标；测试注入
     // Fake）。未注入时 targeted 一律按不可验证拒绝（targeted 恒 verified，严禁盲改）。
     void SetTargetedFieldEditor(std::unique_ptr<ITargetedFieldEditor> editor);
+    // 注入剪贴板回读通道（微信 4.x MMUI 等不暴露 UIA TextPattern 的自绘编辑框
+    // 兜底读通道；测试注入 Fake）。未注入 = 不启用（UIA 不可用时直接拒绝，既有
+    // 行为逐字节不变）。须在 Start 前调用。设计见
+    // Doc/Plan/wechat-clipboard-readback.md。
+    void SetClipboardFieldReader(std::unique_ptr<IClipboardFieldReader> reader);
     // 注入本机麦克风模式运行件（local-mic 会话，须在 Start 前调用，对齐
     // SetForegroundProbe 的注入模式）：采集器 + 本地 ASR 客户端。二者缺一或
     // config [local_asr] enabled=false 时按住说话热键完全旁路。
@@ -739,11 +748,19 @@ private:
     // targeted 编辑（删除/替换最近一次输入中的指定词；旧解析器优先、targeted 其次）。
     // 同样只在 finalizing 内接受；命中（含结构非法）即吞掉本轮并接管。
     bool HandleVoiceTargetedEditIfMatched(const std::string& text);
+    // 光标结构化删除（Doc/Plan/voice-edit-structural-delete.md）：「删掉这句话/
+    // 这一段/这一行」——按光标位置找边界删除，与语音输入记录解耦。
+    // 微信等无光标目标明确拒绝（不降级为删最后一句）。
+    bool HandleCaretDeleteIfMatched(const std::string& text);
     // targeted 接管主体（批次 2：直命中与整框门控命中两条入口共用；对齐 macOS
     // performTargetedTakeover——field_scope 开走域解析，关走批次 1 原路径）。
+    // reread_attempt：全文读冷态重试轮次（微信 MMUI a11y 树按需激活，2026-11-04
+    // 实锤：闲置后树被回收，首次查询触发异步构建——按 100/200/400/800ms 重入等
+    // 树建好；耗尽仍不可读才拒绝，验证语义零放宽）。
     bool TakeOverTargetedCommand(const std::string& text,
                                  const VoiceTargetedParseResult& parse_result,
-                                 std::shared_ptr<const AppConfig> config);
+                                 std::shared_ptr<const AppConfig> config,
+                                 int reread_attempt = 0);
     // targeted 执行（UI 线程内同步完成选区+读回+单次动作；延时终验经 worker +
     // RunOnUiThread 回收，generation 防 stale 回调覆盖新记录）。终验小步轮询重试
     // （动作在部分目标异步落地），窗末按「未落地→记录保留 / 真不符→记录失效」分类。
@@ -752,6 +769,13 @@ private:
     struct TargetedExecutionContext {
         VoiceTargetedDomainKind domain = VoiceTargetedDomainKind::kLastInjection;
         bool absolute_coords = false;      // 整框域/全文坐标（绝对选区 + 全文终验）
+        // 批量（kAll/kRange，Doc/Plan/voice-edit-batch-replace.md）：批量区间列表；
+        // is_batch=true 时走整框批量粘贴（单点 plan/选区无关）。
+        bool is_batch = false;
+        std::vector<VoiceTargetedOccurrence> batch;
+        // 允许结果为空串（结构化删除「删掉这句话」整段只有一句时 = 清空输入框）；
+        // 批量「全部删掉」保持 false → 删空拒绝（防高频词误伤）。
+        bool allow_empty_result = false;
         std::size_t original_caret_utf16 = 0;
         enum class RecordAction { kNone, kUpdate, kKeep, kInvalidate };
         RecordAction record_action = RecordAction::kNone;
@@ -763,6 +787,43 @@ private:
                                   const VoiceTargetedPlan& plan,
                                   std::size_t tail_utf16_length,
                                   const TargetedExecutionContext& exec);
+    // 选区读回轮询确认后执行动作（对齐 macOS verifyTargetedSelectionThenAct，
+    // Doc/Expe/targeted-replace-chromium-ax-async-write-2026-10-29）：Chromium 系
+    // 目标（Electron/浏览器）UIA 选区写经 renderer 异步生效，写后立即读回必拿旧
+    // 值——按 kVoiceTargetedReadbackPollDelays 小步轮询 ReadSelectedText（只追加
+    // 读操作，绝不重写选区），命中才执行单次动作。入口代际守卫，重入每拍再核
+    // （新注入即失效）。读回耗尽 → 降级全选粘贴整框替换（2026-11-04 二次实锤：
+    // ZCode 上 Select() 与 GetSelection 全死，键盘注入是唯一活着的写通道）。
+    void VerifyTargetedSelectionThenAct(const VoiceTargetedCommand& command,
+                                        const VoiceTargetedPlan& plan,
+                                        const TargetedExecutionContext& exec,
+                                        std::uint64_t generation, int attempt);
+    // 全文读取统一入口（批次 2 整框域）：UIA 优先；UIA 不可用（微信 4.x MMUI
+    // 自绘窗口不暴露 TextPattern，2026-11-04 路线 A 已真机证伪）时走剪贴板回读
+    // 通道。剪贴板通道拿不到光标/选区 → caret 双哨兵、selection_collapsed /
+    // caret_at_end 置 true（读后右方向键取消选区、光标落末尾）。全通道不可用
+    // 返回 false，out 保持不可读。须在 UI 线程调用（内部 SendInput）。
+    bool ReadFieldFullTextWithFallback(VoiceEditFieldState* out);
+    // 用剪贴板回读通道填充整框域字段状态（UIA 不可用时的兜底；读取后光标落
+    // 末尾、caret 双哨兵）。未注入 clipboard_field_reader_ 或读取失败返回 false。
+    // 须在 UI 线程调用（内部 SendInput）。
+    bool FillFieldStateFromClipboard(VoiceEditFieldState* out);
+    // 整框替换兜底（第二层）：读全文 → 全文定位替换构造（BuildWholeFieldReplacement）
+    // → ReplaceAllWithPaste（Ctrl+A 全选 + Ctrl+V 粘贴，语义固定无光标算术、失败
+    // 无损）→ 全文终验——不依赖选区通道，即「对整个输入框内容进行编辑，判断不
+    // 依赖语音输入内容变化」的用户语义。
+    void TryWholeFieldPasteRewrite(const VoiceTargetedCommand& command,
+                                   const VoiceTargetedPlan& plan,
+                                   const TargetedExecutionContext& exec,
+                                   std::uint64_t generation);
+    // 单次动作执行 + 延时终验（UIA 读回命中与兜底读回命中两条路共用）。
+    void ExecuteTargetedActionAndVerify(const VoiceTargetedCommand& command,
+                                        const VoiceTargetedPlan& plan,
+                                        const TargetedExecutionContext& exec,
+                                        std::uint64_t generation);
+    // 兜底失败出口：Ctrl+End 恢复安全光标 + fieldMismatch toast（零改动、记录
+    // 保留——安全模型：验证不过绝不盲改）。须 UI 线程调用。
+    void RestoreCaretAndRejectFieldMismatch();
     void FinalizeVoiceTargetedEdit(std::uint64_t generation, const VoiceTargetedPlan& plan,
                                    std::string expected_tail, std::string pre_action_tail,
                                    const VoiceTargetedCommand& command,
@@ -988,6 +1049,8 @@ private:
     std::unique_ptr<IFocusTextReader> focus_text_reader_;
     // targeted 编辑平台实现（外壳注入；nullptr = targeted 一律不可验证拒绝）。
     std::unique_ptr<ITargetedFieldEditor> targeted_field_editor_;
+    // 剪贴板回读通道（外壳注入；nullptr = 不启用）。
+    std::unique_ptr<IClipboardFieldReader> clipboard_field_reader_;
     std::atomic_bool waiting_for_audio_end_{false};
     std::atomic_uint64_t audio_end_wait_generation_{0};
     // recording 硬超时兜底（可经构造注入，测试用短值；默认 kRecordingHardTimeout）。

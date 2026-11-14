@@ -731,6 +731,24 @@ void VoiceStickCoordinator::CompletePendingPaste(const std::string& raw_text, bo
     }
     pending_paste_entered_at_ms_ = 0;
     pending_paste_state_ = {};
+    // UIPI 前置检查：前台为高完整性进程（2026-11-04 微信实锤 Weixin.exe =
+    // S-1-16-12288 High，本进程 Medium）时，中完整性本进程的 SendInput 注入被
+    // 系统静默丢弃——粘贴无效且 Paste 无回执，继续走还会写入假成功的编辑记录
+    // 污染后续 targeted。检测到即提示提权并放弃注入。
+    if (foreground_probe_ != nullptr) {
+        std::wstring elevated_process;
+        if (foreground_probe_->IsForegroundHigherIntegrity(elevated_process)) {
+            LogCoordinatorLine("paste skipped: foreground elevated proc=" +
+                               std::string(elevated_process.begin(), elevated_process.end()));
+            ui_->ShowTimedMessage(
+                Tr(StringId::kPasteElevated,
+                   EffectiveUiLanguage(ConfigSnapshot()->ui_language)),
+                kVoiceEditToastMs);
+            FinishRecognitionCycle();
+            EnterReady("paste_elevated");
+            return;
+        }
+    }
     FinishRecognitionCycle();
     // 时序探针汇总：button_up -> ready 各阶段耗时，定位 Thinking 延迟根因。
     LogLatencyProbeBreakdown("paste_complete");
@@ -1087,6 +1105,87 @@ void VoiceStickCoordinator::MoveCaretForVoiceEditDeletion(
     fail();
 }
 
+bool VoiceStickCoordinator::HandleCaretDeleteIfMatched(const std::string& text) {
+    if (is_shutdown_) return false;
+    if (session_state_ != SessionState::kFinalizing) return false;
+    const auto config = ConfigSnapshot();
+    if (!config->voice_edit.enabled) return false;
+    if (OutputProfileForDevice(active_device_id_).target != OutputTarget::kFocusedApp) {
+        return false;
+    }
+    const auto kind = ParseCaretDeleteCommand(text);
+    if (!kind.has_value()) return false;
+    const UiLanguage language = EffectiveUiLanguage(config->ui_language);
+    // 结构化删除必须知道光标位置：读不到全文/光标 → 明确拒绝（不落普通文本）。
+    VoiceEditFieldState field;
+    if (!ReadFieldFullTextWithFallback(&field) || !field.readable ||
+        field.full_truncated || field.is_password ||
+        field.caret_abs_utf16 == kCaretOutsideTail) {
+        LogCoordinatorLine("voice caret delete rejected reason=verify_unavailable");
+        LogVoiceEditFailure("focused_element", "verify_unavailable");
+        FinishRecognitionCycle();
+        EnterReady("voice_caret_delete_rejected");
+        ui_->ShowTimedMessage(Tr(StringId::kVoiceEditUnreadable, language),
+                              kVoiceEditToastMs);
+        return true;
+    }
+    const std::string field_full = NormalizeVoiceEditLineBreaks(field.full_text);
+    VoiceEditTextRange range;
+    const char* kind_name = "sentence";
+    switch (*kind) {
+        case VoiceEditCaretDeleteKind::kSentence:
+            range = FindSentenceAtCaret(field_full, field.caret_abs_utf16);
+            break;
+        case VoiceEditCaretDeleteKind::kParagraph:
+            kind_name = "paragraph";
+            range = FindParagraphAtCaret(field_full, field.caret_abs_utf16);
+            break;
+        case VoiceEditCaretDeleteKind::kLine:
+            kind_name = "line";
+            range = FindLineAtCaret(field_full, field.caret_abs_utf16);
+            break;
+    }
+    if (!range.valid) {
+        LogCoordinatorLine("voice caret delete rejected reason=not_found kind=" +
+                           std::string(kind_name));
+        LogVoiceEditFailure("focused_element", "target_not_found");
+        FinishRecognitionCycle();
+        EnterReady("voice_caret_delete_not_found");
+        // 定位失败 ≠ 光标不可读：用「没找到」文案（不再误报「无法校验光标」）。
+        ui_->ShowTimedMessage(Tr(StringId::kVoiceTargetedNotFound, language),
+                              kVoiceEditToastMs);
+        return true;
+    }
+    LogCoordinatorLine("voice caret delete kind=" + std::string(kind_name) + " start=" +
+                       std::to_string(range.start_utf16) + " len=" +
+                       std::to_string(range.end_utf16 - range.start_utf16));
+    // 构造单区间批量删除 → 复用整框批量粘贴（一次构造完整新文本 + 全文终验）。
+    VoiceTargetedCommand command;
+    command.action = VoiceTargetedAction{VoiceTargetedActionKind::kDelete, {}};
+    command.has_explicit_scope = true;
+    TargetedExecutionContext exec;
+    exec.absolute_coords = true;
+    exec.is_batch = true;
+    VoiceTargetedOccurrence occurrence;
+    occurrence.utf16_start = range.start_utf16;
+    occurrence.utf16_length = range.end_utf16 - range.start_utf16;
+    exec.batch = {occurrence};
+    exec.original_caret_utf16 = range.start_utf16;
+    exec.pre_action_text = field_full;
+    exec.domain = VoiceTargetedDomainKind::kWholeField;
+    exec.record_action = TargetedExecutionContext::RecordAction::kInvalidate;
+    // 光标位置明确：整段只有一句时删空是用户意图（与批量「全部删掉」区分）。
+    exec.allow_empty_result = true;
+    // 成功提示按 plan.target_graphemes 显示「已删除 N 个字」：结构化删除传
+    // 目标区间长度（UTF-16 码元；中文/英文每字 1 码元，emoji 2 码元近似）。
+    VoiceTargetedPlan plan;
+    plan.target_graphemes = range.end_utf16 - range.start_utf16;
+    FinishRecognitionCycle();
+    EnterReady("voice_caret_delete");
+    TryWholeFieldPasteRewrite(command, plan, exec, voice_edit_generation_);
+    return true;
+}
+
 bool VoiceStickCoordinator::HandleVoiceTargetedEditIfMatched(const std::string& text) {
     if (is_shutdown_) return false;
     // 只在 finalizing 内接受（与旧编辑同一闸）。
@@ -1134,7 +1233,7 @@ bool VoiceStickCoordinator::HandleVoiceTargetedEditIfMatched(const std::string& 
 // 门控命中两条入口复用；对齐 macOS performTargetedTakeover）。
 bool VoiceStickCoordinator::TakeOverTargetedCommand(
     const std::string& text, const VoiceTargetedParseResult& parse_result,
-    std::shared_ptr<const AppConfig> config) {
+    std::shared_ptr<const AppConfig> config, int reread_attempt) {
     (void)text;
     const auto& voice_edit = config->voice_edit;
     // === 命中 targeted：本轮由 targeted 接管，绝不粘贴命令文本/精修/翻译/写历史 ===
@@ -1283,17 +1382,69 @@ bool VoiceStickCoordinator::TakeOverTargetedCommand(
         reject(VoiceTargetedFailure::kVerifyUnavailable);
         return true;
     }
-    if (!field_read || !field.readable || field.full_truncated ||
-        field.caret_abs_utf16 == kCaretOutsideTail) {
-        // 全文读不到/超长/无绝对光标 → 整框域不可验证（field_too_long 单列）。
-        reject(field.full_truncated ? VoiceTargetedFailure::kFieldTooLong
-                                    : VoiceTargetedFailure::kVerifyUnavailable);
-        return true;
+    if (!field_read || !field.readable || field.full_truncated) {
+        // 全文读不到/超长 → 整框域不可验证（field_too_long 单列）。
+        // caret_abs 缺失不再拒绝（2026-11-04 微信实锤：GetSelection 间歇失败
+        // 读不到绝对光标，而整框替换不依赖光标）——跳过 recent 域直接整框域。
+        // 冷态重试（同日实锤：微信 MMUI 自绘渲染窗口 a11y 树按需激活、闲置超时
+        // 回收，单次查询拿不到 TextPattern 即被拒）：首次查询本身是激活信号，树
+        // 异步构建——按终验同节拍重试等树建好；超长/密码框不重试（重试救不了）。
+        // TODO(win): gate（HandleVoiceTargetedEditIfMatched 整框门控）与 clarify
+        //（ExecuteClarifiedReply）两条全文读路径暂不重试（前者失败退化为普通文本
+        // 上屏不违安全模型；后者刚交互过树为热态）。
+        static constexpr std::chrono::milliseconds kTargetedFieldRereadDelays[] = {
+            std::chrono::milliseconds(100), std::chrono::milliseconds(200),
+            std::chrono::milliseconds(400), std::chrono::milliseconds(800)};
+        static constexpr int kTargetedFieldRereadAttempts =
+            static_cast<int>(sizeof(kTargetedFieldRereadDelays) /
+                             sizeof(kTargetedFieldRereadDelays[0]));
+        if (!field.full_truncated && !field.is_password &&
+            reread_attempt < kTargetedFieldRereadAttempts) {
+            LogCoordinatorLine("voice targeted field reread attempt=" +
+                               std::to_string(reread_attempt + 1));
+            const auto alive = alive_;
+            std::thread([this, alive, text, parse_result, config, reread_attempt]() {
+                std::this_thread::sleep_for(kTargetedFieldRereadDelays[reread_attempt]);
+                if (!alive->load()) return;
+                RunOnUiThread([this, alive, text, parse_result, config,
+                               reread_attempt]() {
+                    // 会话已被接管/关停（新会话开始或 shutdown）→ 本轮静默作废。
+                    if (!alive->load() || is_shutdown_) return;
+                    if (session_state_ != SessionState::kFinalizing) return;
+                    TakeOverTargetedCommand(text, parse_result, config,
+                                            reread_attempt + 1);
+                });
+            }).detach();
+            return true;
+        }
+        // 重试耗尽：剪贴板回读 fallback（微信 4.x MMUI 自绘窗口不暴露 UIA，
+        // 路线 A「屏幕阅读器标志 + 重启微信」已真机证伪；剪贴板 Ctrl+A/C 是唯一
+        // 可用读通道）。填充后 caret 双哨兵 → 跳过 recent 域直接整框域。
+        if (!field.full_truncated && !field.is_password &&
+            FillFieldStateFromClipboard(&field)) {
+            field_read = true;
+        }
+        if (!field_read) {
+            reject(field.full_truncated ? VoiceTargetedFailure::kFieldTooLong
+                                        : VoiceTargetedFailure::kVerifyUnavailable);
+            return true;
+        }
     }
+    if (reread_attempt > 0) {
+        LogCoordinatorLine("voice targeted field reread recovered reads=" +
+                           std::to_string(reread_attempt + 1));
+    }
+    const bool caret_missing = field.caret_abs_utf16 == kCaretOutsideTail;
     const std::string field_full = NormalizeVoiceEditLineBreaks(field.full_text);
     // 最近一次语音输入域可用性 = L0 批次 1 闸（记录/时间窗/同前台窗口与进程）+ 锚定。
+    // caret 缺失时显式跳过（锚定依赖光标位置；哨兵传入会误判「光标在末尾」）。
+    // domain_mode=whole_field（默认）：不构建 recent 域 → 规则表走整框检索，
+    // scope_seconds 时间窗对 targeted 不生效（Doc/Plan/voice-edit-whole-field-scope.md）。
+    const bool whole_field_only =
+        voice_edit.domain_mode == VoiceEditDomainMode::kWholeField;
     std::optional<VoiceTargetedRecentDomain> recent;
-    if (last_injection_.has_value() && !last_injection_->remaining_text.empty()) {
+    if (!whole_field_only && !caret_missing && last_injection_.has_value() &&
+        !last_injection_->remaining_text.empty()) {
         const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
             now - last_injection_->injected_at);
         const std::uintptr_t foreground_window =
@@ -1369,6 +1520,37 @@ bool VoiceStickCoordinator::TakeOverTargetedCommand(
         return true;
     }
     // kExecute：按域构建计划与执行上下文。
+    // 批量（kAll/kRange）：跳过单点计划，直接走整框批量粘贴（不依赖选区/光标）。
+    if (domain_outcome.kind == VoiceTargetedDomainOutcome::Kind::kExecute &&
+        domain_outcome.is_batch) {
+        TargetedExecutionContext exec;
+        exec.absolute_coords = true;
+        exec.is_batch = true;
+        exec.batch = domain_outcome.batch;
+        exec.original_caret_utf16 = field.caret_abs_utf16;
+        // 批量改动面大：旧注入记录不可信 → 作废（ApplyTargetedRecordMaintenance）。
+        exec.domain = VoiceTargetedDomainKind::kWholeField;
+        exec.record_action = TargetedExecutionContext::RecordAction::kInvalidate;
+        if (domain_outcome.domain == VoiceTargetedDomainKind::kWholeField) {
+            exec.pre_action_text = field_full;
+        } else if (recent.has_value()) {
+            exec.pre_edit_remaining_text = recent->remaining_text;
+        }
+        LogCoordinatorLine(
+            "voice targeted action=" +
+            std::string(command.action.kind == VoiceTargetedActionKind::kDelete ? "delete"
+                                                                              : "replace") +
+            " batch=" + std::to_string(domain_outcome.batch.size()) +
+            " domain=" +
+            (domain_outcome.domain == VoiceTargetedDomainKind::kWholeField
+                 ? "whole_field"
+                 : "last_injection"));
+        FinishRecognitionCycle();
+        EnterReady("voice_targeted");
+        TryWholeFieldPasteRewrite(command, VoiceTargetedPlan{}, exec,
+                                  voice_edit_generation_);
+        return true;
+    }
     {
         std::string domain_text;
         bool pressed_enter = false;
@@ -1472,16 +1654,24 @@ void VoiceStickCoordinator::ExecuteVoiceTargetedEdit(
     // 绝对：整框/全文域下计划偏移即文档绝对偏移。
     const std::size_t selection_start = plan.anchor_start_utf16 + plan.occurrence.utf16_start;
 
-    // 1. 平台精确选区 + 读回实际选中文本；2. 逐字 == target 才继续。
-    // 选区已尝试但任一步失败：尽力恢复安全光标（末尾），按不可验证拒绝（不修改）。
-    std::string selected_text;
+    // 1. 平台精确选区（只写不读；Chromium 系目标选区写经 renderer 异步生效，
+    // 读回确认交给读回轮询）。写失败：尽力恢复安全光标（末尾），按不可验证拒绝
+    // （不修改）。
     const bool selected_ok =
         exec.absolute_coords
-            ? editor->SelectAndReadBackAbsolute(selection_start,
-                                                plan.occurrence.utf16_length, &selected_text)
-            : editor->SelectAndReadBack(selection_start, plan.occurrence.utf16_length,
-                                        &selected_text);
+            ? editor->SelectAbsoluteRange(selection_start, plan.occurrence.utf16_length)
+            : editor->SelectTailRange(selection_start, plan.occurrence.utf16_length);
     if (!selected_ok) {
+        // UIA 选区写不可用（微信 4.x MMUI 等无 TextPattern 自绘窗口）：注入剪贴板
+        // 回读通道时降级整框粘贴兜底（Ctrl+A 语义固定，不依赖 UIA 选区；读不到
+        // 全文时 TryWholeFieldPasteRewrite 内部按 field_mismatch 拒绝，零改动）。
+        // 未注入（默认/既有行为）时保持原拒绝语义。
+        if (clipboard_field_reader_ != nullptr) {
+            LogCoordinatorLine("voice targeted select unavailable -> whole-field paste");
+            TryWholeFieldPasteRewrite(command, plan, exec, generation);
+            return;
+        }
+        LogVoiceEditFailure("selected_range", "verify_unavailable");
         editor->MoveCaretToEnd();
         ui_->ShowTimedMessage(
             Tr(VoiceTargetedFailureMessageId(VoiceTargetedFailure::kVerifyUnavailable),
@@ -1489,16 +1679,73 @@ void VoiceStickCoordinator::ExecuteVoiceTargetedEdit(
             kVoiceEditToastMs);
         return;
     }
-    if (selected_text != command.target) {
-        // 选区读回不符：恢复安全光标（末尾），零删除/零粘贴；字段文本未被改动 →
-        // 记录保留有效。
-        editor->MoveCaretToEnd();
-        ui_->ShowTimedMessage(
-            Tr(VoiceTargetedFailureMessageId(VoiceTargetedFailure::kFieldMismatch),
-               EffectiveUiLanguage(ConfigSnapshot()->ui_language)),
-            kVoiceEditToastMs);
+    // 2. 读回轮询确认后执行（同步生效目标首次读即中，零重试、行为不变）。
+    VerifyTargetedSelectionThenAct(command, plan, exec, generation, /*attempt=*/0);
+}
+
+void VoiceStickCoordinator::VerifyTargetedSelectionThenAct(
+    const VoiceTargetedCommand& command, const VoiceTargetedPlan& plan,
+    const TargetedExecutionContext& exec, std::uint64_t generation, int attempt) {
+    if (generation != voice_edit_generation_) return;  // stale：新注入已接管
+    auto* editor = targeted_field_editor_.get();
+    std::string selected_text;
+    const bool read_ok = editor != nullptr && editor->ReadSelectedText(&selected_text);
+    if (!read_ok || selected_text != command.target) {
+        // 选区写尚未在目标落地（Chromium 系目标写选区经 renderer 异步生效，写后
+        // 立即读回必拿旧值；或 UIA Select() 返回 S_OK 但选区零落地——2026-11-04
+        // ZCode 实测 got_len=0 恒定形态）：小步轮询只追加读操作、绝不重写选区，
+        // 命中或耗尽才落判定；重入每拍再核代际（新注入即失效）。
+        static constexpr std::chrono::milliseconds kVoiceTargetedReadbackPollDelays[] = {
+            std::chrono::milliseconds(30), std::chrono::milliseconds(60),
+            std::chrono::milliseconds(120), std::chrono::milliseconds(200)};
+        static constexpr int kVoiceTargetedReadbackAttempts =
+            static_cast<int>(sizeof(kVoiceTargetedReadbackPollDelays) /
+                             sizeof(kVoiceTargetedReadbackPollDelays[0]));
+        if (attempt < kVoiceTargetedReadbackAttempts) {
+            if (attempt == 0) {
+                const auto got_len =
+                    read_ok ? static_cast<std::ptrdiff_t>(selected_text.size()) : -1;
+                LogCoordinatorLine("voice targeted readback retry got_len=" +
+                                   std::to_string(got_len));
+            }
+            const auto alive = alive_;
+            std::thread([this, alive, generation, command, plan, exec, attempt]() {
+                std::this_thread::sleep_for(kVoiceTargetedReadbackPollDelays[attempt]);
+                if (!alive->load()) return;
+                RunOnUiThread([this, alive, generation, command, plan, exec, attempt]() {
+                    if (!alive->load()) return;
+                    VerifyTargetedSelectionThenAct(command, plan, exec, generation,
+                                                   attempt + 1);
+                });
+            }).detach();
+            return;
+        }
+        // UIA 写路径耗尽 → 降级全选粘贴整框替换（Ctrl+A 语义固定无光标算术，
+        // 失败无损；不依赖选区通道与语音注入记录）。
+        TryWholeFieldPasteRewrite(command, plan, exec, generation);
         return;
     }
+    ExecuteTargetedActionAndVerify(command, plan, exec, generation);
+}
+
+// 兜底失败出口：Ctrl+End 恢复安全光标 + fieldMismatch toast（零改动、记录保留）。
+void VoiceStickCoordinator::RestoreCaretAndRejectFieldMismatch() {
+    if (auto restore = ParseKeySpec("ctrl+end"); restore.has_value()) {
+        input_injector_->SendKeyCombo(*restore);
+    } else if (targeted_field_editor_ != nullptr) {
+        targeted_field_editor_->MoveCaretToEnd();  // 防御：key_spec 白名单恒支持 ctrl+end
+    }
+    ui_->ShowTimedMessage(
+        Tr(VoiceTargetedFailureMessageId(VoiceTargetedFailure::kFieldMismatch),
+           EffectiveUiLanguage(ConfigSnapshot()->ui_language)),
+        kVoiceEditToastMs);
+}
+
+// 单次动作执行 + 延时终验（UIA 读回命中与键盘兜底读回命中两条路共用）。
+void VoiceStickCoordinator::ExecuteTargetedActionAndVerify(
+    const VoiceTargetedCommand& command, const VoiceTargetedPlan& plan,
+    const TargetedExecutionContext& exec, std::uint64_t generation) {
+    auto* editor = targeted_field_editor_.get();
     // 3. 执行（单次动作）：删除 = 一次 Backspace；替换 = 粘贴通道 pressEnter=false。
     if (plan.action.kind == VoiceTargetedActionKind::kDelete) {
         const auto parsed = ParseKeySpec("backspace");
@@ -1546,6 +1793,155 @@ void VoiceStickCoordinator::ExecuteVoiceTargetedEdit(
     }).detach();
 }
 
+// 整框替换兜底（第二层）：读全文 → 目标绝对区间（整框域直通 / 尾窗换算）→
+// BuildWholeFieldReplacement 全文定位替换构造 → ReplaceAllWithPaste（Ctrl+A
+// 全选 + Ctrl+V 粘贴——语义固定无光标算术，失败无损）→ 200ms 后回 UI 线程复用
+// FinalizeVoiceTargetedEdit 全文/尾窗终验。不依赖选区通道，也不依赖语音注入
+// 记录。2026-11-04 实证 ZCode 上 UIA 写 API 全线 S_OK 空转（Select/SetValue
+// applied 但字段零变化），键盘注入是唯一活着的写通道。
+void VoiceStickCoordinator::TryWholeFieldPasteRewrite(
+    const VoiceTargetedCommand& command, const VoiceTargetedPlan& plan,
+    const TargetedExecutionContext& exec, std::uint64_t generation) {
+    if (generation != voice_edit_generation_) return;
+    VoiceEditFieldState field;
+    bool readable = false;
+    if (exec.absolute_coords) {
+        // 整框域：复用计划时刻的全文（剪贴板回读有全选闪烁副作用，执行前重复读
+        // 纯属浪费——接管阶段已读过同一份文本）。若文本在执行前被用户改动，终验
+        // 按 result_unconfirmed 报错，不伪造成功。
+        field.readable = true;
+        field.full_text = exec.pre_action_text;
+        field.full_utf16_length = VoiceTargetedUtf16Length(exec.pre_action_text);
+        readable = true;
+    } else {
+        readable = ReadFieldFullTextWithFallback(&field) && field.readable &&
+                   !field.full_truncated && !field.is_password;
+    }
+    // 批量（kAll/kRange）：整框批量替换（按文档顺序拼接多区间）。
+    // 删空 → 拒绝（决策：不支持删除全部内容）；构建失败 → field_mismatch。
+    if (exec.is_batch) {
+        const std::string field_full =
+            readable ? NormalizeVoiceEditLineBreaks(field.full_text) : std::string();
+        const std::string replacement =
+            command.action.kind == VoiceTargetedActionKind::kDelete
+                ? std::string()
+                : command.action.replacement;
+        const auto rewritten =
+            readable ? BuildWholeFieldBatchReplacement(field_full, exec.batch, replacement)
+                     : std::optional<std::string>{};
+        if (!rewritten.has_value() || input_injector_ == nullptr ||
+            (rewritten->empty() && !exec.allow_empty_result)) {
+            const bool delete_all_blocked = rewritten.has_value() && rewritten->empty();
+            LogCoordinatorLine(
+                "voice targeted batch paste unavailable readable=" +
+                std::string(readable ? "1" : "0") +
+                " built=" + (rewritten.has_value() ? "1" : "0") +
+                " empty=" + (rewritten.has_value() && rewritten->empty() ? "1" : "0"));
+            if (delete_all_blocked) {
+                // 批量删除导致字段清空：拒绝并明确提示（不是「内容已变化」）。
+                LogVoiceEditFailure("selected_text", "delete_all_not_supported");
+                FinishRecognitionCycle();
+                EnterReady("voice_delete_all_rejected");
+                ui_->ShowTimedMessage(
+                    Tr(StringId::kVoiceEditDeleteAllNotSupported,
+                       EffectiveUiLanguage(ConfigSnapshot()->ui_language)),
+                    kVoiceEditToastMs);
+                return;
+            }
+            LogVoiceEditFailure("selected_text", "field_mismatch");
+            RestoreCaretAndRejectFieldMismatch();
+            return;
+        }
+        input_injector_->ReplaceAllWithPaste(*rewritten);
+        LogCoordinatorLine("voice targeted batch paste applied full_len=" +
+                           std::to_string(rewritten->size()) +
+                           " count=" + std::to_string(exec.batch.size()));
+        const auto alive = alive_;
+        const std::string expected = *rewritten;
+        const std::string pre_action = field_full;
+        std::thread([this, alive, generation, plan, command, exec, expected, pre_action]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if (!alive->load()) return;
+            RunOnUiThread([this, alive, generation, plan, command, exec, expected,
+                           pre_action]() {
+                if (!alive->load()) return;
+                FinalizeVoiceTargetedEdit(generation, plan, expected, pre_action, command,
+                                          exec, 0);
+            });
+        }).detach();
+        return;
+    }
+    std::size_t target_start = 0;
+    if (readable) {
+        if (exec.absolute_coords) {
+            target_start = plan.anchor_start_utf16 + plan.occurrence.utf16_start;
+        } else {
+            // 批次 1 尾窗换算（与计划期防御检查同一公式）。CRLF 字段上归一化偏移
+            // 与 UIA 原生偏移有漂移风险（口径假设与批次 2 绝对坐标同款）——全文
+            // 终验兜底。
+            const std::size_t expected_tail_utf16 =
+                VoiceTargetedUtf16Length(plan.tail_prefix) + plan.remaining_utf16_length +
+                (plan.has_recorded_newline ? 1 : 0) +
+                VoiceTargetedUtf16Length(plan.anchor_after_text);
+            target_start = field.full_utf16_length >= expected_tail_utf16
+                               ? field.full_utf16_length - expected_tail_utf16 +
+                                     plan.anchor_start_utf16 + plan.occurrence.utf16_start
+                               : field.full_utf16_length;  // 强制越界 → 构造拒绝
+        }
+    }
+    const std::size_t target_end =
+        target_start + (readable ? plan.occurrence.utf16_length : 0);
+    const std::string field_full =
+        readable ? NormalizeVoiceEditLineBreaks(field.full_text) : std::string();
+    const std::string replacement =
+        plan.action.kind == VoiceTargetedActionKind::kDelete ? std::string()
+                                                             : command.action.replacement;
+    const auto rewritten =
+        readable ? BuildWholeFieldReplacement(field_full, target_start, target_end,
+                                              replacement)
+                 : std::optional<std::string>{};
+    // F' 为空串 = 删除目标覆盖全文：粘贴空串无动作，终验必失败——直接拒绝。
+    if (!rewritten.has_value() || rewritten->empty() ||
+        input_injector_ == nullptr) {
+        LogCoordinatorLine("voice targeted whole-field paste unavailable readable=" +
+                           std::string(readable ? "1" : "0") +
+                           " built=" + (rewritten.has_value() ? "1" : "0"));
+        LogVoiceEditFailure("selected_text", "field_mismatch");
+        RestoreCaretAndRejectFieldMismatch();
+        return;
+    }
+    input_injector_->ReplaceAllWithPaste(*rewritten);
+    LogCoordinatorLine("voice targeted whole-field paste applied full_len=" +
+                       std::to_string(rewritten->size()));
+    // 终验（复用 FinalizeVoiceTargetedEdit；整框域传 F' 全文精确比对，批次 1
+    // 尾窗沿用现成期望尾部公式——写回后尾窗内容照常匹配）。
+    std::string expected;
+    std::string pre_action;
+    if (exec.absolute_coords) {
+        expected = *rewritten;
+        pre_action = field_full;  // 动作前全文（窗末 still_old 分类用）
+    } else {
+        expected = plan.tail_prefix + plan.new_remaining_text +
+                   (plan.has_recorded_newline ? "\n" : "") + plan.anchor_after_text;
+        pre_action = last_injection_.has_value()
+                         ? plan.tail_prefix + last_injection_->remaining_text +
+                               (plan.has_recorded_newline ? "\n" : "") +
+                               plan.anchor_after_text
+                         : std::string();
+    }
+    const auto alive = alive_;
+    std::thread([this, alive, generation, plan, command, exec, expected, pre_action]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (!alive->load()) return;
+        RunOnUiThread([this, alive, generation, plan, command, exec, expected,
+                       pre_action]() {
+            if (!alive->load()) return;
+            FinalizeVoiceTargetedEdit(generation, plan, expected, pre_action, command,
+                                      exec, 0);
+        });
+    }).detach();
+}
+
 namespace {
 // 与终验同一「可重叠公共后缀」比较（tail 是 512 窗口，窗口截断前缀时二者只在重叠段
 // 比较）：true ＝ actual 与 reference 互为后缀。
@@ -1579,13 +1975,15 @@ void VoiceStickCoordinator::FinalizeVoiceTargetedEdit(
                                          plan.occurrence.utf16_length, inserted_length)
             : VoiceTargetedUtf16Length(expected_tail) -
                   VoiceTargetedUtf16Length(plan.anchor_after_text);
-    if (targeted_field_editor_ != nullptr) {
-        // TODO(win): 待 Windows 机编译+CTest 验证（MoveCaretTo/Absolute 的 UIA 路径）。
-        if (exec.absolute_coords) {
-            targeted_field_editor_->MoveCaretToAbsolute(restore_caret);
-        } else {
-            targeted_field_editor_->MoveCaretTo(restore_caret);
-        }
+    // 整框域不做 UIA 光标恢复：ReplaceAllWithPaste（Ctrl+A 全选 → 粘贴/退格）
+    // 已把光标放在自然位置（粘贴后末尾、删空后开头），而 UIA TextRange.Select()
+    // 在 Chromium 系 contenteditable 上会让后续字符输入失效（2026-11-05 真机
+    // 复刻：ZCode 删空后无法继续输入，UIA 焦点仍报在 Edit，但 SendInput 字符
+    // 被吞；对照组不做 MoveCaret 时输入正常）。批次 1（尾窗 UIA 选区路径）仍
+    // 用 MoveCaretTo 恢复段内位置。
+    if (targeted_field_editor_ != nullptr && !exec.absolute_coords) {
+        // TODO(win): 待 Windows 机编译+CTest 验证（MoveCaretTo 的 UIA 路径）。
+        targeted_field_editor_->MoveCaretTo(restore_caret);
     }
     // 终验：批次 2 绝对坐标（整框域）→ 全文读回**精确相等**（全文 ≤200k，无窗口
     // 截断问题）；批次 1 尾窗 → 可重叠公共后缀比较（原 tail 是 512 窗口时，变长
@@ -1597,11 +1995,12 @@ void VoiceStickCoordinator::FinalizeVoiceTargetedEdit(
     bool read_ok = false;
     if (exec.absolute_coords) {
         // TODO(win): 待 Windows 机编译+CTest 验证（全文终验读取路径）。
-        if (focus_text_reader_ && focus_text_reader_->ReadFocusedFieldFullText(&field) &&
-            field.readable && !field.full_truncated) {
+        if (ReadFieldFullTextWithFallback(&field) && field.readable &&
+            !field.full_truncated) {
             actual = NormalizeVoiceEditLineBreaks(field.full_text);
             read_ok = true;
-            verified = actual == expected_tail;
+            // 空字段容忍编辑器占位换行（Chromium contenteditable GetText="\n"）。
+            verified = VoiceTargetedWholeFieldMatches(actual, expected_tail);
         }
     } else if (focus_text_reader_ &&
                focus_text_reader_->ReadFocusedField(&field) && field.readable) {
@@ -1611,7 +2010,10 @@ void VoiceStickCoordinator::FinalizeVoiceTargetedEdit(
     }
     if (verified) {
         // 批次 2 交付 C：注入记录维护（lastInjection 域写新 remaining；整框域
-        // update/keep/invalidate 三情形）+ 交付 E：撤销记录。
+        // update/keep/invalidate 三情形）+ 交付 E：撤销记录。成功日志（对齐
+        // macOS result=ok：执行环节所有出口必须有痕，否则排障只能靠探针重建）。
+        LogCoordinatorLine("voice targeted result=ok target_len=" +
+                           std::to_string(plan.target_graphemes));
         ApplyTargetedRecordMaintenance(plan, exec);
         RecordTargetedUndo(command, plan, exec, expected_tail);
         ui_->ShowTimedMessage(VoiceTargetedResultMessage(plan, language), kVoiceEditToastMs);
@@ -1740,6 +2142,8 @@ bool VoiceStickCoordinator::HandlePendingClarificationIfMatched(const std::strin
             return true;
         case VoiceEditOrdinalReply::Kind::kOrdinal:
         case VoiceEditOrdinalReply::Kind::kFromEnd:
+        case VoiceEditOrdinalReply::Kind::kAll:
+        case VoiceEditOrdinalReply::Kind::kRange:
             ExecuteClarifiedReply(*reply, pending);
             return true;
     }
@@ -1763,11 +2167,28 @@ void VoiceStickCoordinator::ExecuteClarifiedReply(
         ui_->ShowTimedMessage(Tr(StringId::kVoiceTargetedClarifyChanged, language),
                               kVoiceEditToastMs);
     };
+    // 批量应答（全部/范围）：用 pending 原命令改位置后重入接管——批量自身做域内
+    // 匹配与 50 处上限校验，不在此重算出现次数。
+    if (reply.kind == VoiceEditOrdinalReply::Kind::kAll ||
+        reply.kind == VoiceEditOrdinalReply::Kind::kRange) {
+        VoiceTargetedCommand command = pending.command;
+        command.position = reply.kind == VoiceEditOrdinalReply::Kind::kAll
+                               ? VoiceTargetedPosition::kAll
+                               : VoiceTargetedPosition::kRange;
+        command.range_start = reply.range_start;
+        command.range_end = reply.range_end;
+        command.has_explicit_scope = true;
+        pending_clarification_.reset();
+        TakeOverTargetedCommand(/*text=*/"", VoiceTargetedParseResult{false, command},
+                                config);
+        return;
+    }
     if (pending.domain == VoiceTargetedDomainKind::kWholeField) {
+        // caret_abs 缺失不再连坐拒绝（2026-11-04 微信 GetSelection 间歇失败）：
+        // 「文本已变化」防篡改由下方匹配数比对判定，与光标无关。
         VoiceEditFieldState field;
         if (!focus_text_reader_ || !focus_text_reader_->ReadFocusedFieldFullText(&field) ||
-            !field.readable || field.full_truncated || field.is_password ||
-            field.caret_abs_utf16 == kCaretOutsideTail) {
+            !field.readable || field.full_truncated || field.is_password) {
             reject_changed();
             return;
         }
@@ -1959,9 +2380,14 @@ void VoiceStickCoordinator::ExecuteVoiceEditUndo(const LastVoiceEditRecord& reco
     }
     // 1. 选中编辑后区间（删除类折叠）+ 读回实际选中文本；2. 替换类逐字 == 插入
     //    文本才继续（删除类折叠区间跳过读回比对）。
+    // 写/读分离接口（读回轮询拆分后的迁移）：undo 保持写后单次读回、行为与旧
+    // SelectAndReadBackAbsolute 逐字节一致；Chromium 系异步生效目标上的 undo
+    // 读回为已知遗留（targeted 执行链已轮询，undo 待有测试基建后同步）。
     std::string selected_text;
-    if (!editor->SelectAndReadBackAbsolute(record.edit_start_utf16,
-                                           record.edit_length_utf16, &selected_text)) {
+    const bool selected_ok = editor->SelectAbsoluteRange(record.edit_start_utf16,
+                                                         record.edit_length_utf16) &&
+                             editor->ReadSelectedText(&selected_text);
+    if (!selected_ok) {
         editor->MoveCaretToEnd();
         LogCoordinatorLine("voice edit undo result=failure code=verify_unavailable");
         LogVoiceEditFailure("selected_range", "verify_unavailable");

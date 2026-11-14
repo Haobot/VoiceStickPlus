@@ -5,6 +5,7 @@
 #include "voice_edit_command.h"
 #ifdef _WIN32
 #include "app_config.h"
+#include "clipboard_field_reader.h"
 #include "focus_text_reader.h"
 #include "test_support.h"  // 协调器 Fake（FakeBleCentral/FakeAsrClient/FakeUi/FakeInputInjector…）
 
@@ -478,6 +479,137 @@ void TestVoiceEditParserPositive() {
 }
 
 // 与 macOS deleteAllForms 39 条逐条对拍（Lead 独立 parity 用例）。
+// 批量替换/删除（Doc/Plan/voice-edit-batch-replace.md）：「全部」与「第A到第B」
+// 范围（端点支持正序/倒数任意组合，另收「从A到B」「头N个/前N个」「最后N个」）。
+void TestTargetedBatchParser() {
+    // 前置「全部」：把全部的北京改成上海
+    const auto all_front = ParseVoiceTargetedCommand("把全部的北京改成上海");
+    assert(all_front.has_value());
+    assert(all_front->command.position == VoiceTargetedPosition::kAll);
+    assert(all_front->command.target == "北京");
+
+    // 后置「全部」：把北京全部改成上海
+    const auto all_back = ParseVoiceTargetedCommand("把北京全部改成上海");
+    assert(all_back.has_value());
+    assert(all_back->command.position == VoiceTargetedPosition::kAll);
+    assert(all_back->command.target == "北京");
+
+    // 范围（正序）
+    const auto range = ParseVoiceTargetedCommand("把第一个到第三个北京改成上海");
+    assert(range.has_value());
+    assert(range->command.position == VoiceTargetedPosition::kRange);
+    assert(range->command.range_start == 1);
+    assert(range->command.range_end == 3);
+
+    // 范围（混合端点：正序起点 + 倒数终点）
+    const auto mixed = ParseVoiceTargetedCommand("把第二个到倒数第三个北京改成上海");
+    assert(mixed.has_value());
+    assert(mixed->command.position == VoiceTargetedPosition::kRange);
+    assert(mixed->command.range_start == 2);
+    assert(mixed->command.range_end == -3);
+
+    // 更多说法：从A到B / 头N个 / 最后N个
+    const auto from_to = ParseVoiceTargetedCommand("把从第一个到第三个北京改成上海");
+    assert(from_to.has_value());
+    assert(from_to->command.position == VoiceTargetedPosition::kRange);
+
+    const auto head = ParseVoiceTargetedCommand("把头三个北京改成上海");
+    assert(head.has_value());
+    assert(head->command.position == VoiceTargetedPosition::kRange);
+    assert(head->command.range_start == 1);
+    assert(head->command.range_end == 3);
+
+    const auto tail = ParseVoiceTargetedCommand("把最后三个北京改成上海");
+    assert(tail.has_value());
+    assert(tail->command.position == VoiceTargetedPosition::kRange);
+    assert(tail->command.range_start == -3);
+    assert(tail->command.range_end == -1);
+
+    // 负向：无「全部/范围」的普通指令保持原语义（单点/未指定）。
+    const auto plain = ParseVoiceTargetedCommand("把北京改成上海");
+    assert(plain.has_value());
+    assert(plain->command.position == VoiceTargetedPosition::kUnspecified);
+}
+
+// 光标结构化删除（Doc/Plan/voice-edit-structural-delete.md）：句子/段落/行定位。
+void TestCaretDeleteLocators() {
+    // 句子：含句末标点；光标在句中 → 整句；光标在句末标点后 → 归属下一句。
+    const std::string text = "北京很好。上海也很好。";
+    auto r = FindSentenceAtCaret(text, 2);
+    assert(r.valid && r.start_utf16 == 0 && r.end_utf16 == 5);  // "北京很好。"
+    r = FindSentenceAtCaret(text, 7);
+    assert(r.valid && r.start_utf16 == 5 && r.end_utf16 == 11);  // "上海也很好。"
+    r = FindSentenceAtCaret(text, 5);  // 句末标点后 = 第二句开头
+    assert(r.valid && r.start_utf16 == 5 && r.end_utf16 == 11);
+
+    // 段落：空行分隔（单换行属段内换行）；段尾不含空行。
+    const std::string para = "第一段第一行\n第一段第二行\n\n第二段";
+    r = FindParagraphAtCaret(para, 3);
+    assert(r.valid && r.start_utf16 == 0 && r.end_utf16 == 13);
+    r = FindParagraphAtCaret(para, 16);
+    assert(r.valid && r.start_utf16 == 15 && r.end_utf16 == 18);  // "第二段"
+
+    // 行：行尾含 \n（决策：吃掉行尾换行）；最后一行无 \n。
+    const std::string lines = "第一行\n第二行\n第三行";
+    r = FindLineAtCaret(lines, 1);
+    assert(r.valid && r.start_utf16 == 0 && r.end_utf16 == 4);  // "第一行\n"
+    r = FindLineAtCaret(lines, 5);
+    assert(r.valid && r.start_utf16 == 4 && r.end_utf16 == 8);  // "第二行\n"
+    r = FindLineAtCaret(lines, 9);
+    assert(r.valid && r.start_utf16 == 8 && r.end_utf16 == 11);  // "第三行"
+
+    // 边界：空文本 / 光标越界 → invalid。
+    assert(!FindSentenceAtCaret("", 0).valid);
+    assert(!FindSentenceAtCaret(text, 999).valid);
+
+    // 规则增强：数字小数点不算句末（版本号/小数）。
+    const std::string ver = "版本 3.14 发布了。谢谢。";
+    r = FindSentenceAtCaret(ver, 5);
+    assert(r.valid && r.start_utf16 == 0 && r.end_utf16 == 12);
+
+    // 规则增强：常见英文缩写（Mr./Dr./etc.）不算句末。
+    const std::string abbr = "Mr. Smith is here. Thanks.";
+    r = FindSentenceAtCaret(abbr, 5);
+    assert(r.valid && r.start_utf16 == 0 && r.end_utf16 == 18);
+
+    // 规则增强：省略号「……」算句末（连续 ≥2 个 '…'，边界取最后一个）。
+    const std::string ellipsis = "等等……然后呢。";
+    r = FindSentenceAtCaret(ellipsis, 1);
+    assert(r.valid && r.start_utf16 == 0 && r.end_utf16 == 4);
+
+    // 光标停在末尾句号之后（下一句为空）→ 回退删上一句。
+    r = FindSentenceAtCaret("第一句。", 4);
+    assert(r.valid && r.start_utf16 == 0 && r.end_utf16 == 4);
+}
+
+// UIA 光标测量换算（focus_text_reader 用）：绝对值由「文档长度 - 光标到末尾
+// 移动数」求出；RichEditD2DPT 对 INT_MAX 返回负数（真机实锤 -9）必须判不可得，
+// 不得下溢成巨大偏移。
+void TestCaretMeasurementVectors() {
+    assert(VoiceEditCaretAbsolute(24, 9) == std::size_t{15});
+    assert(VoiceEditCaretAbsolute(24, 24) == std::size_t{0});
+    assert(VoiceEditCaretAbsolute(0, 0) == std::size_t{0});
+    assert(!VoiceEditCaretAbsolute(24, -9).has_value());  // RichEdit 溢出返回值
+    assert(!VoiceEditCaretAbsolute(10, 11).has_value());  // 越界不得下溢
+
+    // 尾窗：光标距末尾 2、尾窗 5 → 窗内偏移 3；恰在窗起点 → 0；窗外 → 哨兵。
+    assert(VoiceEditCaretInTail(5, 2) == std::size_t{3});
+    assert(VoiceEditCaretInTail(5, 5) == std::size_t{0});
+    assert(VoiceEditCaretInTail(5, 6) == kCaretOutsideTail);
+    assert(VoiceEditCaretInTail(0, 0) == std::size_t{0});
+    assert(VoiceEditCaretInTail(5, -1) == kCaretOutsideTail);
+}
+
+// 光标结构化删除解析：整句精确白名单；普通说话不吞。
+void TestCaretDeleteParser() {
+    assert(ParseCaretDeleteCommand("删掉这句话") == VoiceEditCaretDeleteKind::kSentence);
+    assert(ParseCaretDeleteCommand("删除这一句") == VoiceEditCaretDeleteKind::kSentence);
+    assert(ParseCaretDeleteCommand("删掉这段") == VoiceEditCaretDeleteKind::kParagraph);
+    assert(ParseCaretDeleteCommand("删掉这一行") == VoiceEditCaretDeleteKind::kLine);
+    assert(!ParseCaretDeleteCommand("你好").has_value());
+    assert(!ParseCaretDeleteCommand("删掉北京").has_value());
+}
+
 void TestVoiceEditParserDeleteAllForms() {
     const std::vector<std::string> mac_forms = {
         "删除刚才的", "删除刚才", "删掉刚才的", "删掉刚才", "删除刚才的内容",
@@ -709,6 +841,8 @@ void TestVoiceEditConfigDefaultsAndPersistence() {
     assert(defaults.voice_edit.scope_seconds == 120);
     assert(defaults.voice_edit.verify_mode == VoiceEditVerifyMode::kAuto);
     assert(defaults.voice_edit.unverified_seconds == 8);
+    // 新默认：始终整框检索（不再优先最近注入域，无 scope_seconds 时间窗）。
+    assert(defaults.voice_edit.domain_mode == VoiceEditDomainMode::kWholeField);
 
     const auto temp =
         std::filesystem::temp_directory_path() / "voicestick_voice_edit_config_test.toml";
@@ -722,6 +856,7 @@ void TestVoiceEditConfigDefaultsAndPersistence() {
         out << "scope_seconds = 1\n";          // 越界 → 钳到 10
         out << "verify_mode = \"bogus\"\n";    // 未知 → 回落 auto
         out << "unverified_seconds = 99\n";    // 越界 → 钳到 30
+        out << "domain_mode = \"bogus\"\n";     // 未知 → 回落 whole_field
     }
     AppConfig loaded = AppConfig::Load(temp);
     assert(!loaded.voice_edit.enabled);
@@ -730,6 +865,7 @@ void TestVoiceEditConfigDefaultsAndPersistence() {
     assert(loaded.voice_edit.scope_seconds == 10);
     assert(loaded.voice_edit.verify_mode == VoiceEditVerifyMode::kAuto);
     assert(loaded.voice_edit.unverified_seconds == 30);
+    assert(loaded.voice_edit.domain_mode == VoiceEditDomainMode::kWholeField);
 
     // Save → Load 往返（WriteTo 白名单覆盖全部 6 个字段）。
     AppConfig config = AppConfig::Defaults();
@@ -739,6 +875,7 @@ void TestVoiceEditConfigDefaultsAndPersistence() {
     config.voice_edit.scope_seconds = 300;
     config.voice_edit.verify_mode = VoiceEditVerifyMode::kStrict;
     config.voice_edit.unverified_seconds = 5;
+    config.voice_edit.domain_mode = VoiceEditDomainMode::kRecentFirst;
     config.Save(temp);
     const AppConfig roundtrip = AppConfig::Load(temp);
     assert(roundtrip.voice_edit.enabled);
@@ -747,6 +884,7 @@ void TestVoiceEditConfigDefaultsAndPersistence() {
     assert(roundtrip.voice_edit.scope_seconds == 300);
     assert(roundtrip.voice_edit.verify_mode == VoiceEditVerifyMode::kStrict);
     assert(roundtrip.voice_edit.unverified_seconds == 5);
+    assert(roundtrip.voice_edit.domain_mode == VoiceEditDomainMode::kRecentFirst);
     std::filesystem::remove(temp);
 }
 
@@ -1038,6 +1176,36 @@ void TestVoiceEditCoordinatorDisabledPastesNormally() {
     assert(harness.ui().timed_messages.empty());
 }
 
+// UIPI：前台为高完整性进程（2026-11-04 微信实锤 Weixin.exe = S-1-16-12288 High，
+// 本进程 Medium）时，中完整性本进程的 SendInput 注入被系统静默丢弃——粘贴无效
+// 且 Paste 无回执，还会写入假成功的编辑记录污染后续 targeted。不粘贴、不写记录，
+// toast 提示以管理员运行。
+void TestVoiceEditCoordinatorElevatedForegroundSkipsPaste() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceEditHarness harness(config);
+    harness.probe().elevated = true;
+    harness.probe().elevated_process = L"Weixin.exe";
+    const std::size_t toasts_before = harness.ui().timed_messages.size();
+    harness.RecordAndStop(91);
+    harness.asr().on_final("我要去北京吃烤鸭");
+    assert(harness.PumpUntil([&] {
+        return harness.ui().timed_messages.size() > toasts_before;
+    }));
+    assert(harness.input().pasted_text.empty());  // 不粘贴
+    assert(harness.ui().timed_messages.back() ==
+           WithToastDuration(Tr(StringId::kPasteElevated, harness.language())));
+    // 记录未写：紧接着的旧删除命令按 noInjection 拒绝（零退格）。
+    const std::size_t toasts_mid = harness.ui().timed_messages.size();
+    harness.RecordAndStop(92);
+    harness.asr().on_final("删除刚才的");
+    assert(harness.PumpUntil([&] {
+        return harness.ui().timed_messages.size() > toasts_mid;
+    }));
+    assert(harness.input().sent_key_combos.empty());  // 无退格 = 记录确实未写
+}
+
 // ======================= targeted 编辑：协调器级 Fake 验证 =======================
 // 与 macOS Tests/VoiceStickTests/CoordinatorFsmTests.swift 的 targeted 段同向量：
 // 完整调用顺序（select → 读回 → 一次 delete/paste(false) → 恢复末尾 → 终验 → 更新）、
@@ -1088,6 +1256,31 @@ public:
     }
 };
 
+// 剪贴板回读通道 fake（微信 4.2.0.8 MMUI 不暴露 UIA 的兜底读通道）：
+// 默认读 fake 字段当前全文；available=false 模拟剪贴板不可用；script 非空时按
+// 读取次数依次返回（模拟初读成功、终验读回旧文本的时序）。
+class VoiceTargetedFakeClipboardReader : public IClipboardFieldReader {
+public:
+    bool ReadFieldFullText(std::string* out) override {
+        ++reads;
+        if (out == nullptr) return false;
+        out->clear();
+        if (!available || field == nullptr) return false;
+        if (!script.empty()) {
+            const std::size_t index =
+                static_cast<std::size_t>(reads - 1) < script.size() ? reads - 1 : script.size() - 1;
+            *out = script[index];
+            return true;
+        }
+        *out = Utf8FromUtf16ForTest(field->doc);
+        return true;
+    }
+    VoiceTargetedFakeField* field = nullptr;
+    bool available = true;
+    std::vector<std::string> script;
+    int reads = 0;
+};
+
 class VoiceTargetedFakeFocusReader : public IFocusTextReader {
 public:
     bool ReadFocusedField(VoiceEditFieldState* out) override {
@@ -1114,14 +1307,46 @@ public:
     bool ReadFocusedFieldFullText(VoiceEditFieldState* out) override {
         if (out == nullptr) return false;
         *out = VoiceEditFieldState{};
+        ++fulltext_reads;
+        // fulltext_truncated：超 200k 上限形态（生产置 full_truncated 且返回 false）。
+        if (fulltext_truncated) {
+            out->full_truncated = true;
+            return false;
+        }
+        // fulltext_fail_streak：模拟微信 MMUI a11y 冷态（2026-11-04 实锤：树按需
+        // 激活异步构建，前 N 次全文读失败后收敛为可用）。
+        if (fulltext_fail_streak > 0) {
+            --fulltext_fail_streak;
+            return false;
+        }
         if (!readable || field == nullptr) return false;
         out->readable = true;
+        if (empty_field_newline && field->doc.empty()) {
+            // Chromium 空 contenteditable：GetText 返回占位段落 "\n"（ZCode 真机
+            // 实测；删空后终验 expected="" 与实际 "\n" 永不相等 → 误报未确认）。
+            out->full_text = "\n";
+            out->full_utf16_length = 1;
+            out->full_truncated = false;
+            out->selection_collapsed = true;
+            out->caret_at_end = true;
+            out->caret_abs_utf16 = 0;
+            out->tail_text = "\n";
+            out->tail_utf16_length = 1;
+            out->caret_tail_utf16 = 0;
+            return true;
+        }
         out->full_text = Utf8FromUtf16ForTest(std::wstring_view(field->doc));
         out->full_utf16_length = field->doc.size();
         out->full_truncated = false;
         out->selection_collapsed = field->sel_len == 0;
         out->caret_at_end = field->sel_start + field->sel_len == field->doc.size();
         out->caret_abs_utf16 = field->sel_start + field->sel_len;
+        // caret_missing：模拟微信形态——GetSelection 间歇失败读不到绝对光标
+        //（选区状态未初始化），caret_abs/caret_tail 双哨兵。
+        if (caret_missing) {
+            out->caret_abs_utf16 = kCaretOutsideTail;
+            out->caret_tail_utf16 = kCaretOutsideTail;
+        }
         // 尾窗字段同步（既有消费方保持可用；小字段 tail = 全文）。
         constexpr std::size_t kTail = 512;
         const std::size_t tail_len = std::min(kTail, field->doc.size());
@@ -1136,30 +1361,65 @@ public:
     }
     VoiceTargetedFakeField* field = nullptr;
     bool readable = true;
+    // caret_missing：ReadFocusedFieldFullText 强制 caret 哨兵（微信 GetSelection
+    // 间歇失败形态）。
+    bool caret_missing = false;
+    // fulltext_fail_streak：全文读前 N 次失败后收敛（微信 a11y 冷态→热态形态）；
+    // fulltext_reads：全文读取计数（断言重试次数）；fulltext_truncated：超上限形态。
+    int fulltext_fail_streak = 0;
+    int fulltext_reads = 0;
+    bool fulltext_truncated = false;
+    // empty_field_newline：模拟 Chromium 空 contenteditable 的 GetText——字段删空
+    // 后读回 "\n"（占位段落）而不是空串。
+    bool empty_field_newline = false;
 };
 
 class VoiceTargetedFakeEditor : public ITargetedFieldEditor {
 public:
-    bool SelectAndReadBack(std::size_t tail_relative_start_utf16, std::size_t length_utf16,
-                           std::string* selected_text) override {
-        if (selected_text == nullptr || field == nullptr) return false;
+    // ---- 写/读分离（读回轮询，2026-11-04 对齐 macOS 780d1a2）----
+    bool SelectTailRange(std::size_t tail_relative_start_utf16,
+                         std::size_t length_utf16) override {
+        if (field == nullptr || select_fails) return false;
         ops->push_back("select");
+        // swallow_select：模拟 Chromium UIA Select() 返回 S_OK 但选区写零落地
+        // （GetSelection 恒折叠光标，2026-11-04 复测 got_len=0 实锤形态）。
+        if (swallow_select) return true;
         constexpr std::size_t kTail = 512;
         const std::size_t tail_len = std::min(kTail, field->doc.size());
         const std::size_t tail_start = field->doc.size() - tail_len;
         if (tail_relative_start_utf16 + length_utf16 > tail_len) return false;
         field->sel_start = tail_start + tail_relative_start_utf16;
         field->sel_len = length_utf16;
-        if (drift) {
-            *selected_text = "北";  // 模拟平台读回漂移（≠ target）
-        } else {
-            *selected_text = Utf8FromUtf16ForTest(
-                std::wstring_view(field->doc).substr(field->sel_start, field->sel_len));
-        }
         return true;
     }
+    bool SelectAbsoluteRange(std::size_t abs_start_utf16,
+                             std::size_t length_utf16) override {
+        if (field == nullptr || select_fails) return false;
+        ops->push_back("select");
+        if (swallow_select) return true;  // 同上：S_OK 但不落地
+        if (abs_start_utf16 + length_utf16 > field->doc.size()) return false;
+        field->sel_start = abs_start_utf16;
+        field->sel_len = length_utf16;
+        return true;
+    }
+    // 读回当前选中文本；stale_reads > 0 时返回漂移旧值并递减——模拟 Chromium 系
+    // 目标选区写经 renderer 异步生效（写后前 N 次读回仍是写入前旧选区内容）。
+    bool ReadSelectedText(std::string* selected_text) override {
+        if (selected_text == nullptr || field == nullptr) return false;
+        ops->push_back("read");
+        if (stale_reads > 0) {
+            --stale_reads;
+            *selected_text = "北";  // 选区写未在目标落地（读回 ≠ target）
+            return true;
+        }
+        *selected_text = Utf8FromUtf16ForTest(
+            std::wstring_view(field->doc).substr(field->sel_start, field->sel_len));
+        return true;
+    }
+
     bool MoveCaretTo(std::size_t tail_relative_utf16) override {
         if (field == nullptr) return false;
+        ++tail_moves;
         constexpr std::size_t kTail = 512;
         const std::size_t tail_len = std::min(kTail, field->doc.size());
         const std::size_t tail_start = field->doc.size() - tail_len;
@@ -1177,24 +1437,9 @@ public:
         field->sel_len = 0;
         return true;
     }
-    // 批次 2（整框域）：绝对偏移选区/光标（Fake 文档即全文，直接落位）。
-    bool SelectAndReadBackAbsolute(std::size_t abs_start_utf16, std::size_t length_utf16,
-                                   std::string* selected_text) override {
-        if (selected_text == nullptr || field == nullptr) return false;
-        ops->push_back("select");
-        if (abs_start_utf16 + length_utf16 > field->doc.size()) return false;
-        field->sel_start = abs_start_utf16;
-        field->sel_len = length_utf16;
-        if (drift) {
-            *selected_text = "北";
-        } else {
-            *selected_text = Utf8FromUtf16ForTest(
-                std::wstring_view(field->doc).substr(field->sel_start, field->sel_len));
-        }
-        return true;
-    }
     bool MoveCaretToAbsolute(std::size_t abs_utf16) override {
         if (field == nullptr) return false;
+        ++abs_moves;
         ops->push_back(abs_utf16 >= field->doc.size() ? "end" : "abs");
         if (move_fails) return false;
         field->sel_start = abs_utf16;
@@ -1203,8 +1448,18 @@ public:
     }
     VoiceTargetedFakeField* field = nullptr;
     std::vector<std::string>* ops = nullptr;
-    bool drift = false;
     bool move_fails = false;  // 批次 1：模拟 UIA 移动失败（caret_move_failed 路径）
+    // 整框域跳过 UIA 光标恢复的断言计数（2026-11-05：Chromium 上 Select() 会让
+    // 后续字符输入失效）；批次 1 尾窗路径仍用 MoveCaretTo。
+    int tail_moves = 0;
+    int abs_moves = 0;
+    // 读回轮询脚本（对齐 macOS Chromium 异步生效语义）：stale_reads = 尚未落地的
+    // 读回次数（每次读回返回旧值并递减）；select_fails = 模拟 UIA 写选区失败。
+    int stale_reads = 0;
+    bool select_fails = false;
+    // swallow_select：SelectTailRange/SelectAbsoluteRange 返回 true 但不落位选区
+    // （模拟 Chromium UIA「S_OK no-op」，键盘选区兜底用例的触发开关）。
+    bool swallow_select = false;
 };
 
 class VoiceTargetedInputInjector : public FakeInputInjector {
@@ -1232,9 +1487,20 @@ public:
             }
         }
     }
+    // 全选粘贴整框替换（Ctrl+A 语义固定=全选，无光标算术）：fake 直接落全文。
+    void ReplaceAllWithPaste(const std::string& text) override {
+        FakeInputInjector::ReplaceAllWithPaste(text);
+        if (paste_all_fails || field == nullptr) return;
+        ops->push_back("paste_all");
+        field->doc = Utf16FromUtf8ForTest(text);
+        field->sel_start = field->doc.size();
+        field->sel_len = 0;
+    }
     VoiceTargetedFakeField* field = nullptr;
     std::vector<std::string>* ops = nullptr;
     bool swallow_backspace = false;
+    // paste_all_fails：模拟全选粘贴未落地（焦点错/粘贴被忽略）——兜底拒绝路径。
+    bool paste_all_fails = false;
 };
 
 class VoiceTargetedHarness {
@@ -1250,14 +1516,18 @@ public:
         reader_ = reader.get();
         auto editor = std::make_unique<VoiceTargetedFakeEditor>();
         editor_ = editor.get();
+        auto clip = std::make_unique<VoiceTargetedFakeClipboardReader>();
+        clip_ = clip.get();
         coordinator_ = std::make_unique<VoiceStickCoordinator>(
             config_, std::move(ble), std::move(asr), &ui_, &input_);
         coordinator_->SetForegroundProbe(std::move(probe));
         coordinator_->SetFocusTextReader(std::move(reader));
         coordinator_->SetTargetedFieldEditor(std::move(editor));
+        coordinator_->SetClipboardFieldReader(std::move(clip));
         reader_->field = &field_;
         editor_->field = &field_;
         editor_->ops = &ops_;
+        clip_->field = &field_;
         input_.field = &field_;
         input_.ops = &ops_;
         coordinator_->SetUiDispatcher([this](std::function<void()> action) {
@@ -1278,6 +1548,7 @@ public:
     std::vector<std::string>& ops() { return ops_; }
     VoiceTargetedFakeEditor& editor() { return *editor_; }
     VoiceTargetedFakeFocusReader& reader() { return *reader_; }
+    VoiceTargetedFakeClipboardReader& clip_reader() { return *clip_; }
     UiLanguage language() const { return EffectiveUiLanguage(config_.ui_language); }
 
     bool PumpOnce() {
@@ -1312,13 +1583,14 @@ public:
         asr_->on_final(text);
         return PumpUntil([this, text] { return input_.pasted_text == text; });
     }
-    bool RunCommand(const std::string& command_text, std::uint32_t session_id) {
+    bool RunCommand(const std::string& command_text, std::uint32_t session_id,
+                    int timeout_ms = 3000) {
         const std::size_t toasts_before = ui_.timed_messages.size();
         RecordAndStop(session_id);
         asr_->on_final(command_text);
-        return PumpUntil([this, toasts_before] {
-            return ui_.timed_messages.size() > toasts_before;
-        });
+        return PumpUntil(
+            [this, toasts_before] { return ui_.timed_messages.size() > toasts_before; },
+            timeout_ms);
     }
     // 直通协调器 UpdateConfig（清注入记录 + 代际 +1）：测试里唯一能赶在 200ms
     // 终验窗口前使在途回调变 stale 的触发源（会话路径受 500ms 最短时长约束）。
@@ -1333,6 +1605,7 @@ private:
     VoiceEditFakeForegroundProbe* probe_ = nullptr;
     VoiceTargetedFakeFocusReader* reader_ = nullptr;
     VoiceTargetedFakeEditor* editor_ = nullptr;
+    VoiceTargetedFakeClipboardReader* clip_ = nullptr;
     FakeBleCentral* ble_ = nullptr;
     FakeAsrClient* asr_ = nullptr;
     std::mutex queue_mutex_;
@@ -1400,7 +1673,7 @@ void TestTargetedCoordinatorDelete() {
     // 粘贴后 fake 字段与记录一致（reader 从字段读，tail=全文）。
     harness.ops().clear();
     assert(harness.RunCommand("删除刚才的北京", 122));
-    assert((harness.ops() == std::vector<std::string>{"select", "backspace", "end"}));
+    assert((harness.ops() == std::vector<std::string>{"select", "read", "backspace"}));
     assert(harness.input().sent_key_combos.size() == 1);
     assert(harness.input().pasted_text == "我去北京上班");  // 命令轮不粘贴
     assert(harness.field().doc == L"我去上班");
@@ -1412,7 +1685,7 @@ void TestTargetedCoordinatorDelete() {
     // 记录已更新（remaining="我去上班"）：第二次删「上班」→ 字段「我去」。
     harness.ops().clear();
     assert(harness.RunCommand("删除刚才的上班", 123));
-    assert((harness.ops() == std::vector<std::string>{"select", "backspace", "end"}));
+    assert((harness.ops() == std::vector<std::string>{"select", "read", "backspace"}));
     assert(harness.field().doc == L"我去");
 }
 
@@ -1445,25 +1718,458 @@ void TestTargetedCoordinatorKeepsAutoEnterNewline() {
     assert(harness.field().doc == L"你好\n");
 }
 
-// 选区读回不符：零删除/零粘贴 + 恢复末尾光标 + TextChanged + 记录保留。
-void TestTargetedCoordinatorSelectionReadbackMismatch() {
+// 选区读回不符用例已由 TestTargetedCoordinatorReadbackPollExhausts 覆盖
+// （2026-11-04 读回轮询改造：drift 恒漂移 = stale_reads 耗尽语义的特例）。
+
+// 读回轮询收敛（Chromium 异步生效，对齐 macOS 780d1a2）：选区写经 renderer
+// 异步落地，前 2 次读回仍是旧值，第 3 次读回命中后才执行动作——写一次选区、
+// 轮询只追加读操作；原生目标（stale_reads=0）首次读即命中，零重试。
+void TestTargetedCoordinatorReadbackPollConverges() {
     AppConfig config = AppConfig::Defaults();
     config.refine_enabled = false;
     config.auto_enter = false;
     VoiceTargetedHarness harness(config);
-    assert(harness.PasteText("我去北京上班", 151));
-    harness.editor().drift = true;
+    assert(harness.PasteText("我去北京上班", 221));
+    harness.editor().stale_reads = 2;
     harness.ops().clear();
-    assert(harness.RunCommand("删除刚才的北京", 152));
-    assert((harness.ops() == std::vector<std::string>{"select", "end"}));  // 无 backspace
+    assert(harness.RunCommand("删除刚才的北京", 222));
+    // 1 次写选区 + 3 次读回（前 2 次旧值）→ 命中 → 一次 Backspace → 终验。
+    // 整框域不做 UIA 光标恢复（Chromium Select() 会让后续输入失效），故无 "end"。
+    assert((harness.ops() == std::vector<std::string>{"select", "read", "read", "read",
+                                                      "backspace"}));
+    assert(harness.input().sent_key_combos.size() == 1);
+    assert(harness.field().doc == L"我去上班");
+    std::string expected = Tr(StringId::kVoiceTargetedDeleted, harness.language());
+    const auto marker = expected.find("%d");
+    expected.replace(marker, 2, "2");
+    assert(harness.ui().timed_messages.back() == TargetedToast(expected.c_str()));
+}
+
+// 读回轮询耗尽：目标选区写彻底不生效（5 次读回全旧值）→ 零改动拒绝（零退格/
+// 零粘贴、恢复末尾光标、TextChanged toast）；字段未被改动 → 记录保留，同命令
+// 重试直接生效（安全模型：验证不过绝不盲改）。
+void TestTargetedCoordinatorReadbackPollExhausts() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 231));
+    harness.editor().stale_reads = 99;
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 232));
+    // UIA 写路径耗尽（5 次读回全旧值）→ 整框重写兜底（ValuePattern.SetValue）
+    // 成功 → 终验通过（整框域不做 UIA 光标恢复 → 无 "end"）。
+    assert((harness.ops() ==
+            std::vector<std::string>{"select", "read", "read", "read", "read", "read",
+                                     "paste_all"}));
+    assert(harness.field().doc == L"我去上班");
+    std::string expected_deleted = Tr(StringId::kVoiceTargetedDeleted, harness.language());
+    {
+        const auto marker = expected_deleted.find("%d");
+        expected_deleted.replace(marker, 2, "2");
+    }
+    assert(harness.ui().timed_messages.back() == TargetedToast(expected_deleted.c_str()));
+    // 记录已更新（remaining="我去上班"）：再删「上班」走 UIA 原生路径直命中。
+    harness.editor().stale_reads = 0;
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的上班", 233));
+    assert((harness.ops() == std::vector<std::string>{"select", "read", "backspace"}));
+    assert(harness.field().doc == L"我去");
+}
+
+// 兜底层级：整框重写（ValuePattern.SetValue）优先——Chromium 目标选区读写
+// 通道全死时（2026-11-04 ZCode 实测 Select() 写与 GetSelection 读均失效），
+// 整框重写不依赖选区通道，正是「对整个输入框内容进行编辑」的用户语义。
+void TestTargetedCoordinatorWholeFieldRewriteSucceeds() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 281));
+    harness.editor().swallow_select = true;
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 282));
+    // UIA 选区写耗尽（read×5）→ 全选粘贴整框替换（paste_all）→ 终验通过。
+    assert(std::find(harness.ops().begin(), harness.ops().end(), "paste_all") !=
+           harness.ops().end());
+    assert(harness.field().doc == L"我去上班");
+    std::string expected = Tr(StringId::kVoiceTargetedDeleted, harness.language());
+    const auto marker = expected.find("%d");
+    expected.replace(marker, 2, "2");
+    assert(harness.ui().timed_messages.back() == TargetedToast(expected.c_str()));
+    // 无键盘选区序列（整框重写优先于键盘兜底）。
+    assert(std::find(harness.input().sent_key_combos.begin(),
+                     harness.input().sent_key_combos.end(),
+                     "Ctrl+End") == harness.input().sent_key_combos.end());
+    // swallow 解除后回归 UIA 原生路径（原生目标零回归底线）。
+    harness.editor().swallow_select = false;
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的上班", 283));
+    assert((harness.ops() == std::vector<std::string>{"select", "read", "backspace"}));
+    assert(harness.field().doc == L"我去");
+}
+
+// caret 缺失（微信 GetSelection 间歇失败，选区状态未初始化 → caret_abs 哨兵）：
+// 整框替换不依赖光标——不再被「无法校验光标」门槛拒绝，跳过 recent 域直接整框域。
+void TestTargetedCoordinatorCaretMissingWholeFieldRewrite() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 311));
+    harness.reader().caret_missing = true;
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 312));
+    assert((harness.ops() == std::vector<std::string>{"select", "read", "backspace"}));
+    assert(harness.field().doc == L"我去上班");
+    std::string expected = Tr(StringId::kVoiceTargetedDeleted, harness.language());
+    const auto marker = expected.find("%d");
+    expected.replace(marker, 2, "2");
+    assert(harness.ui().timed_messages.back() == TargetedToast(expected.c_str()));
+}
+
+// 冷态重试（微信 MMUI a11y 树按需激活，2026-11-04 实锤：闲置后树被回收，首次
+// 查询触发异步构建，单次查询拿不到 TextPattern）：全文读不可用按 100/200/400/
+// 800ms 重试等树建好，streak 内收敛 → 编辑正常执行；验证语义零放宽。
+void TestTargetedCoordinatorFieldRereadRecovers() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 331));
+    harness.reader().fulltext_fail_streak = 3;  // 首读 + 2 次重试失败，第 4 次收敛
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 332));
+    // 读取计数 = 接管链 4 次（首读 + 3 次重试，第 4 次收敛）+ 终验读回 1 次。
+    assert(harness.reader().fulltext_reads == 5);
+    assert((harness.ops() == std::vector<std::string>{"select", "read", "backspace"}));
+    assert(harness.field().doc == L"我去上班");
+    std::string expected = Tr(StringId::kVoiceTargetedDeleted, harness.language());
+    const auto marker = expected.find("%d");
+    expected.replace(marker, 2, "2");
+    assert(harness.ui().timed_messages.back() == TargetedToast(expected.c_str()));
+}
+
+// 冷态重试耗尽（树始终不暴露）：按 verify_unavailable 拒绝——零写入、字段零改动
+//（安全模型：验证不过绝不盲改）。
+void TestTargetedCoordinatorFieldRereadExhaustedRejects() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 333));
+    harness.reader().fulltext_fail_streak = 999;  // 恒冷
+    harness.clip_reader().available = false;      // 剪贴板通道也不可用（全通道拒绝）
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 334, 6000));
+    assert(harness.reader().fulltext_reads == 5);  // 首读 + 4 次重试
+    assert(harness.ops().empty());                 // 零写入
     assert(harness.field().doc == L"我去北京上班");
     assert(harness.ui().timed_messages.back() ==
-           TargetedToast(Tr(StringId::kVoiceTargetedTextChanged, harness.language()).c_str()));
-    // 记录保留：漂移关闭后同命令可再执行。
-    harness.editor().drift = false;
+           TargetedToast(Tr(StringId::kVoiceEditUnreadable, harness.language()).c_str()));
+}
+
+// full_truncated（超 200k 上限）不走冷态重试（重试救不了超长）：单次读取即拒。
+void TestTargetedCoordinatorFieldTruncatedNoReread() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 335));
+    harness.reader().fulltext_truncated = true;
     harness.ops().clear();
-    assert(harness.RunCommand("删除刚才的北京", 153));
-    assert((harness.ops() == std::vector<std::string>{"select", "backspace", "end"}));
+    assert(harness.RunCommand("删除刚才的北京", 336));
+    assert(harness.reader().fulltext_reads == 1);  // 无重试
+    assert(harness.ops().empty());
+    assert(harness.field().doc == L"我去北京上班");
+}
+
+// 剪贴板回读 fallback（微信 4.2.0.8 MMUI 不暴露 UIA，路线 A「标志点火 + 重启」
+// 已真机证伪）：UIA 全文读不可用（重试耗尽）→ 剪贴板通道（Ctrl+A/C）读全文 →
+// 整框域替换 → 终验同样走剪贴板读回 → ok。
+void TestTargetedCoordinatorClipboardFallbackRewriteSucceeds() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 341));
+    harness.reader().fulltext_fail_streak = 999;  // UIA 恒不可用（微信形态）
+    harness.editor().select_fails = true;         // UIA 选区写也不可用（微信形态）
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 342, 6000));
+    // 两次读取（接管初读 + 终验读回）；构造替换文本复用接管阶段的全文，
+    // 避免第三次全选闪烁。
+    assert(harness.clip_reader().reads == 2);
+    assert(std::find(harness.ops().begin(), harness.ops().end(), "paste_all") !=
+           harness.ops().end());
+    assert(harness.field().doc == L"我去上班");
+    std::string expected = Tr(StringId::kVoiceTargetedDeleted, harness.language());
+    const auto marker = expected.find("%d");
+    expected.replace(marker, 2, "2");
+    assert(harness.ui().timed_messages.back() == TargetedToast(expected.c_str()));
+}
+
+// 剪贴板通道也不可用（剪贴板被占用/目标不响应 Ctrl+C）：重试耗尽后
+// verify_unavailable 拒绝——零写入、字段零改动。
+void TestTargetedCoordinatorClipboardFallbackUnavailableRejects() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 343));
+    harness.reader().fulltext_fail_streak = 999;
+    harness.clip_reader().available = false;
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 344, 6000));
+    assert(harness.reader().fulltext_reads == 5);  // 首读 + 4 次重试
+    assert(harness.ops().empty());
+    assert(harness.field().doc == L"我去北京上班");
+    assert(harness.ui().timed_messages.back() ==
+           TargetedToast(Tr(StringId::kVoiceEditUnreadable, harness.language()).c_str()));
+}
+
+// 剪贴板读到的全文不含目标：域解析拒绝，零写入（绝不盲改）。
+void TestTargetedCoordinatorClipboardFallbackMismatchRejects() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 345));
+    harness.reader().fulltext_fail_streak = 999;
+    harness.clip_reader().script = {"完全无关的内容"};
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 346, 6000));
+    assert(harness.ops().empty());
+    assert(harness.field().doc == L"我去北京上班");
+}
+
+// 剪贴板终验读回旧文本（粘贴未落地）：result_unconfirmed，不伪造成功。
+void TestTargetedCoordinatorClipboardFinalVerifyMismatch() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 347));
+    harness.reader().fulltext_fail_streak = 999;
+    harness.editor().select_fails = true;  // UIA 选区写也不可用（微信形态）
+    // 接管与构造替换文本读回旧全文；终验仍读回旧全文（粘贴未落地）。
+    harness.clip_reader().script = {"我去北京上班", "我去北京上班", "我去北京上班"};
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 348, 8000));
+    assert(harness.ui().timed_messages.back() ==
+           TargetedToast(Tr(StringId::kVoiceTargetedUnconfirmed, harness.language()).c_str()));
+}
+
+// domain_mode=whole_field（新默认）：刚说完的话也在**整个输入框**检索——即使
+// recent 域可唯一命中，整框有两处「北京」时按整框规则追问「第几个」；旧行为
+// （recent_first）会直接改 recent 那处。同时验证该模式不构建 recent 域，
+// scope_seconds 时间窗对 targeted 不再生效。
+void TestTargetedWholeFieldScopeIgnoresRecent() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    assert(config.voice_edit.domain_mode == VoiceEditDomainMode::kWholeField);
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 351));
+    // 用户手动追加第二处「北京」：整框两处，recent（remaining）仍唯一。
+    harness.field().doc = L"我去北京上班，北京很好";
+    harness.field().sel_start = harness.field().doc.size();
+    harness.field().sel_len = 0;
+    harness.ops().clear();
+    assert(harness.RunCommand("把北京改成上海", 352));
+    // 整框两处 → 追问「第几个」，零写入、字段不变。
+    assert(harness.ops().empty());
+    assert(harness.field().doc == L"我去北京上班，北京很好");
+    assert(harness.ui().timed_messages.back().find("北京") != std::string::npos);
+
+    // 对比：recent_first 同场景直接改 recent 唯一命中的那处（旧行为回归）。
+    AppConfig recent_config = AppConfig::Defaults();
+    recent_config.refine_enabled = false;
+    recent_config.auto_enter = false;
+    recent_config.voice_edit.domain_mode = VoiceEditDomainMode::kRecentFirst;
+    VoiceTargetedHarness recent_harness(recent_config);
+    assert(recent_harness.PasteText("我去北京上班", 353));
+    recent_harness.field().doc = L"我去北京上班，北京很好";
+    recent_harness.field().sel_start = recent_harness.field().doc.size();
+    recent_harness.field().sel_len = 0;
+    recent_harness.ops().clear();
+    assert(recent_harness.RunCommand("把北京改成上海", 354));
+    assert(recent_harness.field().doc == L"我去上海上班，北京很好");
+}
+
+// 批量替换「全部」：整个输入框两处「北京」都改成「上海」（一次整框粘贴）。
+void TestTargetedBatchReplaceAll() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("北京很好", 361));
+    harness.field().doc = L"北京很好，北京很美";
+    harness.field().sel_start = harness.field().doc.size();
+    harness.field().sel_len = 0;
+    harness.ops().clear();
+    assert(harness.RunCommand("把北京全部改成上海", 362));
+    assert(harness.field().doc == L"上海很好，上海很美");
+    assert(std::find(harness.ops().begin(), harness.ops().end(), "paste_all") !=
+           harness.ops().end());
+}
+
+// 批量替换范围「第一个到第二个」：只改前两处，第三处保留。
+void TestTargetedBatchReplaceRange() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("北京一", 363));
+    harness.field().doc = L"北京一，北京二，北京三";
+    harness.field().sel_start = harness.field().doc.size();
+    harness.field().sel_len = 0;
+    harness.ops().clear();
+    assert(harness.RunCommand("把第一个到第二个北京改成上海", 364));
+    assert(harness.field().doc == L"上海一，上海二，北京三");
+}
+
+// 「全部」匹配超过 50 处：拒绝（防高频词误伤），零写入。
+void TestTargetedBatchTooManyRejects() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("北京", 365));
+    std::wstring many;
+    for (int i = 0; i < 51; ++i) many += L"北京";
+    harness.field().doc = many;
+    harness.field().sel_start = harness.field().doc.size();
+    harness.field().sel_len = 0;
+    harness.ops().clear();
+    assert(harness.RunCommand("把北京全部改成上海", 366, 6000));
+    assert(harness.ops().empty());
+    assert(harness.field().doc == many);  // 字段零改动
+}
+
+// 批量删除导致字段清空：拒绝并提示（决策：不支持删除全部内容），零写入。
+void TestTargetedBatchDeleteAllRejects() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("北京北京北京", 367));
+    harness.field().doc = L"北京北京北京";
+    harness.field().sel_start = harness.field().doc.size();
+    harness.field().sel_len = 0;
+    harness.ops().clear();
+    assert(harness.RunCommand("把北京全部删掉", 368, 6000));
+    assert(harness.ops().empty());
+    assert(harness.field().doc == L"北京北京北京");  // 字段零改动
+}
+
+// 光标结构化删除：删光标所在句（含句末标点），不依赖语音输入记录。
+void TestCaretDeleteSentence() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("第一句。第二句。第三句。", 371));
+    harness.field().sel_start = 5;  // 「第二句」中间
+    harness.field().sel_len = 0;
+    harness.ops().clear();
+    assert(harness.RunCommand("删掉这句话", 372));
+    assert(harness.field().doc == L"第一句。第三句。");
+}
+
+// 无光标（微信剪贴板通道）：明确拒绝，不降级为「删最后一句」。
+void TestCaretDeleteNoCaretRejects() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("第一句。第二句。", 375));
+    harness.reader().caret_missing = true;
+    harness.ops().clear();
+    assert(harness.RunCommand("删掉这句话", 376, 6000));
+    assert(harness.ops().empty());
+    assert(harness.field().doc == L"第一句。第二句。");
+}
+
+// 「删掉这句话」整段只有一句（无句末标点）→ 允许删空（清空输入框）。
+// 与批量「全部删掉」不同：光标位置明确，删空是用户意图。
+void TestCaretDeleteAllAllowed() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("版本3.14发布了，谢谢", 377));
+    harness.field().sel_start = 5;
+    harness.field().sel_len = 0;
+    harness.ops().clear();
+    assert(harness.RunCommand("删掉这句话", 378, 6000));
+    assert(harness.field().doc.empty());  // 允许删空
+}
+
+// 整框域（批量/结构化删除/替换）不做 UIA 光标恢复：ReplaceAllWithPaste 已把
+// 光标放在自然位置；UIA TextRange.Select() 在 Chromium contenteditable 上会让
+// 后续字符输入失效（2026-11-05 真机复刻：ZCode 删空后无法继续输入，UIA 焦点
+// 仍报在 Edit，但 SendInput 字符被吞；对照组不做 MoveCaret 时输入正常）。
+void TestWholeFieldSkipsUiaCaretRestore() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("版本3.14发布了，谢谢", 381));
+    harness.field().sel_start = 5;
+    harness.field().sel_len = 0;
+    harness.ops().clear();
+    harness.editor().abs_moves = 0;
+    assert(harness.RunCommand("删掉这句话", 382, 6000));
+    assert(harness.field().doc.empty());       // 删空仍生效
+    assert(harness.editor().abs_moves == 0);   // 未调用 MoveCaretToAbsolute
+}
+
+// 删空终验：Chromium 空 contenteditable 的 GetText 返回占位换行 "\n"（ZCode
+// 真机实测），期望空串必须判一致——否则轮询 5 次后误报「修改结果未能确认」
+//（2026-11-05 用户实报：删空成功、光标正常，但浮窗显示未能确认）。
+void TestCaretDeleteAllPlaceholderNewlineVerifies() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("版本3.14发布了，谢谢", 383));
+    harness.field().sel_start = 5;
+    harness.field().sel_len = 0;
+    harness.reader().empty_field_newline = true;
+    harness.ops().clear();
+    assert(harness.RunCommand("删掉这句话", 384, 6000));
+    assert(harness.field().doc.empty());  // 删空仍生效
+    const std::string unconfirmed =
+        TargetedToast(Tr(StringId::kVoiceTargetedUnconfirmed, harness.language()).c_str());
+    for (const auto& toast : harness.ui().timed_messages) {
+        assert(toast != unconfirmed);
+    }
+}
+
+// 全兜底失败（全选粘贴未落地）：Ctrl+End 恢复 + fieldMismatch，
+// 零改动、记录保留（安全模型：验证不过绝不盲改）。
+void TestTargetedCoordinatorAllFallbacksFailRejects() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    assert(harness.PasteText("我去北京上班", 291));
+    harness.editor().swallow_select = true;
+    harness.input().paste_all_fails = true;
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 292, 6000));
+    assert(std::find(harness.ops().begin(), harness.ops().end(), "backspace") ==
+           harness.ops().end());
+    assert(harness.field().doc == L"我去北京上班");  // 零改动
+    // 粘贴未落地 = still_old → 记录保留 + 「结果未确认」提示（窗末分类语义）。
+    assert(harness.ui().timed_messages.back() ==
+           TargetedToast(Tr(StringId::kVoiceTargetedUnconfirmed, harness.language()).c_str()));
+    // 记录保留：开关全关后同命令重试，UIA 原生路径直接生效。
+    harness.editor().swallow_select = false;
+    harness.input().paste_all_fails = false;
+    harness.ops().clear();
+    assert(harness.RunCommand("删除刚才的北京", 293, 3000));
     assert(harness.field().doc == L"我去上班");
 }
 
@@ -1482,12 +2188,11 @@ void TestTargetedCoordinatorFinalVerifyFailsInvalidates() {
     assert(harness.ui().timed_messages.back() ==
            TargetedToast(Tr(StringId::kVoiceTargetedUnconfirmed, harness.language()).c_str()));
     // 记录保留（动作未落地）：swallow 关闭后同命令重试直接生效（批次 2 整框域
-    // 绝对坐标路径：绝对选区 → 退格 → 光标平移回编辑点，对应 Mac「未落地重试
-    // select(2,0)」同款语义）。
+    // 绝对坐标路径：绝对选区 → 退格；整框域不做 UIA 光标恢复 → 无 "abs"）。
     harness.input().swallow_backspace = false;
     harness.ops().clear();
     assert(harness.RunCommand("删除刚才的北京", 163));
-    assert((harness.ops() == std::vector<std::string>{"select", "backspace", "abs"}));
+    assert((harness.ops() == std::vector<std::string>{"select", "read", "backspace"}));
     assert(harness.field().doc == L"我去上班");
 }
 
@@ -1499,6 +2204,7 @@ void TestTargetedCoordinatorOffModeUnreadableRejects() {
     config.voice_edit.verify_mode = VoiceEditVerifyMode::kOff;
     VoiceTargetedHarness harness(config);
     harness.reader().readable = false;
+    harness.clip_reader().available = false;  // 剪贴板通道也不可用（严禁盲改）
     assert(harness.PasteText("我去北京上班", 171));
     assert(harness.RunCommand("删除刚才的北京", 172));
     assert(harness.input().sent_key_combos.empty());
@@ -1532,7 +2238,7 @@ void TestTargetedCoordinatorStaleGeneration() {
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     while (harness.PumpOnce()) {
     }
-    assert((harness.ops() == std::vector<std::string>{"select", "backspace"}));
+    assert((harness.ops() == std::vector<std::string>{"select", "read", "backspace"}));
     std::string expected = Tr(StringId::kVoiceTargetedDeleted, harness.language());
     for (const auto& toast : harness.ui().timed_messages) {
         assert(toast.find(expected.substr(0, expected.find("%d"))) == std::string::npos);
@@ -1585,7 +2291,10 @@ void TestTargetedCoordinatorUnscopedReplace() {
     // “广州”不存在时必须作为普通正文，不得吞掉或误改。
     assert(harness.PasteText("把广州改成杭州", 208));
     assert(harness.input().pasted_text == "把广州改成杭州");
-    assert(harness.field().doc == L"我今天去上海上班。把广州改成杭州");
+    // 整框域不再做 UIA 光标恢复（Chromium TextRange.Select 会让后续字符输入
+    // 失效，2026-11-05 真机复刻）：第一次替换走 UIA 选区路径后光标留在编辑点
+    //（「上海」之后），后续普通正文粘贴落在这里——不再跳到全文末尾。
+    assert(harness.field().doc == L"我今天去上海把广州改成杭州上班。");
 }
 
 // 长文档终验：tail 恰为 512 窗口、替换变长使 expected_tail=514（>512）时，公共后缀
@@ -1633,7 +2342,13 @@ void ExpectTargetedCommand(std::string_view text, VoiceTargetedActionKind kind,
     if (r->command.target != target || r->command.position != pos ||
         r->command.action.kind != kind ||
         r->command.has_explicit_scope != has_explicit_scope) {
-        std::printf("FAIL targeted parse: %s\n", name);
+        std::printf(
+            "FAIL targeted parse: %s target=[%s] want=[%s] pos=%d want=%d kind=%d want=%d "
+            "scope=%d want=%d\n",
+            name, r->command.target.c_str(), std::string(target).c_str(),
+            static_cast<int>(r->command.position), static_cast<int>(pos),
+            static_cast<int>(r->command.action.kind), static_cast<int>(kind),
+            r->command.has_explicit_scope ? 1 : 0, has_explicit_scope ? 1 : 0);
         assert(false && "targeted command mismatch");
     }
     if (kind == VoiceTargetedActionKind::kReplace &&
@@ -2096,6 +2811,46 @@ void TestTargetedCursorRestore() {
     assert(MapWholeFieldEditToRemaining("我去北京上班", 2, 2, "上海") == "我去上海上班");
 }
 
+// 整框域终验文本比较：空期望容忍编辑器占位换行（Chromium 空 contenteditable
+// 的 GetText 返回 "\n"），非空期望严格逐字节比较。
+void TestTargetedWholeFieldMatches() {
+    assert(VoiceTargetedWholeFieldMatches("", ""));
+    assert(VoiceTargetedWholeFieldMatches("\n", ""));      // 空 contenteditable 占位
+    assert(VoiceTargetedWholeFieldMatches("\r\n", ""));
+    assert(VoiceTargetedWholeFieldMatches("\n\n", ""));
+    assert(!VoiceTargetedWholeFieldMatches(" ", ""));       // 空格是真实内容
+    assert(!VoiceTargetedWholeFieldMatches("第一句。", ""));
+    assert(!VoiceTargetedWholeFieldMatches("", "第一句。"));
+    assert(VoiceTargetedWholeFieldMatches("第一句。", "第一句。"));
+    // 非空期望不做尾部换行宽容（真实差异必须报未确认）。
+    assert(!VoiceTargetedWholeFieldMatches("第一句。\n", "第一句。"));
+    assert(!VoiceTargetedWholeFieldMatches("第一句。", "第一句。\n"));
+}
+
+// 整框重写替换构造（全文定位 + 簇边界精确切片；ValuePattern.SetValue 兜底用）。
+void TestWholeFieldReplacement() {
+    // 中文替换：「我去北京上班」[2,4)→「上海」=「我去上海上班」。
+    assert(BuildWholeFieldReplacement("我去北京上班", 2, 4, "上海") == "我去上海上班");
+    // 删除（空 replacement）：[2,4) 删「北京」=「我去上班」。
+    assert(BuildWholeFieldReplacement("我去北京上班", 2, 4, "") == "我去上班");
+    // 开头/末尾区间。
+    assert(BuildWholeFieldReplacement("我去北京上班", 0, 2, "你们") == "你们北京上班");
+    assert(BuildWholeFieldReplacement("我去北京上班", 4, 6, "干活") == "我去北京干活");
+    // emoji 簇（surrogate 对 = 2 码元 1 簇）：「我去🎉上班」的 🎉 = u16 [2,4)，
+    // 替换为「北京」=「我去北京上班」。
+    assert(BuildWholeFieldReplacement("我去\xF0\x9F\x8E\x89上班", 2, 4, "北京") ==
+           "我去北京上班");
+    // 非 grapheme 边界：u16=3 落在 🎉 内部 → 拒绝。
+    assert(!BuildWholeFieldReplacement("我去\xF0\x9F\x8E\x89上班", 1, 3, "x").has_value());
+    assert(!BuildWholeFieldReplacement("我去\xF0\x9F\x8E\x89上班", 3, 4, "x").has_value());
+    // 越界 / 倒序 / 空区间 → 拒绝。
+    assert(!BuildWholeFieldReplacement("我去上班", 2, 99, "x").has_value());
+    assert(!BuildWholeFieldReplacement("我去上班", 4, 2, "x").has_value());
+    assert(!BuildWholeFieldReplacement("我去上班", 2, 2, "x").has_value());
+    // CRLF 归一后 LF 字段：\n 自成 1 簇。
+    assert(BuildWholeFieldReplacement("你好\n世界", 3, 5, "您") == "你好\n您");
+}
+
 // 序数应答解析（与 macOS VoiceEditOrdinalReplyTests 同向量）。
 void TestVoiceEditOrdinalReply() {
     const auto parse = [](std::string_view text, std::string_view target) {
@@ -2207,6 +2962,10 @@ void TestVoiceEditUndoPhraseAndFallback() {
 
 void RunVoiceEditTests() {
     TestVoiceEditParserPositive();
+    TestCaretDeleteLocators();
+    TestCaretMeasurementVectors();
+    TestCaretDeleteParser();
+    TestTargetedBatchParser();
     TestVoiceEditParserDeleteAllForms();
     TestVoiceEditParserNegative();
     TestVoiceEditGraphemes();
@@ -2223,6 +2982,8 @@ void RunVoiceEditTests() {
     TestTargetedPositionParse();
     TestTargetedDomainResolve();
     TestTargetedCursorRestore();
+    TestTargetedWholeFieldMatches();
+    TestWholeFieldReplacement();
     TestVoiceEditOrdinalReply();
     TestVoiceEditUndoPhraseAndFallback();
 #ifdef _WIN32
@@ -2234,10 +2995,32 @@ void RunVoiceEditTests() {
     TestVoiceEditCoordinatorUnverifiedWindowExecutes();
     TestVoiceEditCoordinatorStrictRejectsUnreadable();
     TestVoiceEditCoordinatorDisabledPastesNormally();
+    TestVoiceEditCoordinatorElevatedForegroundSkipsPaste();
     TestTargetedCoordinatorDelete();
     TestTargetedCoordinatorReplace();
     TestTargetedCoordinatorKeepsAutoEnterNewline();
-    TestTargetedCoordinatorSelectionReadbackMismatch();
+    TestTargetedCoordinatorReadbackPollConverges();
+    TestTargetedCoordinatorReadbackPollExhausts();
+    TestTargetedCoordinatorAllFallbacksFailRejects();
+    TestTargetedCoordinatorWholeFieldRewriteSucceeds();
+    TestTargetedCoordinatorCaretMissingWholeFieldRewrite();
+    TestTargetedCoordinatorFieldRereadRecovers();
+    TestTargetedCoordinatorFieldRereadExhaustedRejects();
+    TestTargetedCoordinatorFieldTruncatedNoReread();
+    TestTargetedCoordinatorClipboardFallbackRewriteSucceeds();
+    TestTargetedCoordinatorClipboardFallbackUnavailableRejects();
+    TestTargetedCoordinatorClipboardFallbackMismatchRejects();
+    TestTargetedCoordinatorClipboardFinalVerifyMismatch();
+    TestTargetedWholeFieldScopeIgnoresRecent();
+    TestTargetedBatchReplaceAll();
+    TestTargetedBatchReplaceRange();
+    TestTargetedBatchTooManyRejects();
+    TestTargetedBatchDeleteAllRejects();
+    TestCaretDeleteSentence();
+    TestCaretDeleteNoCaretRejects();
+    TestCaretDeleteAllAllowed();
+    TestWholeFieldSkipsUiaCaretRestore();
+    TestCaretDeleteAllPlaceholderNewlineVerifies();
     TestTargetedCoordinatorFinalVerifyFailsInvalidates();
     TestTargetedCoordinatorOffModeUnreadableRejects();
     TestTargetedCoordinatorStaleGeneration();

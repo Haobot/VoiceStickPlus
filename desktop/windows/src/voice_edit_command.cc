@@ -1,6 +1,7 @@
 #include "voice_edit_command.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <span>
 
@@ -466,6 +467,21 @@ std::string_view VoiceEditVerifyModeName(VoiceEditVerifyMode mode) {
     return "auto";
 }
 
+VoiceEditDomainMode VoiceEditDomainModeFromName(std::string_view name,
+                                                VoiceEditDomainMode fallback) {
+    if (name == "whole_field") return VoiceEditDomainMode::kWholeField;
+    if (name == "recent_first") return VoiceEditDomainMode::kRecentFirst;
+    return fallback;
+}
+
+std::string_view VoiceEditDomainModeName(VoiceEditDomainMode mode) {
+    switch (mode) {
+        case VoiceEditDomainMode::kWholeField: return "whole_field";
+        case VoiceEditDomainMode::kRecentFirst: return "recent_first";
+    }
+    return "whole_field";
+}
+
 std::string_view VoiceEditRejectReasonName(VoiceEditRejectReason reason) {
     switch (reason) {
         case VoiceEditRejectReason::kNone: return "none";
@@ -726,6 +742,289 @@ VoiceEditPlan PlanVoiceEdit(std::string_view remaining_text, bool pressed_enter,
             : (field.caret_at_end && anchor_result.anchor.anchor_end == field.tail_utf16_length);
     plan.needs_caret_move = !caret_at_anchor;
     return plan;
+}
+
+// ======================== 光标结构化删除 ========================
+
+namespace {
+
+struct CaretIndexEntry {
+    std::size_t utf16_offset = 0;
+    std::size_t utf16_length = 1;
+    char32_t value = 0;
+    bool sentence_end = false;
+};
+
+bool IsSentenceEndPunctuation(char32_t cp) {
+    return cp == U'。' || cp == U'！' || cp == U'？' || cp == U'；' || cp == U'.' ||
+           cp == U'!' || cp == U'?' || cp == U';' || cp == U'…';
+}
+
+bool IsAsciiDigit(char32_t cp) { return cp >= U'0' && cp <= U'9'; }
+
+bool IsAsciiLetter(char32_t cp) {
+    return (cp >= U'a' && cp <= U'z') || (cp >= U'A' && cp <= U'Z');
+}
+
+// 常见英文缩写（'.' 前最后一个词）：Mr./Mrs./Ms./Dr./Prof./Sr./Jr./St./vs./etc.
+bool IsCommonAbbreviation(const std::vector<CaretIndexEntry>& index,
+                          std::size_t dot_index) {
+    if (dot_index == 0) return false;
+    std::size_t begin = dot_index;
+    while (begin > 0 && IsAsciiLetter(index[begin - 1].value)) --begin;
+    if (begin == dot_index) return false;  // '.' 前不是字母
+    std::string word;
+    for (std::size_t i = begin; i < dot_index; ++i) {
+        word.push_back(static_cast<char>(index[i].value));
+    }
+    std::string lower;
+    lower.reserve(word.size());
+    for (const char c : word) {
+        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    static constexpr std::string_view kAbbreviations[] = {
+        "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc",
+    };
+    for (const auto abbreviation : kAbbreviations) {
+        if (lower == abbreviation) return true;
+    }
+    return false;
+}
+
+// 句末标点是否真正的句子边界（规则增强）：
+//   '.'：前后都是数字（小数点）→ 否；前是常见缩写 → 否；否则是；
+//   '…'：连续 ≥2 个时只有最后一个算边界；单个不算；
+//   其余（。！？；!?;）→ 是。
+bool IsSentenceBoundary(const std::vector<CaretIndexEntry>& index, std::size_t i) {
+    if (!index[i].sentence_end) return false;
+    const char32_t cp = index[i].value;
+    if (cp == U'.') {
+        const bool prev_digit = i > 0 && IsAsciiDigit(index[i - 1].value);
+        const bool next_digit = i + 1 < index.size() && IsAsciiDigit(index[i + 1].value);
+        if (prev_digit && next_digit) return false;  // 3.14
+        if (IsCommonAbbreviation(index, i)) return false;  // Mr.
+        return true;
+    }
+    if (cp == U'…') {
+        if (i + 1 < index.size() && index[i + 1].value == U'…') return false;  // 中间
+        return i > 0 && index[i - 1].value == U'…';  // 最后一个 '…' 才是边界
+    }
+    return true;
+}
+
+// 码点索引（UTF-16 偏移 + 长度 + 值 + 是否句末标点）。
+std::vector<CaretIndexEntry> BuildCaretIndex(std::string_view text) {
+    std::vector<CaretIndexEntry> index;
+    std::size_t utf16 = 0;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        const auto cp = DecodeUtf8(text, pos);
+        CaretIndexEntry entry;
+        entry.utf16_offset = utf16;
+        entry.utf16_length = cp.value > 0xFFFF ? 2 : 1;
+        entry.value = cp.value;
+        entry.sentence_end = IsSentenceEndPunctuation(cp.value);
+        index.push_back(entry);
+        utf16 += entry.utf16_length;
+        pos += cp.length;
+    }
+    return index;
+}
+
+std::size_t TotalUtf16(const std::vector<CaretIndexEntry>& index) {
+    return index.empty() ? 0 : index.back().utf16_offset + index.back().utf16_length;
+}
+
+// 光标（UTF-16 偏移）落在的码点下标；光标在末尾返回 index.size()。
+std::size_t CaretCodePointIndex(const std::vector<CaretIndexEntry>& index,
+                                std::size_t total_utf16, std::size_t caret_utf16) {
+    if (caret_utf16 > total_utf16) return index.size();
+    for (std::size_t i = 0; i < index.size(); ++i) {
+        if (caret_utf16 < index[i].utf16_offset + index[i].utf16_length) return i;
+    }
+    return index.size();
+}
+
+// UTF-16 偏移 → 字节偏移（越界置 *found=false）。
+std::size_t ByteOffsetForUtf16(std::string_view text, std::size_t target_utf16,
+                               bool* found) {
+    *found = false;
+    std::size_t utf16 = 0;
+    std::size_t pos = 0;
+    while (pos <= text.size()) {
+        if (utf16 == target_utf16) {
+            *found = true;
+            return pos;
+        }
+        if (pos == text.size()) break;
+        const auto cp = DecodeUtf8(text, pos);
+        utf16 += cp.value > 0xFFFF ? 2 : 1;
+        pos += cp.length;
+    }
+    return text.size();
+}
+
+// 行表：[start_byte, end_byte)（不含 \n）。
+std::vector<std::pair<std::size_t, std::size_t>> BuildLineTable(std::string_view text) {
+    std::vector<std::pair<std::size_t, std::size_t>> lines;
+    std::size_t line_start = 0;
+    for (std::size_t i = 0; i <= text.size(); ++i) {
+        if (i == text.size() || text[i] == '\n') {
+            lines.emplace_back(line_start, i);
+            line_start = i + 1;
+        }
+    }
+    return lines;
+}
+
+std::size_t CaretLineIndex(const std::vector<std::pair<std::size_t, std::size_t>>& lines,
+                           std::size_t caret_byte) {
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (caret_byte >= lines[i].first && caret_byte <= lines[i].second) return i;
+    }
+    return lines.empty() ? 0 : lines.size() - 1;
+}
+
+}  // namespace
+
+std::optional<VoiceEditCaretDeleteKind> ParseCaretDeleteCommand(std::string_view text) {
+    const std::string command = NormalizeCommandText(text);
+    if (command.empty()) return std::nullopt;
+    static constexpr std::string_view kSentenceForms[] = {
+        "删掉这句话", "删除这句话", "删掉这一句", "删除这一句",
+        "删掉这句",   "这一句删掉", "这句话删掉",
+    };
+    static constexpr std::string_view kParagraphForms[] = {
+        "删掉这一段", "删除这一段", "删掉这段", "这一段删掉", "这段删掉",
+    };
+    static constexpr std::string_view kLineForms[] = {
+        "删掉这一行", "删除这一行", "删掉这行", "这一行删掉", "这行删掉",
+    };
+    for (const auto form : kSentenceForms) {
+        if (command == form) return VoiceEditCaretDeleteKind::kSentence;
+    }
+    for (const auto form : kParagraphForms) {
+        if (command == form) return VoiceEditCaretDeleteKind::kParagraph;
+    }
+    for (const auto form : kLineForms) {
+        if (command == form) return VoiceEditCaretDeleteKind::kLine;
+    }
+    return std::nullopt;
+}
+
+VoiceEditTextRange FindSentenceAtCaret(std::string_view text, std::size_t caret_utf16) {
+    VoiceEditTextRange range;
+    if (text.empty()) return range;
+    const auto index = BuildCaretIndex(text);
+    const std::size_t total_utf16 = TotalUtf16(index);
+    if (caret_utf16 > total_utf16) return range;
+    const std::size_t caret_index =
+        CaretCodePointIndex(index, total_utf16, caret_utf16);
+    // 句首：光标之前最近的句末标点（含其位置之后）。
+    std::size_t start_utf16 = 0;
+    for (std::size_t i = caret_index; i > 0; --i) {
+        if (IsSentenceBoundary(index, i - 1)) {
+            start_utf16 = index[i - 1].utf16_offset + index[i - 1].utf16_length;
+            break;
+        }
+    }
+    // 句尾：从光标所在字符起第一个句末标点（含标点；无则到末尾）。
+    std::size_t end_utf16 = total_utf16;
+    for (std::size_t i = caret_index; i < index.size(); ++i) {
+        if (IsSentenceBoundary(index, i)) {
+            end_utf16 = index[i].utf16_offset + index[i].utf16_length;
+            break;
+        }
+    }
+    // 光标停在句末标点之后（start == end，下一句为空）→ 回退删上一句：
+    // 以当前 start 为「上一句结尾」，再向前找上一个边界作为句首。
+    if (start_utf16 >= end_utf16 && start_utf16 > 0) {
+        std::size_t prev_start = 0;
+        for (std::size_t i = 0; i < index.size(); ++i) {
+            const std::size_t boundary_end =
+                index[i].utf16_offset + index[i].utf16_length;
+            if (boundary_end != start_utf16) continue;
+            for (std::size_t j = i; j > 0; --j) {
+                if (IsSentenceBoundary(index, j - 1)) {
+                    prev_start = index[j - 1].utf16_offset + index[j - 1].utf16_length;
+                    break;
+                }
+            }
+            break;
+        }
+        if (prev_start < start_utf16) {
+            range.start_utf16 = prev_start;
+            range.end_utf16 = start_utf16;
+            range.valid = true;
+        }
+        return range;
+    }
+    if (start_utf16 >= end_utf16) return range;
+    range.start_utf16 = start_utf16;
+    range.end_utf16 = end_utf16;
+    range.valid = true;
+    return range;
+}
+
+VoiceEditTextRange FindParagraphAtCaret(std::string_view text, std::size_t caret_utf16) {
+    VoiceEditTextRange range;
+    if (text.empty()) return range;
+    bool found = false;
+    const std::size_t caret_byte = ByteOffsetForUtf16(text, caret_utf16, &found);
+    if (!found) return range;
+    const auto lines = BuildLineTable(text);
+    const std::size_t caret_line = CaretLineIndex(lines, caret_byte);
+    // 段首：向前跳过非空行，遇到空行（或首行）止。
+    std::size_t first = caret_line;
+    while (first > 0 && lines[first - 1].first != lines[first - 1].second) --first;
+    // 段尾：向后跳过非空行，遇到空行（或末行）止。
+    std::size_t last = caret_line;
+    while (last + 1 < lines.size() && lines[last + 1].first != lines[last + 1].second) {
+        ++last;
+    }
+    range.start_utf16 = Utf16Length(text.substr(0, lines[first].first));
+    range.end_utf16 = Utf16Length(text.substr(0, lines[last].second));
+    range.valid = range.start_utf16 < range.end_utf16;
+    return range;
+}
+
+VoiceEditTextRange FindLineAtCaret(std::string_view text, std::size_t caret_utf16) {
+    VoiceEditTextRange range;
+    if (text.empty()) return range;
+    bool found = false;
+    const std::size_t caret_byte = ByteOffsetForUtf16(text, caret_utf16, &found);
+    if (!found) return range;
+    const auto lines = BuildLineTable(text);
+    const std::size_t caret_line = CaretLineIndex(lines, caret_byte);
+    // 行尾含 \n（决策：吃掉行尾换行）；最后一行无 \n 则到末尾。
+    const std::size_t line_end_byte = lines[caret_line].second;
+    const std::size_t end_byte =
+        line_end_byte < text.size() && text[line_end_byte] == '\n' ? line_end_byte + 1
+                                                                   : line_end_byte;
+    range.start_utf16 = Utf16Length(text.substr(0, lines[caret_line].first));
+    range.end_utf16 = Utf16Length(text.substr(0, end_byte));
+    range.valid = range.start_utf16 < range.end_utf16;
+    return range;
+}
+
+// ======================== UIA 光标测量换算 ========================
+// 只做算术：负数（RichEditD2DPT 对 INT_MAX 的内部溢出返回值）与越界一律判
+// 不可得，避免无符号下溢成巨大偏移后误定位。
+
+std::optional<std::size_t> VoiceEditCaretAbsolute(std::size_t doc_length_utf16,
+                                                  int caret_to_end_utf16) {
+    if (caret_to_end_utf16 < 0) return std::nullopt;
+    const std::size_t to_end = static_cast<std::size_t>(caret_to_end_utf16);
+    if (to_end > doc_length_utf16) return std::nullopt;
+    return doc_length_utf16 - to_end;
+}
+
+std::size_t VoiceEditCaretInTail(std::size_t tail_length_utf16,
+                                 int caret_to_end_utf16) {
+    if (caret_to_end_utf16 < 0) return kCaretOutsideTail;
+    const std::size_t to_end = static_cast<std::size_t>(caret_to_end_utf16);
+    if (to_end > tail_length_utf16) return kCaretOutsideTail;
+    return tail_length_utf16 - to_end;
 }
 
 }  // namespace voicestick

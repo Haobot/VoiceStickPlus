@@ -61,6 +61,19 @@ VoiceEditVerifyMode VoiceEditVerifyModeFromName(std::string_view name,
                                                 VoiceEditVerifyMode fallback);
 std::string_view VoiceEditVerifyModeName(VoiceEditVerifyMode mode);
 
+// targeted 搜索域优先级（[voice_edit].domain_mode）：
+//   kWholeField  = 始终在光标所在文本框全文检索（默认；不构建最近注入域，
+//                  scope_seconds 时间窗对 targeted 不生效）
+//   kRecentFirst = Tier 1 优先「最近一次语音输入」（原行为，受 scope_seconds 约束）
+enum class VoiceEditDomainMode {
+    kWholeField,
+    kRecentFirst,
+};
+
+VoiceEditDomainMode VoiceEditDomainModeFromName(std::string_view name,
+                                                VoiceEditDomainMode fallback);
+std::string_view VoiceEditDomainModeName(VoiceEditDomainMode mode);
+
 // ---- UTF-8 grapheme（用户可见字符）辅助 ----
 // 覆盖 CJK / emoji / 组合字符 / ZWJ 连字 / 国旗 / 变体选择符与 emoji 肤色修饰符。
 // 说明：按 Unicode 扩展 grapheme cluster 的常见子集实现，不含完整 UAX #29
@@ -177,5 +190,51 @@ VoiceEditPlan PlanVoiceEdit(std::string_view remaining_text, bool pressed_enter,
 
 // 批次 2（交付 E）：上下文撤销短语白名单（撤销/撤回/撤销刚才的/撤回刚才的）。
 bool IsVoiceEditUndoPhrase(std::string_view text);
+
+// ======================== 光标结构化删除（Doc/Plan/voice-edit-structural-delete.md） ========================
+// 「删掉这句话/这一段/这一行」：按光标位置找句子/段落/行边界删除，与语音输入
+// 记录完全解耦（任意光标位置可用）。
+enum class VoiceEditCaretDeleteKind {
+    kSentence,   // 删掉这句话
+    kParagraph,  // 删掉这一段
+    kLine,       // 删掉这一行
+};
+
+// 解析光标结构化删除指令（整句精确白名单；未命中 nullopt → 按普通文本上屏）。
+std::optional<VoiceEditCaretDeleteKind> ParseCaretDeleteCommand(std::string_view text);
+
+// 光标所在文本区间（UTF-16 码元，[start_utf16, end_utf16)）：
+//   - 句子：句末标点 。！？；.!?; **含标点**；光标在标点后归属下一句；
+//   - 段落：空行（\n\n）分隔，段尾不含空行；
+//   - 行：\n 分隔，行尾**含** \n（最后一行无 \n 则到末尾）。
+// 全文为空 / 光标越界 / 区间为空 → valid=false。
+struct VoiceEditTextRange {
+    std::size_t start_utf16 = 0;
+    std::size_t end_utf16 = 0;
+    bool valid = false;
+};
+
+VoiceEditTextRange FindSentenceAtCaret(std::string_view field_full_utf8,
+                                       std::size_t caret_abs_utf16);
+VoiceEditTextRange FindParagraphAtCaret(std::string_view field_full_utf8,
+                                        std::size_t caret_abs_utf16);
+VoiceEditTextRange FindLineAtCaret(std::string_view field_full_utf8,
+                                   std::size_t caret_abs_utf16);
+
+// ======================== UIA 光标测量换算（focus_text_reader 用） ========================
+// UIA 只有「移动端点到文档末尾得到的实际移动数」这一个可得量，绝对/尾窗偏移
+// 必须由它换算。RichEditD2DPT（新版记事本）对 MoveEndpointByUnit 传 INT_MAX
+// 会返回负数（内部溢出，2026-11-05 真机实锤：光标距末尾 9 字符时返回 -9），
+// 调用方须改用有界 count；本层再统一防御负值/越界。
+
+// 由「文档 UTF-16 长度」与「光标到文档末尾的实际移动数」求光标绝对偏移。
+// 负数（实现溢出/失败）或移动数超过文档长度 → nullopt（不得下溢成巨大偏移）。
+std::optional<std::size_t> VoiceEditCaretAbsolute(std::size_t doc_length_utf16,
+                                                  int caret_to_end_utf16);
+
+// 由「尾窗 UTF-16 长度」与「光标到文档末尾的实际移动数」求光标在尾窗内的
+// 相对偏移；光标在尾窗之外（移动数 > 尾窗长度）或负值 → kCaretOutsideTail。
+std::size_t VoiceEditCaretInTail(std::size_t tail_length_utf16,
+                                 int caret_to_end_utf16);
 
 } // namespace voicestick
