@@ -450,6 +450,11 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
             }
             scanIfReady()
         case .unknown, .resetting, .unsupported, .unauthorized, .poweredOff:
+            // 非 poweredOn 必须落日志：蓝牙 TCC 授权失效时 central 永远到不了
+            // poweredOn 且无任何其他症状（2026-11-14 排障教训——日志零 CoreBluetooth
+            // 活动曾只能靠 AGENTS.md 的 CLI-launch 陷阱反推）。rawValue：2=unsupported
+            // 3=unauthorized（去 系统设置→隐私与安全性→蓝牙 允许）4=poweredOff。
+            NSLog("BLE central state=\(central.state.rawValue) (2=unsupported 3=unauthorized 4=poweredOff)")
             clearConnectionState()
         @unknown default:
             clearConnectionState()
