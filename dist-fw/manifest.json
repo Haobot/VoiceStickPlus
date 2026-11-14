@@ -1,0 +1,13 @@
+{
+  "hardware": "stick_s3",
+  "version": "2.5.0",
+  "min_version": "0.3.0",
+  "ota_url": "https://dl.davenger.cloud/firmware/v2.5.0/voicestick-firmware-sticks3-ota-2.5.0.bin",
+  "ota_url_fallback": "https://github.com/Haobot/VoiceStickPlus/releases/download/v2.5.0/voicestick-firmware-sticks3-ota-2.5.0.bin",
+  "ota_sha256": "64bd32e80ba3d22092f56cef11037c71a0c1b8dfde25c4d939085b11f4080886",
+  "ota_size": 1550624,
+  "merged_url": "https://dl.davenger.cloud/firmware/v2.5.0/voicestick-firmware-sticks3-merged-2.5.0.bin",
+  "merged_url_fallback": "https://github.com/Haobot/VoiceStickPlus/releases/download/v2.5.0/voicestick-firmware-sticks3-merged-2.5.0.bin",
+  "merged_sha256": "7a9f44c363976afbf586d4af00b86daa88292a8ade8852527057515655cdc167",
+  "merged_size": 1616160
+}
