@@ -9,6 +9,8 @@
 #include "cJSON.h"
 #include "control_cmd.h"
 #include "esp_check.h"
+#include "esp_heap_caps.h"
+#include "esp_rom_crc.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -317,8 +319,180 @@ static void ota_fail_terminal(const char *code, esp_err_t err)
     }
 }
 
+// ---------------------------------------------------------------------------
+// 运行时主页图标接收会话（Windows 托盘「更换设备图标」，协议见 protocol.md
+// home_icon_* 章节）。数据面在 ota_rx：会话激活期间裸二进制分块直达 SPIRAM
+// 缓冲（见 ota_access_cb 顶部的旁路路由）；控制面 begin/end/reset 走 control_rx
+// JSON → main.c → voice_ble_home_icon_*。结果回执统一走 state_tx。
+#define HOME_ICON_MAX_SIZE (64 * 1024)
+#define HOME_ICON_TIMEOUT_MS 15000
+
+typedef struct {
+    bool active;
+    uint8_t *buf;   // SPIRAM（heap_caps_malloc）
+    uint32_t size;  // begin 声明的 blob 总长
+    uint32_t written;
+} home_icon_state_t;
+
+static home_icon_state_t s_icon;
+static esp_timer_handle_t s_icon_timeout_timer;
+static voice_ble_icon_apply_cb_t s_icon_apply_cb;
+static voice_ble_icon_reset_cb_t s_icon_reset_cb;
+
+static void home_icon_send_status(const char *result)
+{
+    char json[64];
+    snprintf(json, sizeof(json),
+             "{\"event\":\"home_icon_status\",\"result\":\"%s\"}", result);
+    (void)send_state_json(json);
+}
+
+static void home_icon_cleanup(void)
+{
+    if (s_icon.buf) {
+        free(s_icon.buf);
+    }
+    memset(&s_icon, 0, sizeof(s_icon));
+    if (s_icon_timeout_timer) {
+        (void)esp_timer_stop(s_icon_timeout_timer);
+    }
+}
+
+static void home_icon_timeout_cb(void *arg)
+{
+    (void)arg;
+    if (!s_icon.active) {
+        return;
+    }
+    ESP_LOGW(TAG, "home_icon transfer timeout: written=%" PRIu32 "/%" PRIu32,
+             s_icon.written, s_icon.size);
+    home_icon_cleanup();
+    home_icon_send_status("timeout");
+    voice_ble_request_slow_interval();
+}
+
+bool voice_ble_home_icon_is_active(void)
+{
+    return s_icon.active;
+}
+
+esp_err_t voice_ble_home_icon_begin(uint32_t size)
+{
+    if (size == 0 || size > HOME_ICON_MAX_SIZE) {
+        ESP_LOGW(TAG, "home_icon begin rejected: size=%" PRIu32, size);
+        home_icon_send_status("size");
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (s_ota.active || s_icon.active) {
+        home_icon_send_status("busy");
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t *buf = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+    if (!buf) {
+        ESP_LOGW(TAG, "home_icon begin: SPIRAM alloc %" PRIu32 " failed", size);
+        home_icon_send_status("io");
+        return ESP_ERR_NO_MEM;
+    }
+    s_icon.active = true;
+    s_icon.buf = buf;
+    s_icon.size = size;
+    s_icon.written = 0;
+    if (s_icon_timeout_timer) {
+        (void)esp_timer_start_once(s_icon_timeout_timer,
+                                   HOME_ICON_TIMEOUT_MS * 1000);
+    }
+    ESP_LOGI(TAG, "home_icon begin size=%" PRIu32, size);
+    return ESP_OK;
+}
+
+// icon 会话激活期间 ota_rx 写入的数据面路径（ota_access_cb 顶部旁路调用）。
+static int home_icon_write_chunk(const uint8_t *data, uint16_t len)
+{
+    if ((uint64_t)s_icon.written + len > s_icon.size) {
+        ESP_LOGW(TAG, "home_icon overflow: written=%" PRIu32 " + %u > %" PRIu32,
+                 s_icon.written, (unsigned)len, s_icon.size);
+        home_icon_cleanup();
+        home_icon_send_status("size");
+        voice_ble_request_slow_interval();
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    memcpy(s_icon.buf + s_icon.written, data, len);
+    s_icon.written += (uint32_t)len;
+    if (s_icon_timeout_timer) {
+        (void)esp_timer_start_once(s_icon_timeout_timer,
+                                   HOME_ICON_TIMEOUT_MS * 1000);
+    }
+    return 0;
+}
+
+esp_err_t voice_ble_home_icon_end(uint32_t crc32)
+{
+    if (!s_icon.active) {
+        home_icon_send_status("busy");
+        return ESP_ERR_INVALID_STATE;
+    }
+    // 先停超时定时器：end 与超时回调可能并发（不同任务），防止 apply 执行中
+    // 缓冲被 timeout 侧释放。
+    if (s_icon_timeout_timer) {
+        (void)esp_timer_stop(s_icon_timeout_timer);
+    }
+    if (s_icon.written != s_icon.size) {
+        ESP_LOGW(TAG, "home_icon short transfer: written=%" PRIu32 "/%" PRIu32,
+                 s_icon.written, s_icon.size);
+        home_icon_cleanup();
+        home_icon_send_status("size");
+        voice_ble_request_slow_interval();
+        return ESP_ERR_INVALID_SIZE;
+    }
+    const uint32_t crc_actual = esp_rom_crc32_le(0, s_icon.buf, s_icon.size);
+    if (crc_actual != crc32) {
+        ESP_LOGW(TAG, "home_icon crc mismatch: expect=%" PRIu32 " actual=%" PRIu32,
+                 crc32, crc_actual);
+        home_icon_cleanup();
+        home_icon_send_status("crc");
+        voice_ble_request_slow_interval();
+        return ESP_ERR_INVALID_CRC;
+    }
+    // 应用回调（SPIFFS 写 + LVGL 换图）在 host 任务内同步执行，完成前保持会话
+    // 占用防止并发 begin；返回后统一清理并回执。
+    const esp_err_t apply_err =
+        s_icon_apply_cb ? s_icon_apply_cb(s_icon.buf, s_icon.size) : ESP_FAIL;
+    const uint32_t applied_size = s_icon.size;
+    home_icon_cleanup();
+    home_icon_send_status(apply_err == ESP_OK ? "ok" : "io");
+    ESP_LOGI(TAG, "home_icon applied: size=%" PRIu32 " err=%d", applied_size,
+             (int)apply_err);
+    voice_ble_request_slow_interval();
+    return apply_err;
+}
+
+esp_err_t voice_ble_home_icon_reset(void)
+{
+    if (s_icon.active) {
+        ESP_LOGI(TAG, "home_icon reset during transfer: dropping session");
+        home_icon_cleanup();
+    }
+    const esp_err_t err =
+        s_icon_reset_cb ? s_icon_reset_cb() : ESP_FAIL;
+    home_icon_send_status(err == ESP_OK ? "ok" : "io");
+    return err;
+}
+
+void voice_ble_set_icon_callbacks(voice_ble_icon_apply_cb_t apply,
+                                  voice_ble_icon_reset_cb_t reset)
+{
+    s_icon_apply_cb = apply;
+    s_icon_reset_cb = reset;
+}
+
 static int ota_begin(uint32_t transfer_id, uint32_t image_size)
 {
+    if (s_icon.active) {
+        // icon 会话独占 ota_rx 数据面，此时拒绝 OTA 开账（互斥语义与 protocol.md 一致）
+        ESP_LOGW(TAG, "OTA begin rejected: home_icon transfer active");
+        ota_send_error("busy", ESP_ERR_INVALID_STATE);
+        return BLE_ATT_ERR_UNLIKELY;
+    }
     if (s_ota.active) {
         (void)esp_ota_abort(s_ota.handle);
         ota_clear_state();
@@ -505,6 +679,20 @@ static int ota_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return BLE_ATT_ERR_UNLIKELY;
+    }
+
+    // 运行时主页图标会话激活期间，ota_rx 被 icon 数据面独占：写入整包旁路进
+    // SPIRAM 缓冲，不做 OTA 帧解析（桌面端不会在换图标时并发启动 OTA）。
+    if (s_icon.active) {
+        const uint16_t raw_len = OS_MBUF_PKTLEN(ctxt->om);
+        uint8_t chunk[512];
+        if (raw_len == 0 || raw_len > sizeof(chunk)) {
+            return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+        }
+        if (ble_hs_mbuf_to_flat(ctxt->om, chunk, raw_len, NULL) != 0) {
+            return BLE_ATT_ERR_UNLIKELY;
+        }
+        return home_icon_write_chunk(chunk, raw_len);
     }
 
     const uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
@@ -1037,6 +1225,10 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
                 }
                 ESP_LOGI(TAG, "OTA aborted after app link disconnect");
             }
+            if (s_icon.active) {
+                home_icon_cleanup();
+                ESP_LOGI(TAG, "home_icon transfer dropped after app link disconnect");
+            }
             s_mbuf_fail_streak = 0;
             s_state_burst_pending = false;
             if (s_state_burst_timer) {
@@ -1448,6 +1640,19 @@ esp_err_t voice_ble_init(void)
         if (esp_timer_create(&ota_wd_args, &s_ota_watchdog_timer) != ESP_OK) {
             ESP_LOGW(TAG, "ota watchdog timer create failed");
             s_ota_watchdog_timer = NULL;
+        }
+    }
+
+    // 主页图标传输超时定时器（one-shot，每 chunk/begin 重排）。
+    if (!s_icon_timeout_timer) {
+        const esp_timer_create_args_t icon_timer_args = {
+            .callback = home_icon_timeout_cb,
+            .name = "home_icon_to",
+            .skip_unhandled_events = true,
+        };
+        if (esp_timer_create(&icon_timer_args, &s_icon_timeout_timer) != ESP_OK) {
+            ESP_LOGW(TAG, "home_icon timeout timer create failed");
+            s_icon_timeout_timer = NULL;
         }
     }
 

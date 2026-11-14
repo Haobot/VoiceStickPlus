@@ -457,6 +457,36 @@
           "cmd": "clear"
         }
       }
+    },
+    {
+      "name": "home_icon_begin",
+      "kind": "home_icon_begin",
+      "args": {
+        "size": 50192
+      },
+      "expect": {
+        "event": "home_icon_begin",
+        "size": 50192
+      }
+    },
+    {
+      "name": "home_icon_end",
+      "kind": "home_icon_end",
+      "args": {
+        "crc32": 3048217063
+      },
+      "expect": {
+        "event": "home_icon_end",
+        "crc32": 3048217063
+      }
+    },
+    {
+      "name": "home_icon_reset",
+      "kind": "home_icon_reset",
+      "args": {},
+      "expect": {
+        "event": "home_icon_reset"
+      }
     }
   ],
   "ota_control_frames": [

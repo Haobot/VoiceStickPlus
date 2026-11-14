@@ -32,10 +32,12 @@
 #include <chrono>
 #include <cctype>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <initializer_list>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <filesystem>
@@ -98,6 +100,88 @@ void LaunchFlashToolExe(HWND owner) {
         return;
     }
     ShellExecuteW(owner, L"open", flash_exe.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// JS 字符串字面量转义（JSON 兼容：反斜杠/引号/控制字符；路径按 UTF-8 写出）
+std::string JsEscape(std::wstring_view text) {
+    std::string utf8 = Utf8FromUtf16(text);
+    std::string out;
+    out.reserve(utf8.size() + 8);
+    for (const char c : utf8) {
+        switch (c) {
+        case '\\': out += "\\\\"; break;
+        case '"': out += "\\\""; break;
+        default:
+            if (static_cast<unsigned char>(c) < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                out += buf;
+            } else {
+                out += c;
+            }
+        }
+    }
+    return out;
+}
+
+// 打开语料标记工具：内嵌 RCDATA 页面释放到 %LOCALAPPDATA%\VoiceStick 后经默认浏览器打开。
+// 音频不打包：每次打开时递归扫描调试音频目录生成 corpus_marker_data.js 清单
+// （文件名 -> file:// URL），页面按核对好的映射（AUDIO_MAP）从清单解析语音，
+// 文件缺失时对应句子的麦克风按钮自动隐藏。
+void LaunchCorpusTool(HWND owner, const std::filesystem::path& debug_audio_dir) {
+    HMODULE module = GetModuleHandleW(nullptr);
+    // 工程未定义 UNICODE，RT_RCDATA 是 ANSI 宏；RCDATA 类型 ID 恒为 10，用宽版宏。
+    const HRSRC res = FindResourceW(module, MAKEINTRESOURCEW(IDR_CORPUS_MARKER_HTML), MAKEINTRESOURCEW(10));
+    const HGLOBAL handle = res ? LoadResource(module, res) : nullptr;
+    const void* data = handle ? LockResource(handle) : nullptr;
+    const DWORD size = handle ? SizeofResource(module, res) : 0;
+    if (data == nullptr || size == 0) {
+        MessageBoxW(owner, L"未找到内嵌的语料标记工具页面资源。", L"VoiceStick",
+                    MB_OK | MB_ICONWARNING);
+        return;
+    }
+
+    wchar_t local_appdata[MAX_PATH]{};
+    const DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", local_appdata, MAX_PATH);
+    if (len == 0 || len >= MAX_PATH) return;
+    const std::filesystem::path tool_dir = std::filesystem::path(local_appdata) / L"VoiceStick";
+    std::error_code ec;
+    std::filesystem::create_directories(tool_dir, ec);
+    if (ec) return;
+    const auto html_path = tool_dir / L"corpus_marker.html";
+    {
+        std::ofstream out(html_path, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return;
+        out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+    }
+
+    // 递归扫描调试音频目录（调试音频按分类落在子目录里，如 <dir>\None\xxx.ogg）
+    std::map<std::wstring, std::wstring> audio_by_name;
+    if (!debug_audio_dir.empty()) {
+        for (std::filesystem::recursive_directory_iterator it(debug_audio_dir,
+                 std::filesystem::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec) || ec) { ec.clear(); continue; }
+            if (_wcsicmp(it->path().extension().c_str(), L".ogg") != 0) continue;
+            std::wstring url = it->path().wstring();
+            std::replace(url.begin(), url.end(), L'\\', L'/');
+            audio_by_name.emplace(it->path().filename().wstring(), L"file:///" + url);
+        }
+        ec.clear();
+    }
+    std::string manifest = "// 由 VoiceStick 自动生成：调试音频目录文件清单（勿手改）\nwindow.CORPUS_AUDIO = {\n";
+    for (const auto& [name, url] : audio_by_name) {
+        manifest += "  \"" + JsEscape(name) + "\": \"" + JsEscape(url) + "\",\n";
+    }
+    manifest += "};\n";
+    {
+        std::ofstream out(tool_dir / L"corpus_marker_data.js", std::ios::binary | std::ios::trunc);
+        if (out.is_open()) out.write(manifest.data(), static_cast<std::streamsize>(manifest.size()));
+    }
+
+    LogLine("corpus marker tool opened: html=" + Utf8FromUtf16(html_path.wstring())
+            + " audio_files=" + std::to_string(audio_by_name.size()));
+    ShellExecuteW(owner, L"open", html_path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 }

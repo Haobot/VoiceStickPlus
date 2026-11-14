@@ -197,6 +197,12 @@ CONTROL = [
      {"power_log": {"cmd": "dump", "offset": 0, "max": 65536}}),
     ("power_log_clear", "power_log_clear", {},
      {"power_log": {"cmd": "clear"}}),
+    ("home_icon_begin", "home_icon_begin", {"size": 50192},
+     {"event": "home_icon_begin", "size": 50192}),
+    ("home_icon_end", "home_icon_end", {"crc32": 3048217063},
+     {"event": "home_icon_end", "crc32": 3048217063}),
+    ("home_icon_reset", "home_icon_reset", {},
+     {"event": "home_icon_reset"}),
 ]
 
 # ---------------------------------------------------------------- OTA 控制（二进制，字节级黄金）

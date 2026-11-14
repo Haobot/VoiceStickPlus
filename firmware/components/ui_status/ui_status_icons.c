@@ -2,104 +2,78 @@
 
 #include <string.h>
 
-#define CAT_ICON_SIZE 112
-#define CAT_ICON_STRIDE (CAT_ICON_SIZE * 4)
-#define CAT_ICON_DATA_SIZE (CAT_ICON_SIZE * CAT_ICON_STRIDE)
-#define CAT_ICON_TOP_Y 42
+#include "esp_err.h"
+#include "esp_heap_caps.h"
 
-extern const uint8_t cat_pairing_start[] asm("_binary_cat_pairing_argb8888_bin_start");
-extern const uint8_t cat_ready_start[] asm("_binary_cat_ready_argb8888_bin_start");
-extern const uint8_t cat_listening_start[] asm("_binary_cat_listening_argb8888_bin_start");
-extern const uint8_t cat_thinking_start[] asm("_binary_cat_thinking_argb8888_bin_start");
-extern const uint8_t cat_resting_start[] asm("_binary_cat_resting_argb8888_bin_start");
-extern const uint8_t cat_error_start[] asm("_binary_cat_error_argb8888_bin_start");
+#define SEA_LANTERN_SIZE 112
+#define SEA_LANTERN_STRIDE (SEA_LANTERN_SIZE * 4)
+#define SEA_LANTERN_DATA_SIZE (SEA_LANTERN_SIZE * SEA_LANTERN_STRIDE)
+#define SEA_LANTERN_TOP_Y 42
 
-static const lv_image_dsc_t s_cat_pairing = {
+extern const uint8_t sea_lantern_start[] asm("_binary_sea_lantern_argb8888_bin_start");
+
+static const lv_image_dsc_t s_sea_lantern = {
     .header.magic = LV_IMAGE_HEADER_MAGIC,
     .header.cf = LV_COLOR_FORMAT_ARGB8888,
     .header.flags = 0,
-    .header.w = CAT_ICON_SIZE,
-    .header.h = CAT_ICON_SIZE,
-    .header.stride = CAT_ICON_STRIDE,
-    .data_size = CAT_ICON_DATA_SIZE,
-    .data = cat_pairing_start,
+    .header.w = SEA_LANTERN_SIZE,
+    .header.h = SEA_LANTERN_SIZE,
+    .header.stride = SEA_LANTERN_STRIDE,
+    .data_size = SEA_LANTERN_DATA_SIZE,
+    .data = sea_lantern_start,
 };
 
-static const lv_image_dsc_t s_cat_ready = {
-    .header.magic = LV_IMAGE_HEADER_MAGIC,
-    .header.cf = LV_COLOR_FORMAT_ARGB8888,
-    .header.flags = 0,
-    .header.w = CAT_ICON_SIZE,
-    .header.h = CAT_ICON_SIZE,
-    .header.stride = CAT_ICON_STRIDE,
-    .data_size = CAT_ICON_DATA_SIZE,
-    .data = cat_ready_start,
-};
+// ---- 运行时自定义图标（BLE home_icon_* 下发，见 ui_status.h）----
+// LVGL 渲染直接读 SPIRAM；缓冲由组件终身持有（set 复用/替换，clear 释放），
+// 生命周期静态是 LVGL image dsc 的硬要求。
+static lv_image_dsc_t s_custom;
+static uint8_t *s_custom_data;
+static bool s_custom_loaded;
 
-static const lv_image_dsc_t s_cat_listening = {
-    .header.magic = LV_IMAGE_HEADER_MAGIC,
-    .header.cf = LV_COLOR_FORMAT_ARGB8888,
-    .header.flags = 0,
-    .header.w = CAT_ICON_SIZE,
-    .header.h = CAT_ICON_SIZE,
-    .header.stride = CAT_ICON_STRIDE,
-    .data_size = CAT_ICON_DATA_SIZE,
-    .data = cat_listening_start,
-};
-
-static const lv_image_dsc_t s_cat_thinking = {
-    .header.magic = LV_IMAGE_HEADER_MAGIC,
-    .header.cf = LV_COLOR_FORMAT_ARGB8888,
-    .header.flags = 0,
-    .header.w = CAT_ICON_SIZE,
-    .header.h = CAT_ICON_SIZE,
-    .header.stride = CAT_ICON_STRIDE,
-    .data_size = CAT_ICON_DATA_SIZE,
-    .data = cat_thinking_start,
-};
-
-static const lv_image_dsc_t s_cat_resting = {
-    .header.magic = LV_IMAGE_HEADER_MAGIC,
-    .header.cf = LV_COLOR_FORMAT_ARGB8888,
-    .header.flags = 0,
-    .header.w = CAT_ICON_SIZE,
-    .header.h = CAT_ICON_SIZE,
-    .header.stride = CAT_ICON_STRIDE,
-    .data_size = CAT_ICON_DATA_SIZE,
-    .data = cat_resting_start,
-};
-
-static const lv_image_dsc_t s_cat_error = {
-    .header.magic = LV_IMAGE_HEADER_MAGIC,
-    .header.cf = LV_COLOR_FORMAT_ARGB8888,
-    .header.flags = 0,
-    .header.w = CAT_ICON_SIZE,
-    .header.h = CAT_ICON_SIZE,
-    .header.stride = CAT_ICON_STRIDE,
-    .data_size = CAT_ICON_DATA_SIZE,
-    .data = cat_error_start,
-};
-
-static const lv_image_dsc_t *get_scene_image(ui_status_icon_scene_t scene)
+static const lv_image_dsc_t *active_icon_dsc(void)
 {
-    switch (scene) {
-    case UI_STATUS_ICON_BOOT:
-    case UI_STATUS_ICON_PAIRING:
-        return &s_cat_pairing;
-    case UI_STATUS_ICON_IDLE:
-        return &s_cat_ready;
-    case UI_STATUS_ICON_RESTING:
-        return &s_cat_resting;
-    case UI_STATUS_ICON_RECORDING:
-        return &s_cat_listening;
-    case UI_STATUS_ICON_TRANSCRIBING:
-        return &s_cat_thinking;
-    case UI_STATUS_ICON_ERROR:
-        return &s_cat_error;
-    case UI_STATUS_ICON_AIR_MOUSE:
-        return &s_cat_resting;
+    return s_custom_loaded ? &s_custom : &s_sea_lantern;
+}
+
+esp_err_t ui_status_icons_set_custom(const uint8_t *pixels, uint32_t size)
+{
+    if (!pixels || size != SEA_LANTERN_DATA_SIZE) {
+        return ESP_ERR_INVALID_SIZE;
     }
-    return &s_cat_ready;
+    uint8_t *copy = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+    if (!copy) {
+        return ESP_ERR_NO_MEM;
+    }
+    memcpy(copy, pixels, size);
+    if (s_custom_data) {
+        free(s_custom_data);
+    }
+    s_custom_data = copy;
+    s_custom.header.magic = LV_IMAGE_HEADER_MAGIC;
+    s_custom.header.cf = LV_COLOR_FORMAT_ARGB8888;
+    s_custom.header.flags = 0;
+    s_custom.header.w = SEA_LANTERN_SIZE;
+    s_custom.header.h = SEA_LANTERN_SIZE;
+    s_custom.header.stride = SEA_LANTERN_STRIDE;
+    s_custom.data_size = size;
+    s_custom.data = s_custom_data;
+    s_custom_loaded = true;
+    return ESP_OK;
+}
+
+void ui_status_icons_clear_custom(void)
+{
+    s_custom_loaded = false;
+    if (s_custom_data) {
+        free(s_custom_data);
+        s_custom_data = NULL;
+    }
+    memset(&s_custom, 0, sizeof(s_custom));
+}
+
+bool ui_status_icons_custom_active(void)
+{
+    return s_custom_loaded;
 }
 
 void ui_status_icons_create(ui_status_icons_t *icons, lv_obj_t *screen)
@@ -108,8 +82,8 @@ void ui_status_icons_create(ui_status_icons_t *icons, lv_obj_t *screen)
 
     icons->root = lv_image_create(screen);
     lv_obj_remove_style_all(icons->root);
-    lv_image_set_src(icons->root, &s_cat_pairing);
-    lv_obj_align(icons->root, LV_ALIGN_TOP_MID, 0, CAT_ICON_TOP_Y);
+    lv_image_set_src(icons->root, active_icon_dsc());
+    lv_obj_align(icons->root, LV_ALIGN_TOP_MID, 0, SEA_LANTERN_TOP_Y);
 }
 
 void ui_status_icons_stop_anim(ui_status_icons_t *icons)
@@ -119,10 +93,11 @@ void ui_status_icons_stop_anim(ui_status_icons_t *icons)
 
 void ui_status_icons_apply(ui_status_icons_t *icons, ui_status_icon_scene_t scene)
 {
+    (void)scene;
     ui_status_icons_stop_anim(icons);
-    lv_image_set_src(icons->root, get_scene_image(scene));
+    lv_image_set_src(icons->root, active_icon_dsc());
     lv_obj_set_style_opa(icons->root, LV_OPA_COVER, 0);
-    lv_obj_align(icons->root, LV_ALIGN_TOP_MID, 0, CAT_ICON_TOP_Y);
+    lv_obj_align(icons->root, LV_ALIGN_TOP_MID, 0, SEA_LANTERN_TOP_Y);
 }
 
 void ui_status_icons_start_anim(ui_status_icons_t *icons, ui_status_icon_scene_t scene)

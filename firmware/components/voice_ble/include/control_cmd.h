@@ -46,6 +46,11 @@ typedef enum {
     // D9：桌面端上报自身协议版本（协商语义见 protocol.md「Protocol version」）。
     // value = proto（uint 语义，负值即非法由执行侧忽略）。
     CONTROL_CMD_PROTO_NEGOTIATE,
+    // 运行时主页图标替换（Windows 托盘，2026-11-14）：begin 携带 uvalue=size（blob
+    // 总字节数），后续二进制 chunk 走 ota_rx 裸写；end 携带 uvalue=crc32。
+    CONTROL_CMD_HOME_ICON_BEGIN,
+    CONTROL_CMD_HOME_ICON_END,
+    CONTROL_CMD_HOME_ICON_RESET,
     // power_log 族由 voice_ble 内部执行（main 侧收到仅忽略，保持原行为）
     CONTROL_CMD_POWER_LOG_DUMP,
     CONTROL_CMD_POWER_LOG_CLEAR,

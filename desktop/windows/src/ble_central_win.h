@@ -80,6 +80,14 @@ public:
                         std::function<void(FirmwareUpdateProgress)> progress,
                         std::function<void(bool, std::string)> completion) override;
     void CancelFirmwareUpdate() override;
+    // 运行时主页图标替换（Windows 托盘「更换设备图标」，2026-11-14）：
+    // home_icon_begin → ota_rx 裸写二进制分块 → home_icon_end，等固件
+    // home_icon_status 回执（5s 超时）。completion 经 UI 线程派发。
+    void SendHomeIcon(const std::string& device_id, ByteVector blob,
+                      std::function<void(bool, std::string)> completion);
+    // 恢复默认主页图标：home_icon_reset 控制帧 + 等回执（无数据面传输）。
+    void SendHomeIconReset(const std::string& device_id,
+                           std::function<void(bool, std::string)> completion);
     bool IsConnected(const std::string& device_id) const override;
     void CancelPendingConnect(const std::string& device_id) override;
     void Shutdown() override;
@@ -158,6 +166,10 @@ private:
         // 固件上报的网关模式（gateway_status 小帧）：true=该 StickS3 正在做网关中转。
         // 桌面端据此抑制「直连遥控器 ATVV」。老固件不上报 ⇒ 恒 false ⇒ 不抑制。
         bool gateway_mode = false;
+        // 运行时主页图标替换回执（home_icon_status result 短码）：SendHomeIcon
+        // 等 end 帧的应答；随会话存续，一次传输消费一次（BleCentralWin::mutex_ 保护）。
+        std::optional<std::string> home_icon_result;
+        std::condition_variable home_icon_cv;
         // 心跳探活：任意入站 GATT 流量（audio/state/ota_state notify）刷新的时间戳
         //（steady_clock epoch 毫秒）。心跳线程据此判定对端静默消失的僵尸会话。
         std::atomic<std::int64_t> last_rx_ms{0};
@@ -214,6 +226,11 @@ private:
         std::string device_id);
     winrt::fire_and_forget UpdateFirmwareAsync(std::shared_ptr<DeviceSession> session,
                                                std::shared_ptr<FirmwareUpdateSession> update_session);
+    winrt::fire_and_forget SendHomeIconAsync(std::shared_ptr<DeviceSession> session,
+                                             ByteVector blob,
+                                             std::function<void(bool, std::string)> completion);
+    winrt::fire_and_forget SendHomeIconResetAsync(std::shared_ptr<DeviceSession> session,
+                                                  std::function<void(bool, std::string)> completion);
     void HandleFirmwareOtaStateEvent(const std::string& device_id, const FirmwareOtaStateEvent& event);
     void FinishFirmwareUpdate(std::shared_ptr<FirmwareUpdateSession> update_session,
                               bool success,

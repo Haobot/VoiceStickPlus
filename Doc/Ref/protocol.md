@@ -109,6 +109,7 @@ Currently emitted state events:
 {"event":"gateway_key","key":"back","pressed":true}
 {"event":"gateway_keymap","routes":[{"key":"back","route":"software"}]}
 {"event":"gateway_status","mode":"gateway"}
+{"event":"home_icon_status","result":"ok"}
 ```
 
 `encoder_status` (added after v2.2.0) reports whether the firmware detected
@@ -156,6 +157,13 @@ CoreBluetooth disconnect callbacks remain the coarse fallback.
   `"mode":"gateway"`; `"normal"` can only come from older firmware. The wire
   format and both values stay valid so old/new firmware/desktop combinations
   keep working.
+
+`home_icon_status` is the firmware's reply to the `home_icon_*` control events
+(runtime home-icon replacement, Windows-only): `result` is a short code —
+`ok` (icon applied / reset done), `crc` (CRC32 mismatch), `size` (bad size),
+`io` (SPIFFS write failed), `timeout` (transfer stalled), `busy` (OTA active
+or another transfer in progress). Sent only in reply to a transfer or reset —
+no periodic pushes. macOS never sends `home_icon_*` and may ignore this event.
 
 Buttons are named by role instead of physical placement. On StickS3, the front
 button maps to `primary` and the side button maps to `secondary`. `session_id` is
@@ -350,6 +358,9 @@ Current desktop events:
 {"event":"test_playback","file":"lab_sample.pcm"}
 {"event":"proto_negotiate","proto":1}
 {"event":"remote_button_up","button":"primary","source":"global_hotkey","request_id":7}
+{"event":"home_icon_begin","size":50192}
+{"event":"home_icon_end","crc32":3048217063}
+{"event":"home_icon_reset"}
 ```
 
 | Event | Field | Direction | Meaning |
@@ -373,6 +384,9 @@ Current desktop events:
 | `gateway_target_info` | `name`: string (≤23 bytes) | Desktop -> StickS3 | Gateway mode (P1 switcher, `Doc/Plan/xiaomi-gateway-p1-switcher.md`): the desktop reports its own display name (Windows computer name) so the firmware can label this PC in its target table. The firmware binds the name to the **identity address of the currently connected peer** (the desktop cannot know its own identity address) and persists it in NVS. Names longer than 23 bytes are rejected; unknown/absent name is ignored. |
 | `test_playback` | `file`: string | Desktop -> StickS3 | **Test/debug control (L3 end-to-end replay), not part of normal user flows.** Points audio capture at a pre-recorded PCM file in the SPIFFS root so the whole pipeline runs without the microphone; `file` empty/absent restores ES8311 capture. The filename must be a bare name — path separators (`/`/\`) and `..` are rejected (a connected peer must not gain an arbitrary-path read primitive). Restricting this control to debug builds is tracked as P0-2. |
 | `proto_negotiate` | `proto`: integer | Desktop -> StickS3 | D9: the desktop announces its supported protocol version; the firmware always replies with a `proto_info` state event and logs a warning when the value is outside `[min_proto, proto]`. See "Protocol version & negotiation". |
+| `home_icon_begin` | `size`: integer | Windows -> StickS3 | Starts a runtime home-icon transfer: `size` is the exact byte length of the blob that follows (112×112 ARGB8888 + `VSI1` header = 50192 in current clients). The firmware allocates a SPIRAM buffer and routes subsequent raw `ota_rx` writes into it until `home_icon_end`. Rejected with `home_icon_status result:"busy"` while an OTA update or another transfer is active, `result:"size"` for sizes outside `[header+1, 64KB]`. Recording is denied during the transfer. Windows-only (macOS does not implement icon replacement). |
+| `home_icon_end` | `crc32`: integer (uint32) | Windows -> StickS3 | Finishes the transfer: the firmware verifies the accumulated CRC32 (poly 0xEDB88320, little-endian value as sent by the desktop), persists the blob to `/spiffs/home_icon.bin` (tmp+rename) and applies it immediately as the home-screen icon and background color. Replies `home_icon_status result:"ok"` or `crc`/`io`. |
+| `home_icon_reset` | — | Windows -> StickS3 | Deletes the persisted icon file and restores the build-time default icon and background. Replies `home_icon_status result:"ok"`. |
 
 For `ui_state`, the desktop helper always includes a `text` field; older firmware
 can ignore it. Firmware may immediately render local physical feedback, such as

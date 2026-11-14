@@ -1547,6 +1547,18 @@ inline static std::optional<ByteVector> ContractBuildControl(const std::string& 
     if (kind == "power_log_clear") {
         return BleProtocol::PowerLogClearPayload();
     }
+    // 运行时主页图标替换（见 protocol.md home_icon_* 控制帧）。
+    if (kind == "home_icon_begin") {
+        return BleProtocol::HomeIconBeginPayload(ContractJsonU32(
+            cJSON_GetObjectItemCaseSensitive(args, "size")));
+    }
+    if (kind == "home_icon_end") {
+        return BleProtocol::HomeIconEndPayload(ContractJsonU32(
+            cJSON_GetObjectItemCaseSensitive(args, "crc32")));
+    }
+    if (kind == "home_icon_reset") {
+        return BleProtocol::HomeIconResetPayload();
+    }
     return std::nullopt;
 }
 
