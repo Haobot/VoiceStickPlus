@@ -32,6 +32,13 @@ func runSpokenPunctuationTests() {
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("右括号"), "）", "标点独词：右括号")
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("左书名号"), "《", "标点独词：左书名号")
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("右书名号"), "》", "标点独词：右书名号")
+    // 空格（2026-12-10 需求 F12）。
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("空格"), " ", "标点独词：空格")
+    // 方向词同音归一（2026-12-10 采样：ASR 把「左括号」听成「做括号」）。
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("做括号"), "（", "标点独词：左同音归一")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("佐书名号"), "《", "标点独词：左同音归一（书名号）")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("又括号"), "）", "标点独词：右同音归一")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("幼引号"), "”", "标点独词：右同音归一（引号）")
 
     // ---- 首尾噪声剥离（ASR 常在词后补句号/带首尾空白）----
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("逗号。"), "，", "标点独词：尾句号剥离")
@@ -69,6 +76,9 @@ func runSpokenPunctuationTests() {
     // 成对符号裸说法方向歧义，不映射。
     check(SpokenPunctuation.symbolIfSoleUtterance("引号") == nil, "标点独词：裸引号歧义不映射")
     check(SpokenPunctuation.symbolIfSoleUtterance("括号") == nil, "标点独词：裸括号歧义不映射")
+    // 同音归一只作用于「整轮恰好是一个标点名」：句中/前后带字仍直通。
+    check(SpokenPunctuation.symbolIfSoleUtterance("做括号你好") == nil, "标点独词：同音字句中不转换")
+    check(SpokenPunctuation.symbolIfSoleUtterance("又括号吗") == nil, "标点独词：同音字带语气词不转换")
     check(SpokenPunctuation.symbolIfSoleUtterance("书名号") == nil, "标点独词：裸书名号歧义不映射")
     // 空文本/纯空白/单字不成名。
     check(SpokenPunctuation.symbolIfSoleUtterance("") == nil, "标点独词：空文本直通")

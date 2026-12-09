@@ -33,6 +33,19 @@ public enum SpokenPunctuation {
         "右括号": "）",
         "左书名号": "《",
         "右书名号": "》",
+        // 空格（2026-12-10 用户需求 F12）：整轮只说「空格」→ 一个半角空格；
+        // 句中出现的「空格」不转（非独词直通）。
+        "空格": " ",
+    ]
+
+    /// 左/右 的同音字归一（只作用于标点名候选首字；与 Windows
+    /// spoken_punctuation.cc 的 NormalizeDirectionHomophone 同集合）。
+    /// 2026-12-10 采样实测（scripts/e2e_test/probe_spoken_punctuation.py，
+    /// 腾讯 ASR 回放 TTS 语音）：「左括号」被听成「做括号」、「左书名号」被听成
+    /// 「做书名号」——方向词一错，整条映射就落空。
+    private static let directionHomophones: [Unicode.Scalar: Unicode.Scalar] = [
+        "做": "左", "佐": "左", "座": "左", "昨": "左",
+        "又": "右", "佑": "右", "幼": "右", "柚": "右",
     ]
 
     /// 首尾噪声字符（空白另算）：ASR 常在词后补「。」；波浪号 〜～ 在
@@ -53,7 +66,15 @@ public enum SpokenPunctuation {
         while end > start, isEdgeNoise(scalars[end - 1]) { end -= 1 }
         guard start < end else { return nil }
         let name = String(String.UnicodeScalarView(scalars[start..<end]))
-        return symbolsByName[name]
+        if let mapped = symbolsByName[name] { return mapped }
+        // 同音归一后重试（仅首字）：候选整体必须归一后仍恰好是一个标点名，
+        // 句中出现的方向词同音字不会被改写。
+        if let normalized = directionHomophones[scalars[start]] {
+            var candidate = String(normalized)
+            candidate += String(String.UnicodeScalarView(scalars[(start + 1)..<end]))
+            return symbolsByName[candidate]
+        }
+        return nil
     }
 
     private static func isEdgeNoise(_ scalar: Unicode.Scalar) -> Bool {
