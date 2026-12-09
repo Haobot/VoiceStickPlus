@@ -1,5 +1,6 @@
 # 语音编辑：光标结构化删除（这句话 / 这一段 / 这一行）
 
+> 状态：已实施（双端光标结构化删除：HandleCaretDeleteIfMatched / ParseCaretDeleteCommand）。
 > 日期：2026-11-05。基线：`df3bde9`（`domain_mode=whole_field` + 批量替换）。
 > 需求方：用户。本文只做方案，不含实现。
 

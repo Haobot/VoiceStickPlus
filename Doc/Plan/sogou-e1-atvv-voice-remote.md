@@ -1,5 +1,6 @@
 # 搜狗 E1 录音笔作为 ATVV 语音遥控器接入（宿主侧）
 
+> 状态：已实施（macOS 宿主侧 Mark/Stop 键，commit 9b23a0e0；笔端方案见 e1-re 仓库）。
 > 目标：搜狗 E1 录音笔经蓝牙被 VoiceStickPlus 识别为**语音遥控器**，**长按录音键即启动
 > 语音输入**，音频在 macOS 上被识别并键入文字。本文件是**宿主侧**说明；笔端方案与实现见
 > e1-re 仓库 `Firmware/analysis/atvv_voice_remote_plan.md`。

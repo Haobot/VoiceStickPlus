@@ -1,5 +1,6 @@
 # 微信等自绘窗口的语音定点编辑：剪贴板回读通道（fallback）
 
+> 状态：已实施（targeted 剪贴板回读 fallback 通道，见 core_tests_voice_edit.cc 的 ClipboardFallback 用例）。
 > 日期：2026-11-04。前置排查见 `Doc/Expe/wechat-mmui-uia-ondemand-cold-tree-2026-11-04.md`。
 > 路线 A（UIA 点火：`SPI_SETSCREENREADER` + 微信重启）已于真机证伪：标志在微信整个
 > 启动过程中为 TRUE，新进程的 `Qt51514QWindowIcon` / `MMUIRenderSubWindowHW` 子树
