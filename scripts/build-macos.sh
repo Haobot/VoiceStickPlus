@@ -235,6 +235,16 @@ else
     echo "WARNING: Xiaomi remote photo was not found: $REMOTE_PNG"
 fi
 
+# 「启动音频调试」所用的频谱回放页：纯标准库单文件，随包拷入 Contents/Resources，
+# 使 /Applications 里的发布包也能定位到脚本（此前只在仓库树内能命中，装包后按钮必报
+# 找不到脚本）；开发构建仍可走 exe 同目录 / 仓库根回退。
+SPECTROGRAM_PY="$ROOT_DIR/scripts/e2e_test/spectrogram_server.py"
+if [ -f "$SPECTROGRAM_PY" ]; then
+    cp "$SPECTROGRAM_PY" "$APP_DIR/Contents/Resources/spectrogram_server.py"
+else
+    echo "WARNING: spectrogram_server.py was not found: $SPECTROGRAM_PY"
+fi
+
 FIRST_ARCH="${TARGET_ARCHS%% *}"
 # 优先取产物目录里 SwiftPM 已铺好的 Sparkle.framework（与链接所用一致），
 # 取不到再回退到 binary artifact 目录（旧工具链行为）。

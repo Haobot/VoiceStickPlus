@@ -1,5 +1,10 @@
 # CHANGELOG.md
 
+## Unreleased
+
+- 修复（macOS）：设置「启动音频调试」在安装包中恒弹「找不到脚本」——`spectrogram_server.py` 此前只在仓库树内能被解析，装到 `/Applications/VoiceStick.app` 后从 exe 向上逐级查找命中不了仓库根；现由 `build-macos.sh` 随包拷入 `Contents/Resources/`，脚本解析新增 bundle 资源探测（开发构建仍走 exe 同目录/仓库根回退）。
+- 修复（Windows）：设置「打开频谱查看器」同一缺陷——MSI 此前未打包 `spectrogram_server.py`（脚本解析第一支「exe 同目录」注释里写着"预留 MSI 打包"却从未落地）；现由 CMake POST_BUILD 拷入构建目录、`VoiceStick.wxs` 随 MSI 装到 exe 同级，装包后按钮命中第一探测点。
+
 ## v2.5.0
 
 完整发布轮（固件 2.5.0 + macOS + Windows MSI 双端，2026-11-04 发布；GitHub Release / COS 国内源 / 网页+AppCast 三渠道同步，终验 8 项全绿）。本版包含固件 2.5.0，设备 OTA 自动提示升级，建议 app 与固件一起升（固件含音频链路与功耗改进）。双端语音编辑默认开启；本地离线识别为实验特性、默认关，模型需在设置中手动下载。

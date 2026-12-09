@@ -2299,8 +2299,8 @@ void SettingsDialog::UpdateLocalRefineStatus() {
 
 void SettingsDialog::OpenSpectrogramViewer() {
     const UiLanguage language = EffectiveUiLanguage(config_.ui_language);
-    // 脚本路径解析：1) exe 同目录（预留 MSI 打包）；2) 从 exe 目录向上逐级找
-    // scripts/e2e_test/spectrogram_server.py（开发构建 build-x64 向上 3 级即仓库根）。
+    // 脚本路径解析：1) exe 同目录（MSI 已随包分发，装包后命中此支）；2) 从 exe 目录
+    // 向上逐级找 scripts/e2e_test/spectrogram_server.py（开发构建 build-x64 向上 3 级即仓库根）。
     std::wstring exe_path(MAX_PATH, L'\0');
     DWORD length = GetModuleFileNameW(nullptr, exe_path.data(), static_cast<DWORD>(exe_path.size()));
     while (length == exe_path.size()) {

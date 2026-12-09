@@ -126,6 +126,13 @@ if not exist "%BUILD_DIR%\VoiceStickTapInject.exe" (
     echo ERROR: VoiceStickTapInject.exe not found in build directory.
     exit /b 1
 )
+:: Spectrogram replay page (scripts/e2e_test/spectrogram_server.py). CMake POST_BUILD
+:: copies it next to the exe; absent -> the installed "Open Spectrogram" button reports
+:: a missing script. Packaged by VoiceStick.wxs (Component SpectrogramServerPy).
+if not exist "%BUILD_DIR%\spectrogram_server.py" (
+    echo ERROR: spectrogram_server.py not found in build directory.
+    exit /b 1
+)
 
 :: 签名开关：VOICESTICK_MSI_SIGN=0 跳过全部 signtool 签名（本地自用包，免证书/时间戳）。
 if not defined VOICESTICK_MSI_SIGN set "VOICESTICK_MSI_SIGN=1"

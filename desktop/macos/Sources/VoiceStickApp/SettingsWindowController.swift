@@ -954,10 +954,16 @@ final class SettingsWindowController: NSWindowController {
         }
     }
 
-    /// 与 Windows OpenSpectrogramViewer 对齐的脚本解析：exe 同目录 → 向上逐级找仓库根。
+    /// 与 Windows OpenSpectrogramViewer 对齐的脚本解析：app 内 Resources（发布包
+    /// 已随包分发）→ exe 同目录 → 向上逐级找仓库根（开发构建）。
     private func audioDebugScriptPath() -> String? {
-        guard let exeDir = Bundle.main.executableURL?.deletingLastPathComponent() else { return nil }
         let fm = FileManager.default
+        // 发布包：脚本由 build-macos.sh 拷入 Contents/Resources。
+        if let resourceDir = Bundle.main.resourceURL {
+            let bundled = resourceDir.appendingPathComponent("spectrogram_server.py")
+            if fm.fileExists(atPath: bundled.path) { return bundled.path }
+        }
+        guard let exeDir = Bundle.main.executableURL?.deletingLastPathComponent() else { return nil }
         let sibling = exeDir.appendingPathComponent("spectrogram_server.py")
         if fm.fileExists(atPath: sibling.path) { return sibling.path }
         var dir = exeDir

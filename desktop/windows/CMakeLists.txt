@@ -432,6 +432,15 @@ add_custom_command(TARGET VoiceStickApp POST_BUILD
         "$<TARGET_FILE_DIR:VoiceStickApp>/config.template.toml"
 )
 
+# 「打开频谱查看器」所用的频谱回放页：纯标准库单文件，拷到构建目录供 WiX 打包进
+# MSI（装到 exe 同级，OpenSpectrogramViewer 的第一探测点命中）。此前 MSI 未打包它，
+# 装包后按钮必报找不到脚本（与 macOS 同源缺陷）。
+add_custom_command(TARGET VoiceStickApp POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../scripts/e2e_test/spectrogram_server.py"
+        "$<TARGET_FILE_DIR:VoiceStickApp>/spectrogram_server.py"
+)
+
 # ---- 小米遥控器 usage tap 注入探针（Doc/Plan/xiaomi-remote-usage-tap.md §3）----
 # Detours v4.0.1（MIT，Microsoft 官方维护）：探针 DLL 的 hook 引擎。源码经
 # FetchContent 拉取（WinSparkle/llama 同款模式）静态链入。默认镜像加速源；

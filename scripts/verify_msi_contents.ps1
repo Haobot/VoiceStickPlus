@@ -11,6 +11,7 @@ param(
         'VoiceStick.exe',
         'WinSparkle.dll',
         'config.template.toml',
+        'spectrogram_server.py',
         'VoiceStickFlash.exe',
         'VoiceStickHidTap.dll',
         'VoiceStickTapInject.exe',
