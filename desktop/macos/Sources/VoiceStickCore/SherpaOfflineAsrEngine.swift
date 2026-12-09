@@ -38,7 +38,7 @@ public final class SherpaOfflineAsrEngine: OfflineAsrEngine {
         case recognizerCreateFailed
     }
 
-    /// dylib 文件名（sherpa-onnx v1.13.7 官方 release 布局）。
+    /// dylib 文件名（sherpa-onnx v2.0.4 官方 release 布局）。
     static let libraryName = "libsherpa-onnx-c-api.dylib"
 
     private var handle: UnsafeMutableRawPointer?

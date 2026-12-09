@@ -70,13 +70,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/sherpa-onnx-win-x64
-          key: sherpa-onnx-v1.13.7-win-x64-shared-MT-Release
+          key: sherpa-onnx-v2.0.4-win-x64-shared-MT-Release
       - name: Fetch sherpa-onnx (official release, SHA256 pinned)
         if: steps.sherpa-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          $url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.7/sherpa-onnx-v1.13.7-win-x64-shared-MT-Release.tar.bz2"
-          $sha = "0b8f4a8cdde53cee671b0647947c66e10efec1b63ed2606c8eeac650071c9c60"
+          $url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release.tar.bz2"
+          $sha = "111d4a471e049b65137bef589837f4fdcab4d4732cc4e4a7f2412f16063d41bc"
           $dst = Join-Path $env:RUNNER_TEMP "sherpa-onnx.tgz"
           curl.exe -sSL --retry 3 -o $dst $url
           $hash = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
@@ -89,7 +89,7 @@ jobs:
         # 默认配置同构、LocalAsrClient 测试全量覆盖（此前 ASR-OFF 配置从未构建过，链接即失败）。
         # Debug 保留 assert，测试才有意义（RelWithDebInfo 的 NDEBUG 会让断言整段消失）。
         env:
-          VOICESTICK_SHERPA_ONNX_DIR: ${{ runner.temp }}/sherpa-onnx-win-x64/sherpa-onnx-v1.13.7-win-x64-shared-MT-Release
+          VOICESTICK_SHERPA_ONNX_DIR: ${{ runner.temp }}/sherpa-onnx-win-x64/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release
         run: >
           cmake -S desktop/windows -B desktop/windows/build-x64 -G Ninja
           -DCMAKE_BUILD_TYPE=Debug

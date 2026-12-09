@@ -16,9 +16,13 @@
 set -euo pipefail
 
 DEST_ROOT="${HOME}/Library/Application Support/VoiceStick/models"
-SHERPA_VER="v1.13.7"
+SHERPA_VER="v2.0.4"
 SHERPA_ASSET="sherpa-onnx-${SHERPA_VER}-osx-arm64-shared-lib.tar.bz2"
 SHERPA_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/${SHERPA_VER}/${SHERPA_ASSET}"
+# dylib 成员 SHA（与 ModelManifest.swift runtimeCapiSHA256/runtimeOrtSHA256 同源）。
+# 升级 sherpa 版本时旧 dylib 仍在位会与新头文件结构体布局不符，故按 SHA 比对而非仅存在性。
+SHERPA_CAPI_SHA256="5668326ab575752b9a3414ac1b7a5c5be482a4ac9dc83a94d7a9badeb56e82e2"
+SHERPA_ORT_SHA256="3567d114f7299d559993e536d605a6f46d7bc9d2542004accc80ee9bf5457f0b"
 # SenseVoice int8（与 Windows 在发同款；pack_local_models.py 权威清单）
 MODEL_URL_BASE="https://modelscope.cn/models/pengzhendong/sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master"
 MODEL_SHA256="c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
@@ -44,8 +48,10 @@ mkdir -p "${DEST_ROOT}/sherpa-onnx/lib" "${DEST_ROOT}/sense-voice-int8-2024-07-1
 # ---- sherpa-onnx dylib（c-api + onnxruntime 两个 dylib）----
 DYLIB_CAPI="${DEST_ROOT}/sherpa-onnx/lib/libsherpa-onnx-c-api.dylib"
 DYLIB_ORT="${DEST_ROOT}/sherpa-onnx/lib/libonnxruntime.dylib"
-if [[ -f "${DYLIB_CAPI}" && -f "${DYLIB_ORT}" ]]; then
-    echo "sherpa-onnx dylib 已就位，跳过"
+if [[ -f "${DYLIB_CAPI}" && -f "${DYLIB_ORT}" ]] \
+   && [[ "$(sha256_of "${DYLIB_CAPI}")" == "${SHERPA_CAPI_SHA256}" ]] \
+   && [[ "$(sha256_of "${DYLIB_ORT}")" == "${SHERPA_ORT_SHA256}" ]]; then
+    echo "sherpa-onnx dylib 已就位且校验通过，跳过"
 else
     TMP=$(mktemp -d)
     trap 'rm -rf "${TMP}"' EXIT

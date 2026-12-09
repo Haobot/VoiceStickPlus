@@ -53,7 +53,7 @@ macOS 侧新增对象（`feat/macos-local-model-settings`，2026-10-29；上传�
 
 | 对象 | 字节 | SHA-256 | 权威回退源 |
 |---|---:|---|---|
-| `models/sherpa-onnx/sherpa-onnx-v1.13.7-osx-arm64-shared-lib.tar.bz2` | ~31MB | 按解包成员校验（见 `desktop/macos/Sources/VoiceStickCore/ModelManifest.swift`） | GitHub k2-fsa v1.13.7 |
+| `models/sherpa-onnx/sherpa-onnx-v2.0.4-osx-arm64-shared-lib.tar.bz2` | 9,616,335（约 9.2MB） | 按解包成员校验（见 `desktop/macos/Sources/VoiceStickCore/ModelManifest.swift`） | GitHub k2-fsa v2.0.4 |
 | `models/sense-voice-int8-2024-07-17/Qwen2.5-1.5B-Instruct-Q4_K_M/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf` | 986,048,512 | `183715c435899236895da3869489cc30ac241476b4971a20285b1a462818a5b4` | `registry.ollama.ai/v2/library/qwen2.5/blobs/sha256:1837…`（评测原件） |
 | `models/sense-voice-int8-2024-07-17/Qwen2.5-3B-Instruct-Q4_K_M/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | 1,929,903,008 | `5ee4f07cdb9beadbbb293e85803c569b01bd37ed059d2715faa7bb405f31caa6` | `registry.ollama.ai/v2/library/qwen2.5/blobs/sha256:5ee4…`（评测原件） |
 

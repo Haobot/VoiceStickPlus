@@ -98,11 +98,11 @@ set_target_properties(winsparkle_lib PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${_winsparkle_root}/include"
 )
 
-# sherpa-onnx C API（本机麦克风模式迭代一：SenseVoice 本地离线识别，v1.13.7）。
+# sherpa-onnx C API（本机麦克风模式迭代一：SenseVoice 本地离线识别，v2.0.4）。
 # 二进制不进 git；来源二选一：
 #   1) m0/.venv wheel 同款文件（与 Python 端同版本同 ABI，推荐开发机）：
 #      m0/.venv/Lib/site-packages/sherpa_onnx/{include,lib}
-#   2) GitHub release v1.13.7 sherpa-onnx-v1.13.7-win-x64-shared-MT-Release.tar.bz2
+#   2) GitHub release v2.0.4 sherpa-onnx-v2.0.4-win-x64-shared-MT-Release.tar.bz2
 #      的 include/lib（旧 plain 命名 win-x64 包已不存在；CI 缓存注入同款，SHA256 见 ci.yml）
 # 放到 third_party/sherpa-onnx/（include/ + lib/），或用 VOICESTICK_SHERPA_ONNX_DIR
 # 指向解压目录。显式 -DVOICESTICK_ENABLE_LOCAL_ASR=OFF 可跳过（不需要本地识别时）。
@@ -119,7 +119,7 @@ if(VOICESTICK_ENABLE_LOCAL_ASR)
             "sherpa-onnx 未就位: ${_sherpa_onnx_dir}/lib/sherpa-onnx-c-api.lib 不存在。\n"
             "获取方式：从 m0/.venv/Lib/site-packages/sherpa_onnx/ 复制 include 与 lib 到 "
             "third_party/sherpa-onnx/，或设 VOICESTICK_SHERPA_ONNX_DIR 指向解压的 "
-            "GitHub v1.13.7 win-x64 包；不需要本地识别可 -DVOICESTICK_ENABLE_LOCAL_ASR=OFF。")
+            "GitHub v2.0.4 win-x64 包；不需要本地识别可 -DVOICESTICK_ENABLE_LOCAL_ASR=OFF。")
     endif()
     add_library(sherpa_onnx_c_api SHARED IMPORTED GLOBAL)
     set_target_properties(sherpa_onnx_c_api PROPERTIES

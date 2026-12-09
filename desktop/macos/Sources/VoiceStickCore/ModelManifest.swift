@@ -164,9 +164,9 @@ public enum ModelManifest {
     /// sherpa-onnx 官方 release（运行时 tarball 的权威源；COS 镜像待发布侧上传，
     /// 未上传期间 404 快速失败自动回退 GitHub，国内用户需代理——见 D2 发布配套）。
     static let sherpaTarballURL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.7/"
-        + "sherpa-onnx-v1.13.7-osx-arm64-shared-lib.tar.bz2"
-    static let sherpaTarballPath = "models/sherpa-onnx/sherpa-onnx-v1.13.7-osx-arm64-shared-lib.tar.bz2"
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/"
+        + "sherpa-onnx-v2.0.4-osx-arm64-shared-lib.tar.bz2"
+    static let sherpaTarballPath = "models/sherpa-onnx/sherpa-onnx-v2.0.4-osx-arm64-shared-lib.tar.bz2"
 
     // MARK: - 条目
 
@@ -179,14 +179,14 @@ public enum ModelManifest {
     static let asrTokensSHA256 =
         "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
 
-    /// sherpa-onnx v1.13.7 osx-arm64 dylib（tarball 内两个成员；SHA 取自本机
+    /// sherpa-onnx v2.0.4 osx-arm64 dylib（tarball 内两个成员；SHA 取自本机
     /// setup-mac-local-asr.sh 安装产物的实测哈希，与 GitHub release 资产同源）。
-    static let runtimeCapiBytes: Int64 = 4_153_504
+    static let runtimeCapiBytes: Int64 = 6_990_576
     static let runtimeCapiSHA256 =
-        "29f43b6d737f75a19c153e94aa16451404a3e29d20c07f462dbbbc8888fcf5bd"
-    static let runtimeOrtBytes: Int64 = 28_661_744
+        "5668326ab575752b9a3414ac1b7a5c5be482a4ac9dc83a94d7a9badeb56e82e2"
+    static let runtimeOrtBytes: Int64 = 28_775_120
     static let runtimeOrtSHA256 =
-        "59665a56e6a95118606bebe583efa8a3528362fc1078f69fc27f36def905bb2c"
+        "3567d114f7299d559993e536d605a6f46d7bc9d2542004accc80ee9bf5457f0b"
 
     /// Cohere Transcribe 14-lang int8（`cohere-transcribe-03-2026`；与 Windows 在发
     /// 同款；字节数/SHA 权威源 = HuggingFace `csukuangfj2/...-int8-2026-04-01` 仓，
@@ -328,8 +328,8 @@ public enum ModelManifest {
         artifacts: [
             ArtifactSpec(
                 urls: [
-                    cosPrimaryBase + "/sherpa-onnx/sherpa-onnx-v1.13.7-osx-arm64-shared-lib.tar.bz2",
-                    cosDirectBase + "/sherpa-onnx/sherpa-onnx-v1.13.7-osx-arm64-shared-lib.tar.bz2",
+                    cosPrimaryBase + "/sherpa-onnx/sherpa-onnx-v2.0.4-osx-arm64-shared-lib.tar.bz2",
+                    cosDirectBase + "/sherpa-onnx/sherpa-onnx-v2.0.4-osx-arm64-shared-lib.tar.bz2",
                     sherpaTarballURL,
                 ],
                 files: [

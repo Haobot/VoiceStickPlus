@@ -381,7 +381,7 @@ public final class ModelDownloader {
 
         func locateMember(_ member: String) -> URL? {
             // 后缀匹配：member = "lib/libsherpa-onnx-c-api.dylib"，归档内实际路径
-            // 前缀多一层顶层目录（sherpa-onnx-v1.13.7-osx-arm64-shared-lib/）。
+            // 前缀多一层顶层目录（sherpa-onnx-v2.0.4-osx-arm64-shared-lib/）。
             let fm = FileManager.default
             let parts = member.split(separator: "/").map(String.init)
             guard let enumerator = fm.enumerator(at: extractDir, includingPropertiesForKeys: nil) else {

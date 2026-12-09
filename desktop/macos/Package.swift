@@ -58,7 +58,7 @@ let package = Package(
             ],
             path: "Sources/VoiceStickCore"
         ),
-        // sherpa-onnx v1.13.7 C API 头（header-only 桥接，见 Sources/CSherpaOnnx/README.md）。
+        // sherpa-onnx v2.0.4 C API 头（header-only 桥接，见 Sources/CSherpaOnnx/README.md）。
         .target(
             name: "CSherpaOnnx",
             path: "Sources/CSherpaOnnx",
