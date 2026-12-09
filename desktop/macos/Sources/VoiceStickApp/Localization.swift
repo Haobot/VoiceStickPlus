@@ -149,6 +149,8 @@ enum L10nKey: String, CaseIterable {
     case voiceEditCaretNotEnd, voiceEditSelectionPresent, voiceEditVerifyUnavailable
     // 选区删除（2026-12-10「鼠标选中的内容可以删除」）。
     case voiceEditDeletedSelection
+    // WIN命令（2026-12-10 F13：语音「复制/粘贴/剪切」→ Cmd+C/V/X）。
+    case voiceWinCommandCopy, voiceWinCommandPaste, voiceWinCommandCut
     case voiceEditForegroundElevated, voiceEditAccessibilityDenied, voiceEditInjectFailed
     case voiceTargetedDeleted, voiceTargetedReplaced
     case voiceTargetedNotFound, voiceTargetedAmbiguous, voiceTargetedInvalid
@@ -539,6 +541,9 @@ enum Localization {
         .voiceEditSelectionPresent: "Clear the selection first",
         .voiceEditVerifyUnavailable: "Cannot verify the cursor position in this app; nothing deleted",
         .voiceEditDeletedSelection: "Deleted the selected text",
+        .voiceWinCommandCopy: "Copy shortcut sent",
+        .voiceWinCommandPaste: "Paste shortcut sent",
+        .voiceWinCommandCut: "Cut shortcut sent",
         .voiceEditForegroundElevated: "Cannot delete in an elevated window",
         .voiceEditAccessibilityDenied: "Accessibility permission is not granted",
         .voiceEditInjectFailed: "Deletion may not have been applied; check the text field",
@@ -880,6 +885,9 @@ enum Localization {
         .voiceEditSelectionPresent: "请先取消选中",
         .voiceEditVerifyUnavailable: "当前应用无法确认光标位置，未删除",
         .voiceEditDeletedSelection: "已删除选中的内容",
+        .voiceWinCommandCopy: "已发送复制",
+        .voiceWinCommandPaste: "已发送粘贴",
+        .voiceWinCommandCut: "已发送剪切",
         .voiceEditForegroundElevated: "目标窗口权限较高，无法删除",
         .voiceEditAccessibilityDenied: "辅助功能权限未授予",
         .voiceEditInjectFailed: "删除可能未生效，请检查输入框",

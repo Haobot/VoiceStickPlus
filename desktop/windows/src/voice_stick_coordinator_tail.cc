@@ -631,6 +631,7 @@ void VoiceStickCoordinator::ScheduleFinalizingWatchdog() {
                     if (is_shutdown_) return;
                     if (HandlePendingClarificationIfMatched(fallback_text)) return;
                     if (HandleVoiceEditIfMatched(fallback_text)) return;
+                    if (HandleWinCommandIfMatched(fallback_text)) return;
                     if (HandleVoiceTargetedEditIfMatched(fallback_text)) return;
                     EnterPendingConfirmation(fallback_text, "finalizing_watchdog");
                 });
@@ -1169,6 +1170,76 @@ void VoiceStickCoordinator::MoveCaretForVoiceEditDeletion(
     LogCoordinatorLine("voice edit caret_move unconfirmed anchor_end=" +
                        std::to_string(plan.anchor_end_utf16));
     fail();
+}
+
+// WIN命令（2026-12-10 需求 F13：「复制、粘贴、剪切」）：整句白名单命中 → 向
+// 前台应用发系统快捷键（Ctrl+C/V/X）。与语音编辑同一道闸：只在 finalizing 内接受、
+// 只对 focused_app 输出、受 [voice_edit].enabled 开关控制；不读任何文本（无需 L1
+// 校验），前台提权（UIPI）时 SendInput 会被系统静默丢弃 → 明确提示提权而不是
+// 假装成功。「删除」不在本指令集内（走 HandleVoiceEditIfMatched）。
+bool VoiceStickCoordinator::HandleWinCommandIfMatched(const std::string& text) {
+    if (is_shutdown_) return false;
+    if (session_state_ != SessionState::kFinalizing) return false;
+    const auto config = ConfigSnapshot();
+    if (!config->voice_edit.enabled) return false;
+    if (OutputProfileForDevice(active_device_id_).target != OutputTarget::kFocusedApp) {
+        return false;
+    }
+    const auto command = ParseWinCommand(text);
+    if (!command.has_value()) return false;
+
+    // === 命中指令：本轮由 WIN命令接管，绝不进入精修/翻译/粘贴 ===
+    pasted_final_text_ = true;
+    pending_clarification_.reset();
+    const UiLanguage language = EffectiveUiLanguage(config->ui_language);
+    StringId message_id = StringId::kVoiceWinCommandCopy;
+    const char* spec_text = "ctrl+c";
+    switch (*command) {
+        case VoiceWinCommand::kCopy:
+            message_id = StringId::kVoiceWinCommandCopy;
+            spec_text = "ctrl+c";
+            break;
+        case VoiceWinCommand::kPaste:
+            message_id = StringId::kVoiceWinCommandPaste;
+            spec_text = "ctrl+v";
+            break;
+        case VoiceWinCommand::kCut:
+            message_id = StringId::kVoiceWinCommandCut;
+            spec_text = "ctrl+x";
+            break;
+    }
+    const auto spec = ParseKeySpec(spec_text);
+    if (!spec.has_value()) {
+        // key_spec 白名单恒支持 ctrl+字母；防御性记录后放弃（不注入任何东西）。
+        LogCoordinatorLine("win command: ParseKeySpec failed");
+        FinishRecognitionCycle();
+        EnterReady("win_command_failed");
+        return true;
+    }
+    if (foreground_probe_ != nullptr) {
+        std::wstring elevated_process;
+        if (foreground_probe_->IsForegroundHigherIntegrity(elevated_process)) {
+            LogVoiceEditFailure("focused_element", "foreground_elevated");
+            FinishRecognitionCycle();
+            EnterReady("win_command_rejected");
+            ui_->ShowTimedMessage(Tr(StringId::kPasteElevated, language),
+ kVoiceEditToastMs);
+            return true;
+        }
+    }
+    LogCoordinatorLine("win command spec=" + spec->display_text);
+    FinishRecognitionCycle();
+    EnterReady("win_command");
+    const std::string message = Tr(message_id, language);
+    const auto alive = alive_;
+    std::thread([this, alive, spec = *spec, message]() {
+        input_injector_->SendKeyCombo(spec);
+        RunOnUiThread([this, alive, message]() {
+            if (!alive->load()) return;
+            ui_->ShowTimedMessage(message, kVoiceEditToastMs);
+        });
+    }).detach();
+    return true;
 }
 
 bool VoiceStickCoordinator::HandleCaretDeleteIfMatched(const std::string& text) {

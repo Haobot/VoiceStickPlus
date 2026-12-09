@@ -825,6 +825,41 @@ void TestVoiceEditVerifyModeNames() {
 }
 
 // 2026-12-10「删除不要时限 / 鼠标选中的内容可以删除 / 不限字数」：
+// WIN命令（2026-12-10 F13）：整句白名单解析（与 macOS parseWinCommand 同向量；
+// 归一化口径与语音编辑指令一致：空白/尾标点/礼貌前缀/语气尾）。
+void TestWinCommandParser() {
+    const auto expect = [](const char* text, std::optional<VoiceWinCommand> want) {
+        const auto got = ParseWinCommand(text);
+        if (got != want) {
+            std::printf("FAIL win command: '%s' got=%d want=%d\n", text,
+                        static_cast<int>(got.value_or(VoiceWinCommand::kCopy)),
+                        static_cast<int>(want.value_or(VoiceWinCommand::kCut)));
+            assert(false && "win command mismatch");
+        }
+    };
+    expect("复制", VoiceWinCommand::kCopy);
+    expect("拷贝", VoiceWinCommand::kCopy);
+    expect("复制一下", VoiceWinCommand::kCopy);
+    expect("请复制", VoiceWinCommand::kCopy);
+    expect("帮我复制", VoiceWinCommand::kCopy);
+    expect("复制。", VoiceWinCommand::kCopy);
+    expect("复制吧", VoiceWinCommand::kCopy);
+    expect("  复制  ", VoiceWinCommand::kCopy);
+    expect("粘贴", VoiceWinCommand::kPaste);
+    expect("粘贴一下", VoiceWinCommand::kPaste);
+    expect("请帮我粘贴", VoiceWinCommand::kPaste);
+    expect("剪切", VoiceWinCommand::kCut);
+    expect("剪切一下", VoiceWinCommand::kCut);
+    expect("麻烦剪切", VoiceWinCommand::kCut);
+    // 非整句/歧义一律不命中（按普通文本上屏，避免吞掉正常口述）。
+    expect("复制粘贴", std::nullopt);
+    expect("复制一下试试", std::nullopt);
+    expect("请把这段复制到别处", std::nullopt);
+    expect("删除", std::nullopt);        // 删除走语音编辑删除指令
+    expect("", std::nullopt);
+    expect("。。", std::nullopt);
+}
+
 // 选区删除资格与 auto 盲删窗判定（双端同判定，macOS 同名用例钉同一组向量）。
 void TestVoiceEditSelectionDeleteAndWindow() {
     // 选区删除资格 = 字段可读 + 选区非空 + 非密码框 + 非只读控件。
@@ -1260,6 +1295,44 @@ void TestVoiceEditCoordinatorUnreadableRejectsByDefault() {
     assert(harness.ui().timed_messages.back() ==
            WithToastDuration(Tr(StringId::kVoiceEditUnreadable, harness.language())));
     assert(harness.input().sent_key_combos.empty());
+}
+
+// WIN命令（2026-12-10 F13）：整句「复制/粘贴/剪切」→ 注入 Ctrl+C/V/X；
+// 命令轮不粘贴正文；含这些词的普通句子照常上屏（白名单整句命中才吞轮）。
+void TestWinCommandCoordinatorInjectsShortcut() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceEditHarness harness(config);
+    harness.focus().state = VerifiedField("");
+    assert(harness.PasteText("开始复制", 141));  // 普通文本含「复制」不被吞
+    assert(harness.input().pasted_text == "开始复制");
+    assert(harness.input().sent_key_combos.empty());
+
+    assert(harness.RunCommand("复制", 142));
+    assert(harness.input().sent_key_combos.size() == 1);
+    assert(harness.input().sent_key_combos.back() == "Ctrl+C");
+    assert(harness.input().pasted_text == "开始复制");  // 命令轮不写正文
+    assert(harness.ui().timed_messages.back() ==
+           WithToastDuration(Tr(StringId::kVoiceWinCommandCopy, harness.language())));
+    assert(harness.ui().statuses.back() == "Ready");
+
+    assert(harness.RunCommand("粘贴", 143));
+    assert(harness.input().sent_key_combos.size() == 2);
+    assert(harness.input().sent_key_combos.back() == "Ctrl+V");
+    assert(harness.ui().timed_messages.back() ==
+           WithToastDuration(Tr(StringId::kVoiceWinCommandPaste, harness.language())));
+
+    assert(harness.RunCommand("剪切", 144));
+    assert(harness.input().sent_key_combos.size() == 3);
+    assert(harness.input().sent_key_combos.back() == "Ctrl+X");
+    assert(harness.ui().timed_messages.back() ==
+           WithToastDuration(Tr(StringId::kVoiceWinCommandCut, harness.language())));
+
+    // 含关键词但非整句 → 不吞轮，照常粘贴。
+    assert(harness.PasteText("请复制这段话", 145));
+    assert(harness.input().pasted_text == "请复制这段话");
+    assert(harness.input().sent_key_combos.size() == 3);
 }
 
 // verify_mode=strict 且 UIA 不可读：一律拒绝（无任何注入）。
@@ -3093,6 +3166,7 @@ void RunVoiceEditTests() {
     TestVoiceEditPlannerVerified();
     TestVoiceEditPlannerUnverified();
     TestVoiceEditVerifyModeNames();
+    TestWinCommandParser();
     TestVoiceEditSelectionDeleteAndWindow();
     TestVoiceEditAnchorLocator();
     TestVoiceEditAnchorPlanner();
@@ -3118,6 +3192,7 @@ void RunVoiceEditTests() {
     TestVoiceEditCoordinatorSelectionDeleteWithoutRecord();
     TestVoiceEditCoordinatorSelectionDeleteRecordLifecycle();
     TestVoiceEditCoordinatorUnreadableRejectsByDefault();
+    TestWinCommandCoordinatorInjectsShortcut();
     TestVoiceEditCoordinatorStrictRejectsUnreadable();
     TestVoiceEditCoordinatorDisabledPastesNormally();
     TestVoiceEditCoordinatorElevatedForegroundSkipsPaste();

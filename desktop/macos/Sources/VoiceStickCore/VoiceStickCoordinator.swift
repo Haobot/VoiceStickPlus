@@ -2077,6 +2077,8 @@ public final class VoiceStickCoordinator {
         // 语音编辑指令拦截（方案 §5.6/§4 关键原则 1）：必须在 beginSessionHistory /
         // 精修 / 翻译 / 粘贴之前判定；命中即整轮按命令处理并 return（不粘贴、不写历史）。
         if handleVoiceEditCommandIfMatched(text) { return }
+        // WIN命令（2026-12-10 F13）：「复制/粘贴/剪切」→ 前台应用 Cmd+C/V/X。
+        if handleWinCommandIfMatched(text) { return }
         // targeted 编辑（删除/替换最近一次输入中的指定词）：旧解析器优先、targeted
         // 其次（互不重叠）；同样命中即整轮接管并 return。
         if handleVoiceTargetedEditIfMatched(text, allowAlign: allowTargetedAlign) { return }
@@ -3073,6 +3075,56 @@ public final class VoiceStickCoordinator {
                 self.lastInjection?.pressedEnter = plan.newPressedEnter
                 self.recordTailDeletionUndo(ingredients: undoIngredients)
                 self.showVoiceEditSuccessToast(command: command, plan: plan)
+            }
+        }
+        return true
+    }
+
+    /// WIN命令（2026-12-10 需求 F13：「复制、粘贴、剪切」）：整句白名单命中 →
+    /// 向前台应用发 Cmd+C/V/X。与语音编辑同一道闸（focused_app +
+    /// voice_edit.enabled）；不读任何文本（无需 L1 校验），无辅助功能权限时明确
+    /// 提示（CGEvent 注入会被静默丢弃）。「删除」不在本指令集内。
+    private func handleWinCommandIfMatched(_ text: String) -> Bool {
+        let settings = config.voiceEdit
+        guard settings.enabled else { return false }
+        guard outputProfile(for: activeDeviceID).target == .focusedApp else { return false }
+        guard let command = VoiceEditParser.parseWinCommand(text) else { return false }
+
+        // === 命中指令：本轮由 WIN命令接管，绝不进入精修/翻译/粘贴 ===
+        pastedFinalText = true
+        pendingClarification = nil
+        finishEditTracking(status: EditTrackingStatus.skipped, editedSpan: nil)
+        cancelStreamingRefinement()
+
+        let key: String
+        let specName: String
+        switch command {
+        case .copy: key = "voiceWinCommandCopy"; specName = "win+c"
+        case .paste: key = "voiceWinCommandPaste"; specName = "win+v"
+        case .cut: key = "voiceWinCommandCut"; specName = "win+x"
+        }
+        guard isProcessTrusted?() ?? false else {
+            finishVoiceEditCommandRound()
+            NSLog("win_command spec=%@ result=failure code=accessibility_denied", specName)
+            showVoiceEditFailureToast(.accessibilityDenied)
+            return true
+        }
+        guard let spec = KeySpec.parse(specName) else {
+            // KeySpec 白名单恒支持 win+字母；防御性收尾后放弃（不注入任何东西）。
+            finishVoiceEditCommandRound()
+            NSLog("win_command spec=%@ parse_failed", specName)
+            return true
+        }
+        finishVoiceEditCommandRound()
+        NSLog("win_command spec=%@ sent", spec.displayText)
+        voiceEditInjectionQueue.async { [weak self] in
+            guard let self else { return }
+            self.inputInjector.sendKeyCombo(spec)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.statusController.showTimedMessage(
+                    self.voiceEditText(key), duration: 2.0,
+                    deviceID: self.activeDeviceID)
             }
         }
         return true

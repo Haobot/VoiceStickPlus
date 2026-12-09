@@ -448,6 +448,52 @@ std::optional<VoiceEditCommand> ParseVoiceEditCommand(std::string_view text,
     return std::nullopt;
 }
 
+// ============================ 公开 API：WIN命令 ============================
+// （2026-12-10 需求 F13：语音「复制/粘贴/剪切」→ 前台应用系统快捷键；
+//   「删除」沿用语音编辑删除指令。双端同白名单，macOS
+//   VoiceEditCommand.swift parseWinCommand 逐字对齐。）
+
+std::optional<VoiceWinCommand> ParseWinCommand(std::string_view text) {
+    std::string command = NormalizeCommandText(text);
+    if (command.empty() || GraphemeCount(command) > kMaxCommandGraphemes) {
+        return std::nullopt;
+    }
+    // 礼貌前缀（与 ParseVoiceEditCommand 同表同规则，只剥一层，最长匹配优先）。
+    for (const auto prefix : kPolitePrefixes) {
+        if (StartsWith(command, prefix)) {
+            command.erase(0, prefix.size());
+            break;
+        }
+    }
+    // 语气尾（吧/啊/呀/哦/嘛，可叠加，循环剥离）。
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto particle : kTrailingParticles) {
+            if (StripSuffix(&command, particle)) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    struct Entry {
+        std::string_view phrase;
+        VoiceWinCommand command;
+    };
+    // 白名单刻意收窄且必须整句命中：正常口述里带「复制/粘贴」的句子一律放行，
+    // 只有恰好说完这个词才吞轮（与「删除」同取舍）。
+    constexpr Entry kTable[] = {
+        {"复制", VoiceWinCommand::kCopy},      {"拷贝", VoiceWinCommand::kCopy},
+        {"复制一下", VoiceWinCommand::kCopy},  {"粘贴", VoiceWinCommand::kPaste},
+        {"粘贴一下", VoiceWinCommand::kPaste}, {"剪切", VoiceWinCommand::kCut},
+        {"剪切一下", VoiceWinCommand::kCut},
+    };
+    for (const auto& entry : kTable) {
+        if (command == entry.phrase) return entry.command;
+    }
+    return std::nullopt;
+}
+
 // ============================ 公开 API：校验模式 ============================
 
 VoiceEditVerifyMode VoiceEditVerifyModeFromName(std::string_view name,

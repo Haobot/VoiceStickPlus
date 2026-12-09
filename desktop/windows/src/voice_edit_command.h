@@ -51,6 +51,21 @@ std::optional<VoiceEditCommand> ParseVoiceEditCommand(std::string_view text,
                                                      int default_chars = 1,
                                                      int max_chars = 20);
 
+// ---- WIN命令（2026-12-10 用户需求 F13：「复制、粘贴、剪切」）----
+// 语音整句命中白名单 → 向前台应用发系统快捷键（Windows Ctrl+C/V/X，macOS
+// Cmd+C/V/X）。「删除」沿用上面的语音编辑删除指令，不在本枚举内。
+enum class VoiceWinCommand {
+    kCopy,
+    kPaste,
+    kCut,
+};
+
+// 整句白名单解析（归一化口径与 ParseVoiceEditCommand 一致：去首尾/内部空白、
+// 去尾部标点、剥一层礼貌前缀「请/帮我/麻烦…」与语气尾「吧/啊/呀/哦/嘛」）；
+// 白名单刻意收窄且必须整句命中，未命中返回 nullopt（按普通文本上屏），
+// 避免吞掉正常口述里的「复制/粘贴」。
+std::optional<VoiceWinCommand> ParseWinCommand(std::string_view text);
+
 enum class VoiceEditVerifyMode {
     kStrict,  // 读不到字段/光标一律拒绝
     kAuto,    // 可读→必须校验通过；不可读→仅 unverified 时间窗内执行

@@ -613,6 +613,38 @@ func runVoiceEditCoordinatorTests() {
     checkEqual(h.input.sentKeyCombos, voiceEditBackspaces(1),
                "voiceEdit: 无时限——scopeSeconds=0 仍可验证删除")
 
+    // WIN命令（2026-12-10 F13）：整句「复制/粘贴/剪切」→ Cmd+C/V/X；命令轮不粘贴
+    // 正文；含这些词的普通句子照常上屏（白名单整句命中才吞轮）。
+    h = makeVoiceEditHarness()
+    h.asr.onFinal?("开始复制")
+    pumpMainRunLoop(0.2)
+    checkEqual(h.input.pastedTexts.last, "开始复制", "winCommand: 普通文本含「复制」不被吞")
+    checkEqual(h.input.sentKeyCombos.count, 0, "winCommand: 普通文本零组合键")
+    h.input.sentKeyCombos.removeAll()
+    h.asr.onFinal?("复制")
+    pumpMainRunLoop(0.3)
+    checkEqual(h.input.sentKeyCombos.count, 1, "winCommand: 复制注入 1 个组合键")
+    checkEqual(h.input.sentKeyCombos.last?.displayText, "Win+C", "winCommand: Cmd+C")
+    checkEqual(h.sink.timedMessages.last, "voiceWinCommandCopy", "winCommand: 复制 toast key")
+    check(h.coordinator.fsmSnapshot.contains("main=ready"), "winCommand: 命令后回 ready")
+
+    h.input.sentKeyCombos.removeAll()
+    h.asr.onFinal?("粘贴")
+    pumpMainRunLoop(0.3)
+    checkEqual(h.input.sentKeyCombos.last?.displayText, "Win+V", "winCommand: Cmd+V")
+    checkEqual(h.sink.timedMessages.last, "voiceWinCommandPaste", "winCommand: 粘贴 toast key")
+
+    h.input.sentKeyCombos.removeAll()
+    h.asr.onFinal?("剪切")
+    pumpMainRunLoop(0.3)
+    checkEqual(h.input.sentKeyCombos.last?.displayText, "Win+X", "winCommand: Cmd+X")
+    checkEqual(h.sink.timedMessages.last, "voiceWinCommandCut", "winCommand: 剪切 toast key")
+
+    // 含关键词但非整句 → 不吞轮，照常粘贴。
+    h.asr.onFinal?("请复制这段话")
+    pumpMainRunLoop(0.2)
+    checkEqual(h.input.pastedTexts.last, "请复制这段话", "winCommand: 长句照常上屏")
+
     // 字幕模式不拦截：命令按普通文本走字幕链路（不粘贴、不注入退格）。
     h = makeVoiceEditHarness()
     var subtitleConfig = AppConfig.defaults

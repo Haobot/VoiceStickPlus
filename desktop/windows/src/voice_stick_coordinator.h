@@ -745,6 +745,10 @@ private:
 
     // 命中指令并接管本轮返回 true（调用方不得继续精修/翻译/粘贴）；非指令返回 false。
     bool HandleVoiceEditIfMatched(const std::string& text);
+    // WIN命令（2026-12-10 F13）：整句「复制/粘贴/剪切」→ 前台应用 Ctrl+C/V/X。
+    // 与语音编辑同一道闸（finalizing + focused_app + voice_edit.enabled）；不读文本，
+    // 前台提权时提示提权而非假装成功。命中接管本轮，非指令返回 false。
+    bool HandleWinCommandIfMatched(const std::string& text);
     // targeted 编辑（删除/替换最近一次输入中的指定词；旧解析器优先、targeted 其次）。
     // 同样只在 finalizing 内接受；命中（含结构非法）即吞掉本轮并接管。
     bool HandleVoiceTargetedEditIfMatched(const std::string& text);

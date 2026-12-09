@@ -649,6 +649,10 @@ enum class StringId {
     // 选区删除（2026-12-10「鼠标选中的内容可以删除」）：只能在末尾追加，
     // localization.cc 的 kStringCount 哨兵与中英双表同步更新。
     kVoiceEditDeletedSelection,     // "Deleted the selected text" / "已删除选中的内容"
+    // WIN命令（2026-12-10 F13）：只能在末尾追加，kStringCount 哨兵同步更新。
+    kVoiceWinCommandCopy,           // "Copy shortcut sent" / "已发送复制"
+    kVoiceWinCommandPaste,          // "Paste shortcut sent" / "已发送粘贴"
+    kVoiceWinCommandCut,            // "Cut shortcut sent" / "已发送剪切"
 };
 
 // 返回 UTF-8 本地化文本

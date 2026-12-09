@@ -10,7 +10,7 @@ namespace voicestick {
 namespace {
 
 constexpr std::size_t kStringCount =
-    static_cast<std::size_t>(StringId::kVoiceEditDeletedSelection) + 1;
+    static_cast<std::size_t>(StringId::kVoiceWinCommandCut) + 1;
 
 using StringTable = std::array<std::string_view, kStringCount>;
 
@@ -688,6 +688,9 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kModelDownloadAsrItemCohere)] =
         "Speech recognition model (required, ~660 MB)";
     table[Index(StringId::kVoiceEditDeletedSelection)] = "Deleted the selected text";
+    table[Index(StringId::kVoiceWinCommandCopy)] = "Copy shortcut sent";
+    table[Index(StringId::kVoiceWinCommandPaste)] = "Paste shortcut sent";
+    table[Index(StringId::kVoiceWinCommandCut)] = "Cut shortcut sent";
     return table;
 }
 
@@ -1310,6 +1313,9 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kModelDownloadAsrItemCohere)] =
         "语音识别模型（必选，约 660 MB）";
     table[Index(StringId::kVoiceEditDeletedSelection)] = "已删除选中的内容";
+    table[Index(StringId::kVoiceWinCommandCopy)] = "已发送复制";
+    table[Index(StringId::kVoiceWinCommandPaste)] = "已发送粘贴";
+    table[Index(StringId::kVoiceWinCommandCut)] = "已发送剪切";
     return table;
 }
 
