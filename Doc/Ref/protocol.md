@@ -708,6 +708,17 @@ STREAM_START on the 2 Pro) and release (`0x00` STOP) are normalized to
 detects it), the voice key's double-click timing detection runs on the desktop
 and synthesizes `button_double_click` with `button:"primary"`.
 
+Control `0x0E` (controlKey) is an **E1 pen extension** (not part of the stock
+Xiaomi remote): a `0E <key> <pressed>` frame (`key`: `0x01` Mark / `0x02` Stop;
+`pressed`: `0x00`/`0x01`) that the desktop maps to the remote's OK/Back buttons
+— Mark → `ok` (natural Enter), Stop → `back` (natural Backspace, repeated while
+held via the key-mapping long-press cadence). It arrives as a synthetic
+`gateway_key` state event (`key` = the button name, `pressed` = the edge),
+routed through the coordinator's existing key-mapping and repeat machinery, and
+does **not** participate in the voice key's tap/hold state machine. Unknown key
+ids or truncated frames are ignored. The pen only sends it while its own
+recorder is idle, so the two keys keep their stock meaning while it records.
+
 Battery: standard Battery Service `0x180F` / `0x2A19` (read + notify). On
 both desktops the level is reported to the coordinator as a `battery_status`
 state event synthesized from the characteristic value (same shape as the

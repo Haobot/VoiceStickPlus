@@ -6,12 +6,17 @@
 
 ---
 
-## 1. 结论：宿主侧零改动
+## 1. 结论：宿主侧最小改动
 
 VoiceStickPlus 已经端到端支持**小米蓝牙语音遥控器 2 Pro**（会话状态机、ADPCM 解码、Opus
 归一化、ASR、文字注入，见 [xiaomi-remote-2-pro-support.md](xiaomi-remote-2-pro-support.md)）。
 E1 笔端被改造成**说同一套 Google ATVV 协议**的 BLE 外设（`e1atvv` 守护进程，源码在 e1ctl
-仓库 `pen/e1atvv/`），因此宿主把它当作遥控器接收即可——**不需要为 E1 增加任何识别或协议分支**。
+仓库 `pen/e1atvv/`），因此**语音链路宿主侧零改动**——把它当作遥控器接收即可，不需要为 E1
+增加任何识别或语音分支。
+
+唯一的宿主侧新增是 Mark/Stop 键：笔在非录音时经 ATVV Control `0x0E`（`0E <key> <pressed>`）
+发出，宿主把它合成为既有的 `gateway_key` 事件（Mark→`ok`/回车、Stop→`back`/退格，长按由既有
+按键映射连发节拍驱动连续删除），复用协调器已有的注入与长按连发链路，不需要新的按键或配置。
 
 ---
 
@@ -69,7 +74,7 @@ ATVV Control (0x04 流开始 / 0x00 松开)
 | 广播名 | 白名单名 / `RC-XXXX` | `RC-E101`（`RC-`+4hex 规则） |
 | deviceID | 读得到蓝牙地址 / 派生 | 笔端直接给定，宿主取后 4 位 `E101` |
 | 语音键 | ATVV Control | 同，笔录音键去抖后映射 |
-| 其它按键 | HID/HOGP 直通 | **不实现**（本方案只转发录音键） |
+| 其它按键 | HID/HOGP 直通 | Mark/Stop 经 ATVV Control `0x0E` 转发（非录音时）：Mark→`ok`/回车、Stop→`back`/退格，长按 Stop 按宿主连发节拍连续删除；其余按键与 HID/HOGP 那一路仍**不实现** |
 | 长按语义 | —— | 长按 >300 ms 才开麦（短按留给笔自带录音，避免抢同一支麦） |
 
 ---

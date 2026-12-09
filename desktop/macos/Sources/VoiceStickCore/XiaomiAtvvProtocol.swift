@@ -15,6 +15,25 @@ public enum XiaomiAtvvProtocol {
     public static let controlMicOpen: UInt8 = 0x08 // 语音键按下（请求开麦）
     public static let controlAudioSync: UInt8 = 0x0A // ADPCM 解码器同步
     public static let controlCaps: UInt8 = 0x0B // GET_CAPS 应答
+    /// 笔端（E1）扩展：Mark/Stop 键的按下/抬起帧。布局 `0E <key> <pressed>`
+    /// （key 见 remoteKey* 常量，pressed 0/1）。宿主把它当作网关键消费
+    /// （gateway_key 事件）：Mark→OK（原生 Enter），Stop→Back（原生 Backspace，
+    /// 按住由按键映射的长按连发节拍驱动连续删除）。不参与语音按键的 tap/hold
+    /// 状态机，故与 ATVV 会话状态无关。
+    public static let controlKey: UInt8 = 0x0E
+    /// controlKey 帧里的键标识。
+    public static let remoteKeyMark: UInt8 = 0x01 // 宿主 OK 键（原生 Enter）
+    public static let remoteKeyStop: UInt8 = 0x02 // 宿主 Back 键（原生 Backspace）
+
+    /// controlKey 键标识 → 宿主 RemoteButton.rawValue（gateway_key 事件的 key）；
+    /// 未知键返回 nil（忽略）。
+    public static func remoteKeyButtonName(_ key: UInt8) -> String? {
+        switch key {
+        case remoteKeyMark: return "ok"
+        case remoteKeyStop: return "back"
+        default: return nil
+        }
+    }
 
     /// codec 位掩码（CAPS 应答 bytes[3]，或旧版布局 bytes[4]）。
     public static let codecMask8kHz: UInt8 = 0x01
