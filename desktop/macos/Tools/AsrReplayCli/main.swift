@@ -3,26 +3,28 @@ import VoiceStickCore
 
 // 诊断回放：把 DebugAudio 的会话 ogg 按 BLE 节奏喂给真实 LocalAsrClient，
 // 打印每一步（引擎加载/回调/延迟）。用法：
-//   swift run AsrReplayCli <ogg 路径> [models_dir]
+//   swift run AsrReplayCli <ogg 路径> [models_dir] [model] [language]
 let args = CommandLine.arguments
 guard args.count >= 2 else {
-    print("usage: AsrReplayCli <session.ogg> [models_dir]")
+    print("usage: AsrReplayCli <session.ogg> [models_dir] [model] [language]")
     exit(2)
 }
 let oggURL = URL(fileURLWithPath: args[1])
+let model = args.count >= 4 ? LocalAsrModel.fromConfig(args[3]) : LocalAsrModel.default
+let language = args.count >= 5 ? args[4] : "zh"
 let modelsDir = args.count >= 3 ? args[2]
     : AppConfig.configDirectory.appendingPathComponent(
-        "models/sense-voice-int8-2024-07-17").path
+        "models/" + model.installDirName).path
 
 guard let ogg = try? Data(contentsOf: oggURL) else {
     print("无法读取 \(oggURL.path)"); exit(1)
 }
 print("ogg: \(oggURL.lastPathComponent) \(ogg.count) bytes")
-print("models_dir: \(modelsDir)")
-if let err = LocalAsrClient.validateModelsDir(modelsDir) {
+print("models_dir: \(modelsDir)  model: \(model.rawValue)  language: \(language)")
+if let err = LocalAsrClient.validateModelsDir(modelsDir, model: model) {
     print("模型校验失败: \(err)"); exit(1)
 }
-let dylibs = SherpaSenseVoiceEngine.librarySearchPaths()
+let dylibs = SherpaOfflineAsrEngine.librarySearchPaths()
 print("dylib 搜索:", dylibs)
 print("dylib 命中:", dylibs.first { FileManager.default.fileExists(atPath: $0) } ?? "无!")
 
@@ -30,7 +32,8 @@ print("dylib 命中:", dylibs.first { FileManager.default.fileExists(atPath: $0)
 var stream = OggOpusStream()
 let parseOK = OggOpusDemuxer.parse(ogg, into: &stream)
 print("demux: ok=\(parseOK) packets=\(stream.packets.count) rate=\(stream.sampleRate) ch=\(stream.channels)")
-if let engine = try? SherpaSenseVoiceEngine(modelsDir: modelsDir) {
+if let engine = try? SherpaOfflineAsrEngine(
+    model: model, modelsDir: modelsDir, language: language) {
     let dec = try! AudioOpusDecoder()
     var pcm = [Int16]()
     for p in stream.packets {
@@ -42,7 +45,7 @@ if let engine = try? SherpaSenseVoiceEngine(modelsDir: modelsDir) {
     print(String(format: "直接推理(%.0fms): \"%@\"", -t0.timeIntervalSinceNow*1000, text))
 
     // 再过完整 client 状态机（按页分块喂，模拟 BLE chunk 节奏）
-    let client = LocalAsrClient(modelsDir: modelsDir)
+    let client = LocalAsrClient(model: model, modelsDir: modelsDir, language: language)
     var partialCount = 0
     client.onPartial = { partialCount += 1; print("  onPartial[\(partialCount)]: \($0)") }
     client.onFinal = { print("  onFinal: \($0)") }

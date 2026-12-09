@@ -33,10 +33,15 @@
 │   ├── v<版本>/                                  #   ota bin / merged bin / .sha256 / manifest.json
 │   └── latest/manifest.json                      #   稳定地址，桌面端与浏览器烧录器共用
 └── models/                                       # 本地模型（人工/专用脚本上传，CI 不管）
-    └── sense-voice-int8-2024-07-17/
-        ├── model.int8.onnx
-        ├── tokens.txt
-        └── Qwen3-1.7B-Q4_K_M/Qwen3-1.7B-Q4_K_M.gguf
+    ├── sense-voice-int8-2024-07-17/
+    │   ├── model.int8.onnx
+    │   ├── tokens.txt
+    │   └── Qwen3-1.7B-Q4_K_M/Qwen3-1.7B-Q4_K_M.gguf
+    └── cohere-transcribe-14-lang-int8-2026-04-01/   # 可选（--with-cohere），与 sense-voice 二选一
+        ├── encoder.int8.onnx
+        ├── encoder.int8.onnx.data                    # ONNX external data（2.6GB 权重）
+        ├── decoder.int8.onnx
+        └── tokens.txt
 ```
 
 镜像路径规则（GitHub Release 资产 → COS 键）的唯一实现是 `scripts/mirror_urls.py`，`update-appcast.py` / `update-downloads.py` / `mirror_release_to_cos.py` 共用；改动布局必须先改它的单测（`scripts/test_mirror_urls.py`）。
@@ -65,6 +70,13 @@ macOS 侧新增对象（`feat/macos-local-model-settings`，2026-10-29；上传�
 | `models/sense-voice-int8-2024-07-17/model.int8.onnx` | 239233841 | `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51` |
 | `models/sense-voice-int8-2024-07-17/tokens.txt` | 315894 | `f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc` |
 | `models/sense-voice-int8-2024-07-17/Qwen3-1.7B-Q4_K_M/Qwen3-1.7B-Q4_K_M.gguf` | 1107409472 | `b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897` |
+| `models/cohere-transcribe-14-lang-int8-2026-04-01/encoder.int8.onnx` | 3090822 | `cf704f8cfa90e3f0a76f9ffc05998bdf00ba9ae983192c14a85a3a5eb008b367` |
+| `models/cohere-transcribe-14-lang-int8-2026-04-01/encoder.int8.onnx.data` | 2731503072 | `bcf1b7148c8518ae52df1ad2d2fc2b4e89261ea23e6c874eef1d9f55bcbaa4a3` |
+| `models/cohere-transcribe-14-lang-int8-2026-04-01/decoder.int8.onnx` | 153250705 | `8372ca6c8ff4db8b916ca3592f5c757a715e691b9edec751ba19b29fc854baf9` |
+| `models/cohere-transcribe-14-lang-int8-2026-04-01/tokens.txt` | 207437 | `013ede043ae2480e3a9205cc34550d9686100cc682bacc90f702facdfbb93035` |
+
+Cohere Transcribe 14-lang int8（`cohere-transcribe-03-2026`，可选、与 sense-voice 二选一）四件合计 ~2.9GB；权威源 = HuggingFace `csukuangfj2/sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01`（与 ModelScope `csukuangfj/` 同名仓逐字节一致）。单文件五源回退：COS 正式域名 → myqcloud 直出 → 魔搭 ModelScope 镜像（国内分流）→ HF 官方导出仓 → GitHub `model-pack-v1`。上传按需进行（桌面端下载器 404 快速回退到后续源）。
+
 
 三个对象已上传并核验（2026-09-10）：字节数逐对象核对一致，源文件上传前本地 SHA-256 已复核匹配上表。`Cache-Control: max-age=31536000`（版本化不可变内容，长缓存）。
 

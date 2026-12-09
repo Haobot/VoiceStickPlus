@@ -183,14 +183,25 @@ local_align_enabled = false
 local_align_model = ""                      # 对齐档 GGUF 路径覆盖，空 = 默认 1.5B 档（模型目录下）
 local_align_timeout_ms = 3000               # 单次对齐超时（500~10000）
 
-# 本地离线 ASR（SenseVoice，Windows + macOS 同键名；macOS 2026-10-28 起）：
+# 本地离线 ASR（Windows + macOS 同键名；macOS 2026-10-28 起）：
 # enabled=true 时设备语音会话整体走本地识别——断网可用、零 API 成本、音频不出本机。
 # macOS 首次使用先跑 scripts/setup-mac-local-asr.sh 安装模型与 sherpa-onnx 运行库
 #（模型/运行时未就位时识别启动会如实报错，不静默回云端）。
+# model：识别模型，sense-voice（默认，多语种自动、忽略 language）/ cohere-transcribe
+#（Cohere Transcribe 14-lang int8，cohere-transcribe-03-2026）。两者下载向导按所选
+# 模型只装其一。
+# language：识别语言。仅 cohere-transcribe 生效（上游强制显式指定，14 选一、无 auto，
+# 留空/非法回退 zh；留空会导致解码恒为空）；sense-voice 恒 auto、忽略此键。
+# 取值：ar de el en es fr it ja ko nl pl pt vi zh
+# 注：Cohere 的 "clean"（去口语填充词）属 Transcribe 2.0 Nano 的 processor
+#（transcript_mode="clean"），sherpa-onnx 导出被上游 issue #4418 阻塞、当前不可得；
+# 且中文 clean 本身不彻底（仅删个别语气词），故本版不做。
 # models_dir 留空 = 默认路径（macOS: ~/Library/Application Support/VoiceStick/models/
-# sense-voice-int8-2024-07-17；Windows: exe 同级 models/）。
+# <所选模型安装目录名>；Windows: exe 同级 models/）。
 [local_asr]
 enabled = false
+model = "sense-voice"
+language = "zh"
 models_dir = ""
 
 refine_model = ""                      # 本地 editform 精修 GGUF 路径覆盖，空 = 默认 3B 档

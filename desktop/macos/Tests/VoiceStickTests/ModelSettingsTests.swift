@@ -79,13 +79,43 @@ private func testManifestWellFormedAndBucketGuard() {
 
     // 必选项与安装根。
     let kinds = ModelManifest.entries.map { $0.kind }
-    check(kinds.contains(.asr), "Manifest.hasAsrEntry")
+    check(kinds.contains { $0.isAsr }, "Manifest.hasAsrEntry")
     check(kinds.contains(.runtime), "Manifest.hasRuntimeEntry")
     // asr/runtime 必选、llm 档可选（下载向导勾选语义）。
-    check(ModelManifest.entries.filter { $0.kind == .asr || $0.kind == .runtime }
+    check(ModelManifest.entries.filter { $0.kind.isAsr || $0.kind == .runtime }
         .allSatisfy { $0.required }, "Manifest.requiredSet")
-    check(ModelManifest.entries.filter { $0.kind != .asr && $0.kind != .runtime }
+    check(ModelManifest.entries.filter { !$0.kind.isAsr && $0.kind != .runtime }
         .allSatisfy { !$0.required }, "Manifest.llmOptional")
+
+    // 两个 ASR 模型族都在清单内，且 entries(for:) 只留所选模型族（runtime/LLM 恒在）。
+    let asrModels = ModelManifest.entries.compactMap { entry -> LocalAsrModel? in
+        if case .asr(let model) = entry.kind { return model }
+        return nil
+    }
+    check(Set(asrModels) == Set(LocalAsrModel.allCases), "Manifest.bothAsrModelsPresent")
+    for model in LocalAsrModel.allCases {
+        let filtered = ModelManifest.entries(for: model)
+        let filteredAsr = filtered.compactMap { entry -> LocalAsrModel? in
+            if case .asr(let m) = entry.kind { return m }
+            return nil
+        }
+        check(filteredAsr == [model], "Manifest.entriesFilteredFor \(model.rawValue)")
+        check(filtered.contains { $0.kind == .runtime }, "Manifest.filterKeepsRuntime")
+    }
+
+    // Cohere 条目四文件（encoder + external data + decoder + tokens）落同一安装根。
+    if let cohere = ModelManifest.entries.first(where: {
+        if case .asr(.cohereTranscribe) = $0.kind { return true }; return false
+    }) {
+        let relPaths = Set(cohere.artifacts.flatMap { $0.files.map { $0.relPath } })
+        check(relPaths == ["encoder.int8.onnx", "encoder.int8.onnx.data",
+                           "decoder.int8.onnx", "tokens.txt"],
+              "Manifest.cohereFiles \(relPaths)")
+        check(cohere.installRoot == LocalAsrModel.cohereTranscribe.installDirName,
+              "Manifest.cohereInstallRoot")
+    } else {
+        check(false, "Manifest.cohereEntryExists")
+    }
 
     // dylib 成员路径与引擎搜索序的安装位一致（lib/ 前缀）。
     let runtime = ModelManifest.entries.first { $0.kind == .runtime }
@@ -139,6 +169,24 @@ private func testManifestSyncWithPythonPack() {
         checkEqual(ModelManifest.asrTokensSHA256, tokens.sha, "Manifest.syncTokensSHA")
     } else {
         check(false, "Manifest.pyPackHasTokensEntry")
+    }
+
+    // Cohere Transcribe 四文件对拍（py COHERE_MODEL_FILES ↔ Swift 常量）。
+    let cohereDir = LocalAsrModel.cohereTranscribe.installDirName
+    let cohereExpect: [(String, Int64, String)] = [
+        ("encoder.int8.onnx", ModelManifest.cohereEncoderBytes, ModelManifest.cohereEncoderSHA256),
+        ("encoder.int8.onnx.data", ModelManifest.cohereEncoderDataBytes,
+         ModelManifest.cohereEncoderDataSHA256),
+        ("decoder.int8.onnx", ModelManifest.cohereDecoderBytes, ModelManifest.cohereDecoderSHA256),
+        ("tokens.txt", ModelManifest.cohereTokensBytes, ModelManifest.cohereTokensSHA256),
+    ]
+    for (name, bytes, sha) in cohereExpect {
+        if let entry = byRelPath["\(cohereDir)/\(name)"] {
+            checkEqual(bytes, entry.bytes, "Manifest.syncCohereBytes.\(name)")
+            checkEqual(sha, entry.sha, "Manifest.syncCohereSHA.\(name)")
+        } else {
+            check(false, "Manifest.pyPackHasCohereEntry.\(name)")
+        }
     }
 }
 

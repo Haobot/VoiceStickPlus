@@ -5,5 +5,5 @@
   `third_party/sherpa-onnx`（CMakeLists sherpa-onnx 段）同版本锁。
   升级双端必须同步换版本。
 - 仅提供编译期类型定义；`libsherpa-onnx-c-api.dylib` **不入库**，运行时由
-  `SherpaSenseVoiceEngine` dlopen（详见其注释），因此仓库克隆后无需任何
+  `SherpaOfflineAsrEngine` dlopen（详见其注释），因此仓库克隆后无需任何
   二进制即可 `swift build`。

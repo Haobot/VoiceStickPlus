@@ -1,5 +1,50 @@
 import Foundation
 
+/// 本地离线 ASR 模型族（[local_asr].model）。
+///
+/// - `senseVoice`：SenseVoice-Small int8（多语种自动识别，语言参数忽略）。
+/// - `cohereTranscribe`：Cohere Transcribe 14-lang int8（sherpa-onnx 官方导出，
+///   `cohere-transcribe-03-2026`）；解码必须显式指定一种语言（14 选一，无 auto），
+///   否则上游解码恒为空。
+///
+/// 模型族 ↔ 安装目录名 ↔ 清单条目三处同源（本枚举 + ModelManifest 条目 +
+/// Windows model_manifest.cc / scripts/pack_local_models.py）。
+public enum LocalAsrModel: String, CaseIterable, Equatable {
+    case senseVoice = "sense-voice"
+    case cohereTranscribe = "cohere-transcribe"
+
+    public static let `default` = LocalAsrModel.senseVoice
+
+    /// 安装目录名（`models/<installDirName>`；与 Windows/清单同源）。
+    public var installDirName: String {
+        switch self {
+        case .senseVoice: return "sense-voice-int8-2024-07-17"
+        case .cohereTranscribe: return "cohere-transcribe-14-lang-int8-2026-04-01"
+        }
+    }
+
+    /// 是否必须显式指定识别语言（Cohere 14 选一、无 auto；SenseVoice 恒 auto）。
+    public var requiresLanguage: Bool {
+        switch self {
+        case .senseVoice: return false
+        case .cohereTranscribe: return true
+        }
+    }
+
+    /// Cohere Transcribe 支持的 14 种语言（上游 sherpa-onnx 权威列表，顺序一致）。
+    public static let cohereLanguages = [
+        "ar", "de", "el", "en", "es", "fr", "it",
+        "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+    ]
+
+    /// 解析配置字符串；未知/空回退默认（旧配置无 model 键时向 SenseVoice 兼容）。
+    public static func fromConfig(_ raw: String?) -> LocalAsrModel {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return .default }
+        return LocalAsrModel(rawValue: trimmed) ?? .default
+    }
+}
+
 /// 本地模型分发清单（**编译期内置常量，不做远端清单**——对齐 Windows
 /// `model_manifest.cc` 的决策：条目稳定、可离线校验，发新模型走发版）。
 ///
@@ -59,12 +104,16 @@ public enum ModelManifest {
     /// 一个功能位（下载向导中的一个勾选项）。
     public struct EntrySpec: Equatable {
         public enum Kind: Hashable {
-            /// SenseVoice 识别模型（必选）。
-            case asr
+            /// 离线 ASR 识别模型（必选；关联值为模型族——下载向导只装当前所选模型）。
+            case asr(LocalAsrModel)
             /// sherpa-onnx dylib 运行时（必选，macOS 专属——Windows 静态链入无此条目）。
             case runtime
             /// 本地 LLM GGUF（可选；id 如 "qwen2.5-1.5b"，Phase B 填充）。
             case llm(String)
+
+            /// ASR 条目判定（忽略模型族时用）。
+            public var isAsr: Bool { if case .asr = self { return true }; return false }
+            public var isRuntime: Bool { self == .runtime }
         }
 
         public let kind: Kind
@@ -99,6 +148,17 @@ public enum ModelManifest {
     static let modelScopeAsrBase =
         "https://modelscope.cn/models/pengzhendong/"
         + "sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master"
+    /// Cohere Transcribe 14-lang int8 的 HuggingFace 官方导出仓（sherpa-onnx 作者，
+    /// 与 COS/GitHub 同源；`resolve/main` 直链支持 Range 断点续传）。
+    static let hfCohereBase =
+        "https://huggingface.co/csukuangfj2/"
+        + "sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01/resolve/main"
+    /// 同一模型的魔搭镜像（sherpa 作者 csukuangfj 官方仓；字节/SHA 与 HF 完全一致，
+    /// 已核）。国内直连 HF 实测极慢（参考 voicestick-local-asr：hf-mirror 55 分钟仅
+    /// 12 MB，魔搭同量 5 分钟），故排在 HF 之前作国内分流。
+    static let modelScopeCohereBase =
+        "https://modelscope.cn/models/csukuangfj/"
+        + "sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01/resolve/master"
     static let githubModelPackBase =
         "https://github.com/Haobot/VoiceStickPlus/releases/download/model-pack-v1"
     /// sherpa-onnx 官方 release（运行时 tarball 的权威源；COS 镜像待发布侧上传，
@@ -128,6 +188,23 @@ public enum ModelManifest {
     static let runtimeOrtSHA256 =
         "59665a56e6a95118606bebe583efa8a3528362fc1078f69fc27f36def905bb2c"
 
+    /// Cohere Transcribe 14-lang int8（`cohere-transcribe-03-2026`；与 Windows 在发
+    /// 同款；字节数/SHA 权威源 = HuggingFace `csukuangfj2/...-int8-2026-04-01` 仓，
+    /// 亦见 scripts/pack_local_models.py COHERE_MODEL_FILES）。encoder + decoder + tokens
+    /// 三件必装，encoder 的 2.6GB 外部权重 `.data` 与 `.onnx` 同目录（ONNX external data）。
+    static let cohereEncoderBytes: Int64 = 3_090_822
+    static let cohereEncoderSHA256 =
+        "cf704f8cfa90e3f0a76f9ffc05998bdf00ba9ae983192c14a85a3a5eb008b367"
+    static let cohereEncoderDataBytes: Int64 = 2_731_503_072
+    static let cohereEncoderDataSHA256 =
+        "bcf1b7148c8518ae52df1ad2d2fc2b4e89261ea23e6c874eef1d9f55bcbaa4a3"
+    static let cohereDecoderBytes: Int64 = 153_250_705
+    static let cohereDecoderSHA256 =
+        "8372ca6c8ff4db8b916ca3592f5c757a715e691b9edec751ba19b29fc854baf9"
+    static let cohereTokensBytes: Int64 = 207_437
+    static let cohereTokensSHA256 =
+        "013ede043ae2480e3a9205cc34550d9686100cc682bacc90f702facdfbb93035"
+
     /// 本地 LLM GGUF：**Ollama registry 的 qwen2.5 Q4_K_M blob（评测验证过的
     /// 原件——2026-10-29 复测：Qwen 官方 ModelScope Q4_K_M 在对齐任务上
     /// accuracy 69% vs blob 76%、在 editform 精修上 damage=1 越线（blob damage=0），
@@ -141,14 +218,26 @@ public enum ModelManifest {
         "5ee4f07cdb9beadbbb293e85803c569b01bd37ed059d2715faa7bb405f31caa6"
 
     /// 全部条目（下载向导按此渲染勾选列表；顺序即展示序）。
+    ///
+    /// 两个 ASR 模型条目并存，但下载向导按所选模型过滤（`entries(for:)`）——同一时刻
+    /// 只装一个识别模型；runtime/LLM 条目恒在。
     public static let entries: [EntrySpec] = [
-        asrEntry, runtimeEntry, llmAlignEntry, llmRefineEntry,
+        asrEntry, cohereAsrEntry, runtimeEntry, llmAlignEntry, llmRefineEntry,
     ]
 
+    /// 按所选模型族过滤的条目集（下载向导用：仅保留当前模型的 ASR 条目，
+    /// runtime/LLM 条目不变）。
+    public static func entries(for model: LocalAsrModel) -> [EntrySpec] {
+        entries.filter { entry in
+            if case .asr(let entryModel) = entry.kind { return entryModel == model }
+            return true
+        }
+    }
+
     static let asrEntry = EntrySpec(
-        kind: .asr,
+        kind: .asr(.senseVoice),
         required: true,
-        installRoot: "sense-voice-int8-2024-07-17",
+        installRoot: LocalAsrModel.senseVoice.installDirName,
         artifacts: [
             ArtifactSpec(
                 urls: [
@@ -177,6 +266,60 @@ public enum ModelManifest {
                 ],
                 isArchive: false, approxArchiveBytes: 0),
         ])
+
+    /// Cohere Transcribe 14-lang int8 识别模型（与 SenseVoice 二选一；含 encoder
+    /// external-data 权重 `.data`，四件合计 ~2.9GB）。下载源与 SenseVoice 同回退链。
+    static let cohereAsrEntry = EntrySpec(
+        kind: .asr(.cohereTranscribe),
+        required: true,
+        installRoot: LocalAsrModel.cohereTranscribe.installDirName,
+        artifacts: [
+            ArtifactSpec(
+                urls: cohereURLs(rel: "encoder.int8.onnx"),
+                files: [
+                    FileSpec(
+                        relPath: "encoder.int8.onnx", bytes: cohereEncoderBytes,
+                        sha256: cohereEncoderSHA256, archiveMember: ""),
+                ],
+                isArchive: false, approxArchiveBytes: 0),
+            ArtifactSpec(
+                urls: cohereURLs(rel: "encoder.int8.onnx.data"),
+                files: [
+                    FileSpec(
+                        relPath: "encoder.int8.onnx.data", bytes: cohereEncoderDataBytes,
+                        sha256: cohereEncoderDataSHA256, archiveMember: ""),
+                ],
+                isArchive: false, approxArchiveBytes: 0),
+            ArtifactSpec(
+                urls: cohereURLs(rel: "decoder.int8.onnx"),
+                files: [
+                    FileSpec(
+                        relPath: "decoder.int8.onnx", bytes: cohereDecoderBytes,
+                        sha256: cohereDecoderSHA256, archiveMember: ""),
+                ],
+                isArchive: false, approxArchiveBytes: 0),
+            ArtifactSpec(
+                urls: cohereURLs(rel: "tokens.txt"),
+                files: [
+                    FileSpec(
+                        relPath: "tokens.txt", bytes: cohereTokensBytes,
+                        sha256: cohereTokensSHA256, archiveMember: ""),
+                ],
+                isArchive: false, approxArchiveBytes: 0),
+        ])
+
+    /// Cohere 单文件五源：COS 正式域名 / COS 新桶直连 / 魔搭镜像（国内分流） /
+    /// HuggingFace 官方导出仓 / GitHub model-pack（安装目录名 = LocalAsrModel.cohereTranscribe）。
+    static func cohereURLs(rel: String) -> [String] {
+        let dir = LocalAsrModel.cohereTranscribe.installDirName
+        return [
+            cosPrimaryBase + "/" + dir + "/" + rel,
+            cosDirectBase + "/" + dir + "/" + rel,
+            modelScopeCohereBase + "/" + rel,
+            hfCohereBase + "/" + rel,
+            githubModelPackBase + "/" + dir + "/" + rel,
+        ]
+    }
 
     static let runtimeEntry = EntrySpec(
         kind: .runtime,

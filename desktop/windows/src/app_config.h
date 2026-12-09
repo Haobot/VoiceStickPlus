@@ -242,6 +242,12 @@ struct LocalAsrConfig {
     bool enabled = false;
     // SenseVoice 模型目录（须含 model.int8.onnx + tokens.txt）。空 = exe 同级 models/。
     std::string models_dir;
+    // 本地识别模型族（[local_asr].model）："sense-voice"（多语种自动识别）或
+    // "cohere-transcribe"（Cohere 14-lang，须配 language）。空/未知回退 sense-voice。
+    std::string model = "sense-voice";
+    // 识别语言（[local_asr].language，仅 Cohere 生效）：14 选一（ar/de/el/en/es/
+    // fr/it/ja/ko/nl/pl/pt/vi/zh）；SenseVoice 忽略（恒 auto）。
+    std::string language = "zh";
     // 按住说话热键键名（right ctrl 等，见 push_to_talk_key.h 支持列表）。
     std::string push_to_talk_key = "right ctrl";
     // 本地文本精修开关（L1 规则 + 本地 LLM 三层防御，见

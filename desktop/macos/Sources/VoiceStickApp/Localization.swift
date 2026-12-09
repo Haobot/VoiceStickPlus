@@ -60,12 +60,15 @@ enum L10nKey: String, CaseIterable {
     case settingsSaved, settingsSaveFailedTitle
     // 本地语音识别（provider 下拉本地虚项 + 条件行，对齐 Windows D1/D2）
     case settingsProviderLocal
+    case settingsLocalModel, settingsLocalLanguage
+    case settingsLocalModelSenseVoice, settingsLocalModelCohere
     case settingsLocalModelsDir, settingsLocalModelsDirHint
     case settingsLocalStatusReady, settingsLocalStatusMissingModel, settingsLocalStatusMissingRuntime
     case settingsDownloadModels
     // 模型下载窗口（对齐 Windows ModelDownloadDialog 文案）
     case modelDownloadTitle, modelDownloadIntro
-    case modelDownloadEntryAsr, modelDownloadEntryRuntime, modelDownloadEntryLlm
+    case modelDownloadEntryAsr, modelDownloadEntryAsrCohere
+    case modelDownloadEntryRuntime, modelDownloadEntryLlm
     case modelDownloadSpaceNeeded, modelDownloadStart, modelDownloadPreparing, modelDownloadDone
     // 本地文本精修 + 语音编辑目标词对齐（Phase C）
     case settingsLocalRefine, settingsLocalRefineReady, settingsLocalRefineMissing, settingsLocalRefineNoRuntime
@@ -318,10 +321,14 @@ enum Localization {
         .settingsHotwords: "Hotwords",
         .settingsHotwordsHint: "Separate hotwords with commas or new lines.",
         .settingsProviderLocal: "Local ASR (offline, no cloud key)",
+        .settingsLocalModel: "Recognition Model",
+        .settingsLocalLanguage: "Recognition Language",
+        .settingsLocalModelSenseVoice: "SenseVoice (auto multi-language)",
+        .settingsLocalModelCohere: "Cohere Transcribe (14 languages)",
         .settingsLocalModelsDir: "Models Directory",
         .settingsLocalModelsDirHint: "Leave empty to use the default location under ~/Library/Application Support/VoiceStick/models.",
-        .settingsLocalStatusReady: "✓ Models ready (SenseVoice found)",
-        .settingsLocalStatusMissingModel: "✗ Model files not found (need model.int8.onnx + tokens.txt)",
+        .settingsLocalStatusReady: "✓ Models ready",
+        .settingsLocalStatusMissingModel: "✗ Model files not found (see the reset location or download models)",
         .settingsLocalStatusMissingRuntime: "△ Models ready, but the ASR runtime is missing — click Download Models…",
         .settingsDownloadModels: "Download Models…",
         .settingsLocalRefine: "Local text refinement (editform, offline)",
@@ -334,6 +341,7 @@ enum Localization {
         .modelDownloadTitle: "Download Local Models",
         .modelDownloadIntro: "Downloads local models into your user library:",
         .modelDownloadEntryAsr: "Speech recognition model (required, ~240 MB)",
+        .modelDownloadEntryAsrCohere: "Speech recognition model (required, ~2.9 GB)",
         .modelDownloadEntryRuntime: "Recognition runtime (required, ~30 MB)",
         .modelDownloadEntryLlm: "Local LLM model (%@, optional)",
         .modelDownloadSpaceNeeded: "Disk space needed: ~%@",
@@ -654,10 +662,14 @@ enum Localization {
         .settingsHotwords: "热词",
         .settingsHotwordsHint: "使用逗号或换行分隔热词。",
         .settingsProviderLocal: "本地语音识别（离线，无需云端密钥）",
+        .settingsLocalModel: "识别模型",
+        .settingsLocalLanguage: "识别语言",
+        .settingsLocalModelSenseVoice: "SenseVoice（多语种自动）",
+        .settingsLocalModelCohere: "Cohere Transcribe（14 语言）",
         .settingsLocalModelsDir: "模型目录",
-        .settingsLocalModelsDirHint: "留空使用默认位置（~/Library/Application Support/VoiceStick/models/sense-voice-int8-2024-07-17）。",
-        .settingsLocalStatusReady: "✓ 模型就绪（已找到 SenseVoice）",
-        .settingsLocalStatusMissingModel: "✗ 未找到模型文件（需 model.int8.onnx 与 tokens.txt）",
+        .settingsLocalModelsDirHint: "留空使用默认位置（~/Library/Application Support/VoiceStick/models/<所选模型的安装目录>）。",
+        .settingsLocalStatusReady: "✓ 模型就绪",
+        .settingsLocalStatusMissingModel: "✗ 未找到模型文件（检查模型目录或点「下载模型…」）",
         .settingsLocalStatusMissingRuntime: "△ 模型就绪，识别运行时缺失——点「下载模型…」安装",
         .settingsDownloadModels: "下载模型…",
         .settingsLocalRefine: "本地文本精修（editform，离线）",
@@ -670,6 +682,7 @@ enum Localization {
         .modelDownloadTitle: "下载本地模型",
         .modelDownloadIntro: "将本地模型下载到用户目录：",
         .modelDownloadEntryAsr: "语音识别模型（必选，约 240 MB）",
+        .modelDownloadEntryAsrCohere: "语音识别模型（必选，约 2.9 GB）",
         .modelDownloadEntryRuntime: "识别运行时（必选，约 30 MB）",
         .modelDownloadEntryLlm: "本地大模型（%@，可选）",
         .modelDownloadSpaceNeeded: "需要磁盘空间：约 %@",

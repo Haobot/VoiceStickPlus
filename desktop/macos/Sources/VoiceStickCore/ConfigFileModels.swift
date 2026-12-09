@@ -165,11 +165,15 @@ public struct VoiceEditConfigFile: Decodable {
     public var local_align_timeout_ms: Int?
 }
 
-/// [local_asr] 表：本地离线 ASR（SenseVoice）。字段与 Windows app_config.cc
-/// 的 [local_asr] 同名（Windows 另有 push_to_talk_key/refine_* 等本机麦克风
-/// 模式键，macOS 无该模式、忽略不解析）。
+/// [local_asr] 表：本地离线 ASR（SenseVoice / Cohere Transcribe）。字段与 Windows
+/// app_config.cc 的 [local_asr] 同名（Windows 另有 push_to_talk_key/refine_* 等本机
+/// 麦克风模式键，macOS 无该模式、忽略不解析）。
 public struct LocalAsrConfigFile: Decodable {
     public var enabled: Bool?
+    /// 模型族（"sense-voice" / "cohere-transcribe"）；缺省回退默认（SenseVoice）。
+    public var model: String?
+    /// 识别语言（Cohere 14 选一；SenseVoice 忽略）。缺省回退默认 zh。
+    public var language: String?
     public var models_dir: String?
     public var refine_model: String?
     public var refine_num_threads: Int?

@@ -1,9 +1,9 @@
 import CSherpaOnnx
 import Foundation
 
-/// SenseVoice 推理引擎抽象：生产实现包 sherpa-onnx C API；测试注入假引擎，
+/// 离线 ASR 推理引擎抽象：生产实现包 sherpa-onnx C API；测试注入假引擎，
 /// 在无模型环境下驱动 LocalAsrClient 的流式调度逻辑（与 Windows 同构）。
-public protocol SenseVoiceEngine: AnyObject {
+public protocol OfflineAsrEngine: AnyObject {
     /// 对整段 16kHz 单声道 PCM16 做一次离线推理，返回文本。
     /// 仅在 LocalAsrClient 的 worker 线程调用，实现无需自身加锁。
     func decode(_ samples: [Int16]) -> String
@@ -21,10 +21,16 @@ public protocol SenseVoiceEngine: AnyObject {
 /// dylib 对 libonnxruntime.dylib 的 @rpath 依赖由其自带 LC_RPATH=@loader_path
 /// 解析——两个 dylib 同目录放置即可。
 ///
-/// 与 Windows `local_asr_client_win.cc` SherpaSenseVoiceEngine 同参：
-/// language=auto、use_itn=1、num_threads=2（短句足够）、greedy_search、
-/// feat 16kHz/80 维；模型目录布局 model.int8.onnx + tokens.txt。
-public final class SherpaSenseVoiceEngine: SenseVoiceEngine {
+/// 支持两种模型族（`LocalAsrModel`，与 Windows `local_asr_client_win.cc`
+/// SherpaOfflineAsrEngine 同构）：
+/// - `senseVoice`：`model.int8.onnx` + `tokens.txt`；language 恒 auto（忽略入参）、
+///   use_itn=1、feat 16kHz/80 维。
+/// - `cohereTranscribe`：`encoder.int8.onnx`(+`.data`) + `decoder.int8.onnx` +
+///   `tokens.txt`；**必须显式指定 language**（上游 14 选一、无 auto，否则解码恒为空）；
+///   use_punct/use_itn=1；feat 16kHz/128 维（上游引擎内部亦强制覆盖，见下）。
+///
+/// 共同点：decoding_method=greedy_search（cohere 上游只支持 greedy，否则退出进程）。
+public final class SherpaOfflineAsrEngine: OfflineAsrEngine {
 
     public enum EngineError: Error {
         case dylibNotFound(searched: [String])
@@ -74,10 +80,14 @@ public final class SherpaSenseVoiceEngine: SenseVoiceEngine {
     }
 
     /// - Parameters:
-    ///   - modelsDir: SenseVoice 模型目录（含 model.int8.onnx 与 tokens.txt）。
+    ///   - model: 模型族（决定 ONNX 布局与 config 通道）。
+    ///   - modelsDir: 模型目录（SenseVoice 含 model.int8.onnx + tokens.txt；
+    ///     Cohere 含 encoder/decoder + tokens.txt）。
+    ///   - language: 识别语言；Cohere 必填（14 选一），SenseVoice 忽略（恒 auto）。
     ///   - numThreads: 推理线程数（Windows 同参默认 2）。
     ///   - libraryDir: 显式 dylib 所在目录（含 lib/ 子目录的根）；nil = 按搜索序。
-    public init(modelsDir: String, numThreads: Int32 = 2, libraryDir: String? = nil) throws {
+    public init(model: LocalAsrModel, modelsDir: String, language: String = "",
+                numThreads: Int32 = 2, libraryDir: String? = nil) throws {
         // 1) dlopen（RTLD_LOCAL|GLOBAL 均可； sherpa 头无回调注册，LOCAL 即可）。
         let dylibPath: String
         if let libraryDir {
@@ -135,31 +145,60 @@ public final class SherpaSenseVoiceEngine: SenseVoiceEngine {
         // 3) 创建 recognizer。config 里的 const char* 必须指向稳定内存且存活到
         //    create 调用结束（C API 在创建期拷贝）——withUnsafeBufferPointer
         //    嵌套保证各 cString 缓冲的生命周期覆盖 createRecognizer。
-        let modelPath = (modelsDir as NSString).appendingPathComponent("model.int8.onnx")
         let tokensPath = (modelsDir as NSString).appendingPathComponent("tokens.txt")
-        var modelC = Array(modelPath.utf8CString)
         var tokensC = Array(tokensPath.utf8CString)
-        var langC = Array("auto".utf8CString)
         var providerC = Array("cpu".utf8CString)
         var decodeC = Array("greedy_search".utf8CString)
 
-        modelC.withUnsafeBufferPointer { modelBuf in
-        tokensC.withUnsafeBufferPointer { tokensBuf in
-        langC.withUnsafeBufferPointer { langBuf in
-        providerC.withUnsafeBufferPointer { providerBuf in
-        decodeC.withUnsafeBufferPointer { decodeBuf in
-            var config = SherpaOnnxOfflineRecognizerConfig()
-            config.model_config.sense_voice.model = modelBuf.baseAddress
-            config.model_config.sense_voice.language = langBuf.baseAddress
-            config.model_config.sense_voice.use_itn = 1
-            config.model_config.tokens = tokensBuf.baseAddress
-            config.model_config.num_threads = numThreads
-            config.model_config.provider = providerBuf.baseAddress
-            config.feat_config.sample_rate = 16000
-            config.feat_config.feature_dim = 80
-            config.decoding_method = decodeBuf.baseAddress
-            recognizer = createRecognizer(&config)
-        }}}}}
+        switch model {
+        case .senseVoice:
+            let modelPath = (modelsDir as NSString).appendingPathComponent("model.int8.onnx")
+            var modelC = Array(modelPath.utf8CString)
+            var langC = Array("auto".utf8CString)
+            modelC.withUnsafeBufferPointer { modelBuf in
+            tokensC.withUnsafeBufferPointer { tokensBuf in
+            langC.withUnsafeBufferPointer { langBuf in
+            providerC.withUnsafeBufferPointer { providerBuf in
+            decodeC.withUnsafeBufferPointer { decodeBuf in
+                var config = SherpaOnnxOfflineRecognizerConfig()
+                config.model_config.sense_voice.model = modelBuf.baseAddress
+                config.model_config.sense_voice.language = langBuf.baseAddress
+                config.model_config.sense_voice.use_itn = 1
+                config.model_config.tokens = tokensBuf.baseAddress
+                config.model_config.num_threads = numThreads
+                config.model_config.provider = providerBuf.baseAddress
+                config.feat_config.sample_rate = 16000
+                config.feat_config.feature_dim = 80
+                config.decoding_method = decodeBuf.baseAddress
+                recognizer = createRecognizer(&config)
+            }}}}}
+        case .cohereTranscribe:
+            let encoderPath = (modelsDir as NSString).appendingPathComponent("encoder.int8.onnx")
+            let decoderPath = (modelsDir as NSString).appendingPathComponent("decoder.int8.onnx")
+            var encoderC = Array(encoderPath.utf8CString)
+            var decoderC = Array(decoderPath.utf8CString)
+            var languageC = Array(language.utf8CString)
+            encoderC.withUnsafeBufferPointer { encoderBuf in
+            decoderC.withUnsafeBufferPointer { decoderBuf in
+            tokensC.withUnsafeBufferPointer { tokensBuf in
+            languageC.withUnsafeBufferPointer { languageBuf in
+            providerC.withUnsafeBufferPointer { providerBuf in
+            decodeC.withUnsafeBufferPointer { decodeBuf in
+                var config = SherpaOnnxOfflineRecognizerConfig()
+                config.model_config.cohere_transcribe.encoder = encoderBuf.baseAddress
+                config.model_config.cohere_transcribe.decoder = decoderBuf.baseAddress
+                config.model_config.cohere_transcribe.language = languageBuf.baseAddress
+                config.model_config.cohere_transcribe.use_punct = 1
+                config.model_config.cohere_transcribe.use_itn = 1
+                config.model_config.tokens = tokensBuf.baseAddress
+                config.model_config.num_threads = numThreads
+                config.model_config.provider = providerBuf.baseAddress
+                config.feat_config.sample_rate = 16000
+                config.feat_config.feature_dim = 128
+                config.decoding_method = decodeBuf.baseAddress
+                recognizer = createRecognizer(&config)
+            }}}}}}
+        }
         guard recognizer != nil else {
             throw EngineError.recognizerCreateFailed
         }

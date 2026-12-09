@@ -109,7 +109,7 @@ func runLocalAsrTests() {
     // ============================================================
     // ③ LocalAsrClient 状态机（假引擎）
     // ============================================================
-    final class FakeEngine: SenseVoiceEngine, @unchecked Sendable {
+    final class FakeEngine: OfflineAsrEngine, @unchecked Sendable {
         var calls = 0
         var text = "测试文本"
         let lock = NSLock()
@@ -307,7 +307,16 @@ func runLocalAsrTests() {
         try Data([0x01]).write(to: dir.appendingPathComponent("model.int8.onnx"))
         try Data("x".utf8).write(to: dir.appendingPathComponent("tokens.txt"))
         check(LocalAsrClient.validateModelsDir(dir.path) == nil,
-              "LAsr: 两文件齐备校验通过")
+              "LAsr: SenseVoice 两文件齐备校验通过")
+        // Cohere 目录布局校验：缺 encoder 时（仅 model.int8.onnx+tokens.txt）失败，
+        // 补齐 encoder/encoder.data/decoder 后通过。
+        check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribe) != nil,
+              "LAsr: Cohere 缺文件校验失败")
+        try Data([0x01]).write(to: dir.appendingPathComponent("encoder.int8.onnx"))
+        try Data([0x02]).write(to: dir.appendingPathComponent("encoder.int8.onnx.data"))
+        try Data([0x03]).write(to: dir.appendingPathComponent("decoder.int8.onnx"))
+        check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribe) == nil,
+              "LAsr: Cohere 四文件齐备校验通过")
     } catch {
         check(false, "LAsr: 校验测试 IO 失败 \(error)")
     }
@@ -326,15 +335,15 @@ func runLocalAsrTests() {
             .appendingPathComponent("scripts/e2e_test/corpus/short_01.pcm")
         let modelsDir = AppConfig.configDirectory
             .appendingPathComponent("models/sense-voice-int8-2024-07-17").path
-        let dylibReady = SherpaSenseVoiceEngine.librarySearchPaths()
+        let dylibReady = SherpaOfflineAsrEngine.librarySearchPaths()
             .contains { FileManager.default.fileExists(atPath: $0) }
         guard dylibReady,
-              LocalAsrClient.validateModelsDir(modelsDir) == nil,
+              LocalAsrClient.validateModelsDir(modelsDir, model: .senseVoice) == nil,
               let pcmBytes = try? Data(contentsOf: corpusPCM), !pcmBytes.isEmpty else {
             print("SKIP LAsr: 真实模型冒烟（模型/dylib/语料未就位；scripts/setup-mac-local-asr.sh 可安装）")
             return
         }
-        let engine = try SherpaSenseVoiceEngine(modelsDir: modelsDir)
+        let engine = try SherpaOfflineAsrEngine(model: .senseVoice, modelsDir: modelsDir)
         let samples = pcmBytes.withUnsafeBytes { raw in
             raw.bindMemory(to: Int16.self).map { $0 }
         }
@@ -352,7 +361,7 @@ func runLocalAsrTests() {
             check(false, "LAsr: 语料 ogg 缺失")
             return
         }
-        let client = LocalAsrClient(modelsDir: modelsDir)
+        let client = LocalAsrClient(model: .senseVoice, modelsDir: modelsDir)
         var finalText: String?
         var clientError: String?
         client.onFinal = { finalText = $0 }

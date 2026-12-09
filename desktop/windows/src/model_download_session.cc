@@ -14,7 +14,7 @@
 
 namespace voicestick {
 
-std::filesystem::path LocalModelCacheModelsDir() {
+std::filesystem::path LocalModelCacheModelsDir(LocalAsrModel model) {
     PWSTR local_app_data = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr,
                                     &local_app_data)) ||
@@ -23,15 +23,16 @@ std::filesystem::path LocalModelCacheModelsDir() {
     }
     const std::filesystem::path dir =
         std::filesystem::path(local_app_data) / "VoiceStick" / "models" /
-        "sense-voice-int8-2024-07-17";
+        LocalAsrModelDirName(model);
     CoTaskMemFree(local_app_data);
     return dir;
 }
 
 std::vector<ModelDownloadItem> BuildModelDownloadItems(
-    const std::filesystem::path& models_dir, bool include_refine) {
+    const std::filesystem::path& models_dir, bool include_refine,
+    LocalAsrModel model) {
     std::vector<ModelDownloadItem> items;
-    for (const auto& entry : BundledModelEntries()) {
+    for (const auto& entry : ModelEntriesForLocalAsr(model)) {
         if (entry.kind == ModelKind::kRefine && !include_refine) continue;
         for (const auto& file : entry.files) {
             ModelDownloadItem item;

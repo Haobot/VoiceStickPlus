@@ -48,13 +48,16 @@ struct ModelDownloadSummary {
     std::vector<std::string> errors;
 };
 
-// 缓存根目录：%LOCALAPPDATA%\VoiceStick\models\sense-voice-int8-2024-07-17
+// 缓存根目录：%LOCALAPPDATA%\VoiceStick\models\<模型族安装目录名>
 //（models_dir 直接指向 ASR 目录，GGUF 恰为其子目录，与现有解析零改动兼容）。
-std::filesystem::path LocalModelCacheModelsDir();
+std::filesystem::path LocalModelCacheModelsDir(
+    LocalAsrModel model = LocalAsrModel::kSenseVoice);
 
-// 组装下载条目：include_refine=false 时不含精修（用户跳过）。
+// 组装下载条目：include_refine=false 时不含精修（用户跳过）；model 选择 ASR 条目
+// 所属模型族（SenseVoice 两文件 / Cohere 四文件）。
 std::vector<ModelDownloadItem> BuildModelDownloadItems(
-    const std::filesystem::path& models_dir, bool include_refine);
+    const std::filesystem::path& models_dir, bool include_refine,
+    LocalAsrModel model = LocalAsrModel::kSenseVoice);
 
 // C5：模型文件「在位」判定 = 存在 + 尺寸相符 + SHA-256 相符三者齐全。
 // 只比尺寸会把同尺寸损坏/被替换的文件当在位而静默跳过重下，问题拖到运行期才暴露。

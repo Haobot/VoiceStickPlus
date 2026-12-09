@@ -736,6 +736,12 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
             if (auto value = TomlString(*local_asr, "models_dir")) {
                 config.local_asr.models_dir = *value;
             }
+            if (auto value = TomlString(*local_asr, "model")) {
+                config.local_asr.model = Trim(*value);
+            }
+            if (auto value = TomlString(*local_asr, "language")) {
+                config.local_asr.language = Trim(*value);
+            }
             if (auto value = TomlString(*local_asr, "push_to_talk_key")) {
                 config.local_asr.push_to_talk_key = Trim(*value);
             }
@@ -1192,6 +1198,8 @@ void AppConfig::WriteTo(const std::filesystem::path& path) const {
     output << "\n[local_asr]\n";
     output << "enabled = " << (local_asr.enabled ? "true" : "false") << "\n";
     output << "models_dir = \"" << TomlEscape(local_asr.models_dir) << "\"\n";
+    output << "model = \"" << TomlEscape(local_asr.model) << "\"\n";
+    output << "language = \"" << TomlEscape(local_asr.language) << "\"\n";
     output << "push_to_talk_key = \"" << TomlEscape(local_asr.push_to_talk_key) << "\"\n";
     output << "refine_enabled = " << (local_asr.refine_enabled ? "true" : "false") << "\n";
     output << "refine_model = \"" << TomlEscape(local_asr.refine_model) << "\"\n";

@@ -1,11 +1,11 @@
 import Foundation
 
-/// 本地离线 ASR 客户端：sherpa-onnx SenseVoice-Small int8。
+/// 本地离线 ASR 客户端：sherpa-onnx SenseVoice-Small int8 或 Cohere Transcribe。
 /// 实现标准 `ASRClient` 接口——协调器经工厂切换本地/云端，音频管线零改动。
 /// 与 Windows `local_asr_client_win.cc` 同构（含调度语义），双端行为对拍口径：
 ///
 /// 数据流：`sendOggOpusChunk` 攒 Ogg 字节流（与 BLE 路径同格式），worker 线程
-/// 按 600ms 节流周期对「当前全量音频」增量 Opus 解码 + SenseVoice 滚动重解码，
+/// 按 600ms 节流周期对「当前全量音频」增量 Opus 解码 + 离线模型滚动重解码，
 /// 录音期间持续触发 onPartial（空文本不上报，录音起始静音阶段保持 Listening
 /// 显示）；isLast 时最终推理触发 onFinal——无新增样本则复用上次推理结果
 /// （松键即出，省一次推理）。回调在 worker 线程触发（与云端客户端的网络线程
@@ -34,12 +34,14 @@ public final class LocalAsrClient: ASRClient {
     /// start 失败原因（与 Windows LastStartError 同口径，设置界面共用）。
     public private(set) var lastStartError = ""
 
+    private let model: LocalAsrModel
     private let modelsDir: String
+    private let language: String
     private let numThreads: Int32
-    /// 实际使用的推理引擎：生产 = SherpaSenseVoiceEngine（跨会话复用），
+    /// 实际使用的推理引擎：生产 = SherpaOfflineAsrEngine（跨会话复用），
     /// 测试 = 构造注入的假引擎（跳过模型校验与创建）。start 前后不再变更
     ///（worker 侧无锁读取安全）。
-    private let engine: SenseVoiceEngine?
+    private let engine: OfflineAsrEngine?
 
     /// worker 锚定上下文（线程闭包强持有；生命周期覆盖 owner）。
     private let ctx = WorkerContext()
@@ -47,12 +49,17 @@ public final class LocalAsrClient: ASRClient {
     // MARK: - 生命周期
 
     /// - Parameters:
-    ///   - modelsDir: SenseVoice 模型目录（含 model.int8.onnx 与 tokens.txt）。
-    ///   - numThreads: 推理线程数（与 Windows 同默认 2：SenseVoice int8 短句足够）。
+    ///   - model: 模型族（决定目录布局/校验文件/解码参数）。
+    ///   - modelsDir: 模型目录（SenseVoice 含 model.int8.onnx + tokens.txt；
+    ///     Cohere 含 encoder/decoder + tokens.txt）。
+    ///   - language: 识别语言（Cohere 14 选一，SenseVoice 忽略）。
+    ///   - numThreads: 推理线程数（与 Windows 同默认 2：离线模型短句足够）。
     ///   - engineOverride: 测试注入假引擎；非空时跳过模型目录校验与生产引擎创建。
-    public init(modelsDir: String, numThreads: Int32 = 2,
-                engineOverride: SenseVoiceEngine? = nil) {
+    public init(model: LocalAsrModel = .default, modelsDir: String, language: String = "",
+                numThreads: Int32 = 2, engineOverride: OfflineAsrEngine? = nil) {
+        self.model = model
         self.modelsDir = modelsDir
+        self.language = language
         self.numThreads = numThreads
         self.engine = engineOverride
     }
@@ -71,13 +78,14 @@ public final class LocalAsrClient: ASRClient {
 
         var engine = self.engine
         if engine == nil {
-            if let error = LocalAsrClient.validateModelsDir(modelsDir) {
+            if let error = LocalAsrClient.validateModelsDir(modelsDir, model: model) {
                 lastStartError = error
                 return false
             }
             do {
-                engine = try SherpaSenseVoiceEngine(
-                    modelsDir: modelsDir, numThreads: numThreads)
+                engine = try SherpaOfflineAsrEngine(
+                    model: model, modelsDir: modelsDir, language: language,
+                    numThreads: numThreads)
             } catch {
                 lastStartError = Self.describeEngineError(error)
                 return false
@@ -102,7 +110,8 @@ public final class LocalAsrClient: ASRClient {
             thread.start()
         }
         if engineNew {
-            NSLog("LocalAsr engine ready models=%@ threads=%d", modelsDir, numThreads)
+            NSLog("LocalAsr engine ready model=%@ models=%@ lang=%@ threads=%d",
+                  model.rawValue, modelsDir, language, numThreads)
         }
         return true
     }
@@ -137,22 +146,37 @@ public final class LocalAsrClient: ASRClient {
         // 引擎跨会话复用不销毁；下次 start 重置取消态即可。
     }
 
-    // MARK: - 校验（与 Windows ValidateSenseVoiceModelsDir 同口径文案）
+    // MARK: - 校验（与 Windows Validate*ModelsDir 同口径文案）
 
-    /// 校验模型目录是否含 model.int8.onnx 与 tokens.txt：有效返回 nil，
-    /// 无效返回中文错误描述（只查存在性，不哈希——UI 线程也调用，不能冻结）。
-    public static func validateModelsDir(_ modelsDir: String) -> String? {
+    /// 校验模型目录是否含所选模型族所需文件：有效返回 nil，无效返回中文错误描述
+    /// （只查存在性，不哈希——UI 线程也调用，不能冻结）。
+    /// - SenseVoice：model.int8.onnx + tokens.txt。
+    /// - Cohere Transcribe：encoder.int8.onnx(+.data) + decoder.int8.onnx + tokens.txt。
+    public static func validateModelsDir(_ modelsDir: String, model: LocalAsrModel = .default) -> String? {
         let fm = FileManager.default
-        let model = (modelsDir as NSString).appendingPathComponent("model.int8.onnx")
-        let tokens = (modelsDir as NSString).appendingPathComponent("tokens.txt")
-        guard fm.fileExists(atPath: model), fm.fileExists(atPath: tokens) else {
-            return "本地识别模型未就位: \(modelsDir)（需 SenseVoice model.int8.onnx 与 tokens.txt）"
+        func path(_ name: String) -> String {
+            (modelsDir as NSString).appendingPathComponent(name)
         }
-        return nil
+        switch model {
+        case .senseVoice:
+            guard fm.fileExists(atPath: path("model.int8.onnx")),
+                  fm.fileExists(atPath: path("tokens.txt")) else {
+                return "本地识别模型未就位: \(modelsDir)（需 SenseVoice model.int8.onnx 与 tokens.txt）"
+            }
+            return nil
+        case .cohereTranscribe:
+            for name in ["encoder.int8.onnx", "encoder.int8.onnx.data",
+                         "decoder.int8.onnx", "tokens.txt"]
+            where !fm.fileExists(atPath: path(name)) {
+                return "本地识别模型未就位: \(modelsDir)（需 Cohere Transcribe encoder.int8.onnx、"
+                    + "encoder.int8.onnx.data、decoder.int8.onnx 与 tokens.txt）"
+            }
+            return nil
+        }
     }
 
     private static func describeEngineError(_ error: Error) -> String {
-        if case SherpaSenseVoiceEngine.EngineError.dylibNotFound(let searched) = error {
+        if case SherpaOfflineAsrEngine.EngineError.dylibNotFound(let searched) = error {
             return "本地识别运行时未就位（libsherpa-onnx-c-api.dylib），搜索过: "
                 + searched.joined(separator: "; ")
                 + "。可用 scripts/setup-mac-local-asr.sh 安装。"
@@ -175,7 +199,7 @@ public final class LocalAsrClient: ASRClient {
         // 曾为 weak 且 start 局部变量是唯一强引用——start 返回即释放引擎，
         // sendOggOpusChunk 守卫两引用皆空静默丢音频、worker 永睡（真机 stuck
         // listening 根因，2026-10-29；单测走 engineOverride 路径未覆盖）。
-        var engine: SenseVoiceEngine?
+        var engine: OfflineAsrEngine?
         weak var owner: LocalAsrClient?
 
         func lock() { cond.lock() }
@@ -228,7 +252,7 @@ public final class LocalAsrClient: ASRClient {
             var session: UInt64 = 0
             var finalJob = false
             var cancelledNow = false
-            var engine: SenseVoiceEngine?
+            var engine: OfflineAsrEngine?
             ctx.lock()
             while true {
                 if ctx.shuttingDown {

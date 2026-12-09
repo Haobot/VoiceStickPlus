@@ -638,6 +638,15 @@ enum class StringId {
     kPasteElevated,             // 目标窗口权限较高，无法输入；请以管理员身份运行 VoiceStick
     // 批量删除导致字段清空（非结构化删除）：拒绝并提示手动清空。
     kVoiceEditDeleteAllNotSupported,
+
+    // 本地识别第二模型族 + 识别语言（[local_asr].model/language）：设置页模型族
+    // 与语言下拉 + 下载向导 Cohere ASR 条目。只能在末尾追加，localization.cc 的
+    // kStringCount 哨兵与中英双表同步更新（LocalizationTablesAreComplete 断言）。
+    kSettingsLocalMicModel,         // "Model" / "识别模型"
+    kSettingsLocalMicLanguage,      // "Recognition language" / "识别语言"
+    kSettingsLocalModelSenseVoice,  // "SenseVoice (multilingual, auto)"
+    kSettingsLocalModelCohere,      // "Cohere Transcribe (14 languages)"
+    kModelDownloadAsrItemCohere,    // 下载向导 Cohere ASR 条目（约 2.9GB）
 };
 
 // 返回 UTF-8 本地化文本

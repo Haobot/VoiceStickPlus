@@ -41,9 +41,10 @@ final class ModelDownloadWindowController: NSWindowController, NSWindowDelegate 
     var onCompleted: (() -> Void)?
 
     /// - Parameters:
-    ///   - asrModelsDir: 设置页解析出的 SenseVoice 模型目录（模型与后续 LLM GGUF
-    ///     安装根；下载期间目录字段再改不影响本会话已定的计划）。
-    init(asrModelsDir: String) {
+    ///   - asrModelsDir: 设置页解析出的当前模型目录（ASR 模型与后续 LLM GGUF 安装根；
+    ///     下载期间目录字段再改不影响本会话已定的计划）。
+    ///   - model: 当前所选识别模型族——只装它的 ASR 条目（runtime/LLM 恒装）。
+    init(asrModelsDir: String, model: LocalAsrModel) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
             styleMask: [.titled, .closable],
@@ -63,7 +64,7 @@ final class ModelDownloadWindowController: NSWindowController, NSWindowDelegate 
             for: .applicationSupportDirectory, in: .userDomainMask).first {
             runtimeRoot = appSupport.appendingPathComponent("VoiceStick/models/sherpa-onnx")
         }
-        items = ModelManifest.entries.compactMap { entry in
+        items = ModelManifest.entries(for: model).compactMap { entry in
             let root: URL
             switch entry.kind {
             case .asr, .llm: root = asrRoot
@@ -195,7 +196,11 @@ final class ModelDownloadWindowController: NSWindowController, NSWindowDelegate 
 
     private func entryTitle(_ entry: ModelManifest.EntrySpec) -> String {
         switch entry.kind {
-        case .asr: return tr(.modelDownloadEntryAsr)
+        case .asr(let model):
+            switch model {
+            case .senseVoice: return tr(.modelDownloadEntryAsr)
+            case .cohereTranscribe: return tr(.modelDownloadEntryAsrCohere)
+            }
         case .runtime: return tr(.modelDownloadEntryRuntime)
         case .llm(let id): return tr(.modelDownloadEntryLlm, id)
         }

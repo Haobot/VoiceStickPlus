@@ -238,11 +238,17 @@ public struct VoiceEditSettings: Equatable {
 public struct LocalAsrSettings: Equatable {
     public init() {}
 
-    /// 总开关：true 时设备语音会话走本地 SenseVoice（断网可用、零 API 成本、
+    /// 总开关：true 时设备语音会话走本地识别（断网可用、零 API 成本、
     /// 音频不出本机）。模型/运行时未就位时 start 如实报错，不静默降级云端。
     public var enabled = false
-    /// SenseVoice 模型目录（须含 model.int8.onnx + tokens.txt）。
-    /// 空 = 默认 `~/Library/Application Support/VoiceStick/models/sense-voice-int8-2024-07-17`
+    /// 本地识别模型族（见 `LocalAsrModel`）：sense-voice（默认，多语自动）或
+    /// cohere-transcribe（14 语言显式指定）。决定模型目录、ONNX 布局与解码参数。
+    public var model = LocalAsrModel.default
+    /// 识别语言（仅 cohere-transcribe 生效；SenseVoice 忽略）：Cohere 14 语言之一，
+    /// 默认 zh；非法/空按 zh 兜底。见 `resolvedLanguage()`。
+    public var language = "zh"
+    /// 模型目录（须含所选模型的 ONNX 与 tokens.txt）。
+    /// 空 = 默认 `~/Library/Application Support/VoiceStick/models/<installDirName>`
     ///（与 Windows 离线包 scripts/pack_local_models.py 的目录布局同名）。
     /// 本地 LLM GGUF（精修/对齐档）也落在此目录下（Windows 同布局）。
     public var modelsDir = ""
@@ -258,13 +264,13 @@ public struct LocalAsrSettings: Equatable {
     /// 加载钳位（与 Windows app_config.h kLocalRefineThreadsMin/Max 一致）。
     public static let refineThreadsRange = 1...32
 
-    /// 解析实际模型目录：空 = 默认路径；`~` 展开；相对路径以配置目录为基准。
+    /// 解析实际模型目录：空 = 默认路径（按所选模型族的安装目录名）；`~` 展开；
+    /// 相对路径以配置目录为基准。
     public func resolvedModelsDir(configDirectory: URL) -> String {
         let raw = modelsDir.trimmingCharacters(in: .whitespacesAndNewlines)
         var dir: URL
         if raw.isEmpty {
-            dir = configDirectory.appendingPathComponent(
-                "models/sense-voice-int8-2024-07-17")
+            dir = configDirectory.appendingPathComponent("models/" + model.installDirName)
         } else if raw.hasPrefix("~") {
             let rest = raw.dropFirst().droppingLeadingSlash
             dir = FileManager.default.homeDirectoryForCurrentUser
@@ -275,6 +281,18 @@ public struct LocalAsrSettings: Equatable {
             dir = configDirectory.appendingPathComponent(raw)
         }
         return dir.path
+    }
+
+    /// 解析实际识别语言：Cohere 必须为 14 语言之一（非法/空回退 zh）；SenseVoice
+    /// 恒 auto（引擎忽略语言参数）。
+    public func resolvedLanguage() -> String {
+        switch model {
+        case .senseVoice:
+            return "auto"
+        case .cohereTranscribe:
+            let lang = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return LocalAsrModel.cohereLanguages.contains(lang) ? lang : "zh"
+        }
     }
 }
 
@@ -750,6 +768,11 @@ public struct KeySpec: Equatable {
         guard let file else { return fallback }
         var settings = fallback
         if let enabled = file.enabled { settings.enabled = enabled }
+        if let model = file.model { settings.model = LocalAsrModel.fromConfig(model) }
+        if let value = file.language?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !value.isEmpty {
+            settings.language = value.lowercased()
+        }
         if let value = file.models_dir?.trimmingCharacters(in: .whitespacesAndNewlines) {
             settings.modelsDir = value
         }
@@ -770,6 +793,8 @@ public struct KeySpec: Equatable {
     ) -> LocalAsrSettings {
         var file = LocalAsrConfigFile()
         file.enabled = values["enabled"].map { boolValue($0, default: fallback.enabled) }
+        file.model = values["model"]
+        file.language = values["language"]
         file.models_dir = values["models_dir"]
         return localAsrSettingsValue(file, default: fallback)
     }

@@ -10,7 +10,7 @@ namespace voicestick {
 namespace {
 
 constexpr std::size_t kStringCount =
-    static_cast<std::size_t>(StringId::kVoiceEditDeleteAllNotSupported) + 1;
+    static_cast<std::size_t>(StringId::kModelDownloadAsrItemCohere) + 1;
 
 using StringTable = std::array<std::string_view, kStringCount>;
 
@@ -119,9 +119,9 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kSettingsLocalMicHotkeyUnsupported)] =
         "That key is not supported for push-to-talk. Try right/left ctrl|shift|alt, "
         "capslock, f1-f24 or a letter/number key.";
-    table[Index(StringId::kSettingsLocalMicModelsOk)] = "✓ Models ready (SenseVoice found)";
+    table[Index(StringId::kSettingsLocalMicModelsOk)] = "✓ Models ready";
     table[Index(StringId::kSettingsLocalMicModelsMissing)] =
-        "✗ Model files not found (need model.int8.onnx + tokens.txt)";
+        "✗ Model files not found (check the model directory or click Download Models…)";
     table[Index(StringId::kSettingsLocalMicDownload)] = "Download models...";
     table[Index(StringId::kModelDownloadTitle)] = "Download Local Models";
     table[Index(StringId::kModelDownloadIntro)] =
@@ -682,6 +682,12 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kVoiceTargetedUndoOk)] = "Edit undone";
     table[Index(StringId::kVoiceTargetedUndoChanged)] = "The text changed; cannot undo";
     table[Index(StringId::kPasteElevated)] = "The target window has elevated permissions. Run VoiceStick as administrator.";
+    table[Index(StringId::kSettingsLocalMicModel)] = "Recognition Model";
+    table[Index(StringId::kSettingsLocalMicLanguage)] = "Recognition Language";
+    table[Index(StringId::kSettingsLocalModelSenseVoice)] = "SenseVoice (auto multi-language)";
+    table[Index(StringId::kSettingsLocalModelCohere)] = "Cohere Transcribe (14 languages)";
+    table[Index(StringId::kModelDownloadAsrItemCohere)] =
+        "Speech recognition model (required, ~2.9 GB)";
     return table;
 }
 
@@ -781,9 +787,9 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kSettingsLocalMicCapturing)] = "按下想要的键…（Esc 取消）";
     table[Index(StringId::kSettingsLocalMicHotkeyUnsupported)] =
         "该键不支持按住说话。可用：right/left ctrl|shift|alt、capslock、f1-f24 或字母/数字键。";
-    table[Index(StringId::kSettingsLocalMicModelsOk)] = "✓ 模型就绪（已找到 SenseVoice）";
+    table[Index(StringId::kSettingsLocalMicModelsOk)] = "✓ 模型就绪";
     table[Index(StringId::kSettingsLocalMicModelsMissing)] =
-        "✗ 未找到模型文件（需 model.int8.onnx 与 tokens.txt）";
+        "✗ 未找到模型文件（检查模型目录或点「下载模型…」）";
     table[Index(StringId::kSettingsLocalMicDownload)] = "下载模型…";
     table[Index(StringId::kModelDownloadTitle)] = "下载本地模型";
     table[Index(StringId::kModelDownloadIntro)] =
@@ -1298,6 +1304,12 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kVoiceTargetedUndoOk)] = "已撤销修改";
     table[Index(StringId::kVoiceTargetedUndoChanged)] = "文本已变化，无法撤销";
     table[Index(StringId::kPasteElevated)] = "目标窗口权限较高，无法输入；请以管理员身份运行 VoiceStick";
+    table[Index(StringId::kSettingsLocalMicModel)] = "识别模型";
+    table[Index(StringId::kSettingsLocalMicLanguage)] = "识别语言";
+    table[Index(StringId::kSettingsLocalModelSenseVoice)] = "SenseVoice（多语种自动）";
+    table[Index(StringId::kSettingsLocalModelCohere)] = "Cohere Transcribe（14 语言）";
+    table[Index(StringId::kModelDownloadAsrItemCohere)] =
+        "语音识别模型（必选，约 2.9 GB）";
     return table;
 }
 

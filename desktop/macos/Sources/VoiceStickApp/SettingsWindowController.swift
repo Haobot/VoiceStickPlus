@@ -48,10 +48,14 @@ final class SettingsWindowController: NSWindowController {
     private let debugAudioButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let debugAudioDirectoryField = NSTextField()
     // 本地语音识别（离线）条件行（对齐 Windows D1/D2：provider 下拉本地虚项
-    // 选中才显示模型目录/状态/下载按钮；切换回去无缝恢复云端配置）。
+    // 选中才显示模型选择/语言/目录/状态/下载按钮；切换回去无缝恢复云端配置）。
+    private let localModelPopup = NSPopUpButton()
+    private let localLanguagePopup = NSPopUpButton()
     private let localModelsDirField = NSTextField()
     private let localStatusField = NSTextField(labelWithString: "")
     private let downloadModelsButton = NSButton(title: "", target: nil, action: nil)
+    private var localModelRow: NSStackView?
+    private var localLanguageRow: NSStackView?
     private var localModelsDirRow: NSStackView?
     private var localStatusRow: NSStackView?
     private var localModelsDirHintRow: NSStackView?
@@ -193,7 +197,23 @@ final class SettingsWindowController: NSWindowController {
         self.resourceRow = resourceRow
         stack.addArrangedSubview(resourceRow)
         // 本地语音识别（离线）条件行（显隐见 updateVisibility；顺序对齐 Windows：
-        // provider → 密钥/资源 → 模型目录 → 状态+下载 → 热词）。
+        // provider → 密钥/资源 → 模型 → 语言 → 模型目录 → 状态+下载 → 热词）。
+        localModelPopup.removeAllItems()
+        localModelPopup.addItems(withTitles: LocalAsrModel.allCases.map {
+            Self.localModelDisplayName($0)
+        })
+        localModelPopup.target = self
+        localModelPopup.action = #selector(localModelChanged)
+        let localModelRow = row(label: tr(.settingsLocalModel), control: localModelPopup)
+        self.localModelRow = localModelRow
+        stack.addArrangedSubview(localModelRow)
+        localLanguagePopup.removeAllItems()
+        localLanguagePopup.addItems(withTitles: LocalAsrModel.cohereLanguages)
+        localLanguagePopup.target = self
+        localLanguagePopup.action = #selector(localModelChanged)
+        let localLanguageRow = row(label: tr(.settingsLocalLanguage), control: localLanguagePopup)
+        self.localLanguageRow = localLanguageRow
+        stack.addArrangedSubview(localLanguageRow)
         let localBrowseButton = NSButton(
             title: tr(.settingsChooseDir), target: self, action: #selector(chooseLocalModelsDir))
         let localDirControl = NSStackView()
@@ -497,6 +517,13 @@ final class SettingsWindowController: NSWindowController {
             providerPopup.selectItem(at: providerPopup.numberOfItems - 1)
         }
         apiKeyField.stringValue = apiKey(for: config.asrProvider)
+        if let modelIndex = LocalAsrModel.allCases.firstIndex(of: config.localAsr.model) {
+            localModelPopup.selectItem(at: modelIndex)
+        }
+        if let langIndex = LocalAsrModel.cohereLanguages.firstIndex(
+            of: config.localAsr.language.lowercased()) {
+            localLanguagePopup.selectItem(at: langIndex)
+        }
         localModelsDirField.stringValue = config.localAsr.modelsDir
         hotwordsTextView.string = config.asrHotwords.joined(separator: ",")
 
@@ -584,6 +611,9 @@ final class SettingsWindowController: NSWindowController {
         let localSelected = localProviderSelected()
         apiKeyRow?.isHidden = !developerMode || localSelected
         resourceRow?.isHidden = !(developerMode && currentDisplayedProvider == .volcengine) || localSelected
+        localModelRow?.isHidden = !localSelected
+        // 识别语言仅 Cohere 需要（SenseVoice 恒自动识别语言，行隐藏）。
+        localLanguageRow?.isHidden = !localSelected || !selectedLocalModel().requiresLanguage
         localModelsDirRow?.isHidden = !localSelected
         localStatusRow?.isHidden = !localSelected
         localModelsDirHintRow?.isHidden = !localSelected
@@ -677,14 +707,53 @@ final class SettingsWindowController: NSWindowController {
             itemCount: providerPopup.numberOfItems)
     }
 
+    /// 模型下拉显示名（与 Windows 同名；语言选择用 ISO 码更直观）。
+    private static func localModelDisplayName(_ model: LocalAsrModel) -> String {
+        switch model {
+        case .senseVoice: return tr(.settingsLocalModelSenseVoice)
+        case .cohereTranscribe: return tr(.settingsLocalModelCohere)
+        }
+    }
+
+    /// 当前下拉选中的模型族（越界回退默认）。
+    private func selectedLocalModel() -> LocalAsrModel {
+        let index = localModelPopup.indexOfSelectedItem
+        let all = LocalAsrModel.allCases
+        return all.indices.contains(index) ? all[index] : .default
+    }
+
+    /// 当前下拉选中的识别语言（Cohere 14 选一；越界回退 zh）。
+    private func selectedLocalLanguage() -> String {
+        let index = localLanguagePopup.indexOfSelectedItem
+        let langs = LocalAsrModel.cohereLanguages
+        return langs.indices.contains(index) ? langs[index] : "zh"
+    }
+
+    /// 按当前下拉构造 LocalAsrSettings（解析目录/校验状态共用）。
+    private func localAsrSettingsFromControls() -> LocalAsrSettings {
+        var settings = LocalAsrSettings()
+        settings.model = selectedLocalModel()
+        settings.language = selectedLocalLanguage()
+        settings.modelsDir = localModelsDirField.stringValue
+        return settings
+    }
+
+    /// 模型/语言下拉变化：刷新语言行显隐、目录占位与状态行。
+    @objc private func localModelChanged() {
+        updateVisibility()
+        updateLocalAsrStatus()
+        resizeWindowToFit(animated: true)
+    }
+
     /// 模型目录 + 运行时就位状态（存在性检查，UI 线程安全；全量 SHA 校验在
     /// 下载会话的 worker 线程做——对齐 Windows 状态行只查存在的口径）。
     private func updateLocalAsrStatus() {
-        var settings = LocalAsrSettings()
-        settings.modelsDir = localModelsDirField.stringValue
+        let settings = localAsrSettingsFromControls()
+        let model = settings.model
         let resolved = settings.resolvedModelsDir(configDirectory: AppConfig.configDirectory)
-        if LocalAsrClient.validateModelsDir(resolved) == nil {
-            if SherpaSenseVoiceEngine.runtimeDylibAvailable() {
+        localModelsDirField.placeholderString = resolved
+        if LocalAsrClient.validateModelsDir(resolved, model: model) == nil {
+            if SherpaOfflineAsrEngine.runtimeDylibAvailable() {
                 localStatusField.stringValue = tr(.settingsLocalStatusReady)
                 localStatusField.textColor = .systemGreen
             } else {
@@ -759,10 +828,10 @@ final class SettingsWindowController: NSWindowController {
     /// 「下载模型…」：打开下载向导（asr/llm 安装根 = 当前编辑框解析出的模型目录；
     /// runtime 安装根固定 Application Support）。完成即刷新状态行，用户仍需点保存。
     @objc private func downloadModels() {
-        var settings = LocalAsrSettings()
-        settings.modelsDir = localModelsDirField.stringValue
+        let settings = localAsrSettingsFromControls()
         let resolved = settings.resolvedModelsDir(configDirectory: AppConfig.configDirectory)
-        let controller = ModelDownloadWindowController(asrModelsDir: resolved)
+        let controller = ModelDownloadWindowController(
+            asrModelsDir: resolved, model: settings.model)
         controller.onCompleted = { [weak self] in
             self?.updateLocalAsrStatus()
             self?.updateLocalLlmStatus()
@@ -860,6 +929,8 @@ final class SettingsWindowController: NSWindowController {
         // 本地语音识别：虚项选中 = enabled（asrProvider 上面已按云端值写入）。
         updatedConfig.localAsr = config.localAsr
         updatedConfig.localAsr.enabled = localProviderSelected()
+        updatedConfig.localAsr.model = selectedLocalModel()
+        updatedConfig.localAsr.language = selectedLocalLanguage()
         updatedConfig.localAsr.modelsDir = localModelsDirField.stringValue
             .trimmingCharacters(in: .whitespacesAndNewlines)
         updatedConfig.pairedDeviceIDs = config.pairedDeviceIDs

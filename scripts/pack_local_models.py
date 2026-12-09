@@ -44,6 +44,34 @@ MODEL_FILES = [
     ),
 ]
 
+# Cohere Transcribe 14-lang int8（可选第二识别模型，sherpa-onnx 官方导出
+# cohere-transcribe-03-2026）。三处同源：本常量 / macOS ModelManifest.swift 的
+# cohere* 常量 / Windows model_manifest.cc；VoiceStickTests 直接解析本常量对拍。
+# 体积约 2.9 GB（encoder 外部权重 .data 占大头），默认不纳入打包——离线用户
+# 若不需第二模型可省 2.9 GB；需要时加 --with-cohere。
+COHERE_MODEL_FILES = [
+    (
+        "cohere-transcribe-14-lang-int8-2026-04-01/encoder.int8.onnx",
+        3090822,
+        "cf704f8cfa90e3f0a76f9ffc05998bdf00ba9ae983192c14a85a3a5eb008b367",
+    ),
+    (
+        "cohere-transcribe-14-lang-int8-2026-04-01/encoder.int8.onnx.data",
+        2731503072,
+        "bcf1b7148c8518ae52df1ad2d2fc2b4e89261ea23e6c874eef1d9f55bcbaa4a3",
+    ),
+    (
+        "cohere-transcribe-14-lang-int8-2026-04-01/decoder.int8.onnx",
+        153250705,
+        "8372ca6c8ff4db8b916ca3592f5c757a715e691b9edec751ba19b29fc854baf9",
+    ),
+    (
+        "cohere-transcribe-14-lang-int8-2026-04-01/tokens.txt",
+        207437,
+        "013ede043ae2480e3a9205cc34550d9686100cc682bacc90f702facdfbb93035",
+    ),
+]
+
 # 模型均为 Apache-2.0 再分发；原文见 apache.org（上游未随包提供独立 LICENSE 文件）。
 NOTICE_TEXT = """VoiceStick 本地模型离线包
 ==========================
@@ -54,8 +82,11 @@ NOTICE_TEXT = """VoiceStick 本地模型离线包
     sherpa-onnx-sense-voice-zh-en-ja-ko-yue
   - Qwen3-1.7B-Q4_K_M（GGUF 量化）文本精修模型，源自
     https://modelscope.cn/models/unsloth/Qwen3-1.7B-GGUF
+  - （可选，--with-cohere）Cohere Transcribe 14-lang int8 语音识别模型，
+    源自 https://modelscope.cn/models/csukuangfj/
+    sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01
 
-许可证：两个模型均以 Apache License 2.0 提供，原文见
+许可证：上述模型均以 Apache License 2.0 提供，原文见
 https://www.apache.org/licenses/LICENSE-2.0.txt
 
 安装：解压到 %LOCALAPPDATA%\\VoiceStick\\models\\（macOS 为
@@ -82,10 +113,10 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
-def verify_source(source_root: Path) -> list[tuple[Path, str]]:
+def verify_source(source_root: Path, files: list) -> list[tuple[Path, str]]:
     """逐文件硬校验；返回 (绝对路径, zip 内相对路径) 列表。任一不符即退出。"""
     resolved = []
-    for rel_path, expected_bytes, expected_sha256 in MODEL_FILES:
+    for rel_path, expected_bytes, expected_sha256 in files:
         # 源根为 models/ 父目录，zip 相对路径即缓存目录内的真实层级。
         path = source_root / rel_path
         if not path.is_file():
@@ -101,9 +132,9 @@ def verify_source(source_root: Path) -> list[tuple[Path, str]]:
     return resolved
 
 
-def build_manifest_text() -> str:
+def build_manifest_text(files: list) -> str:
     lines = ["# 字节数与 SHA-256（与桌面端内置清单一致，可用于解压后自查）", ""]
-    for rel_path, expected_bytes, expected_sha256 in MODEL_FILES:
+    for rel_path, expected_bytes, expected_sha256 in files:
         lines.append(f"{rel_path}")
         lines.append(f"  bytes:  {expected_bytes}")
         lines.append(f"  sha256: {expected_sha256}")
@@ -121,6 +152,8 @@ def main() -> None:
                         help="另导出散文件布局（GitHub Release 上传用）")
     parser.add_argument("--check-only", action="store_true",
                         help="只校验源文件，不打包")
+    parser.add_argument("--with-cohere", action="store_true",
+                        help="把 Cohere Transcribe 14-lang int8（+~2.9 GB）一并打包")
     args = parser.parse_args()
 
     source_root = args.source or default_source()
@@ -128,7 +161,8 @@ def main() -> None:
         sys.exit(f"错误：源目录不存在 {source_root}")
     print(f"源目录：{source_root}")
 
-    resolved = verify_source(source_root)
+    files = MODEL_FILES + (COHERE_MODEL_FILES if args.with_cohere else [])
+    resolved = verify_source(source_root, files)
     print("源文件校验全部通过")
     if args.check_only:
         return
@@ -144,13 +178,14 @@ def main() -> None:
     out_path = args.out or (Path(__file__).resolve().parent.parent / "dist" / ZIP_NAME)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # STORED：onnx/gguf 已是高熵数据，DEFLATE 收益可忽略且打包耗时数倍。
-    print(f"打包 {out_path}（STORED，约 1.3 GB）...")
+    approx_gb = 1.3 + (2.9 if args.with_cohere else 0.0)
+    print(f"打包 {out_path}（STORED，约 {approx_gb:.1f} GB）...")
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_STORED,
                          allowZip64=True) as archive:
         for path, rel_path in resolved:
             archive.write(path, rel_path)
         archive.writestr("NOTICE.txt", NOTICE_TEXT)
-        archive.writestr("MANIFEST.txt", build_manifest_text())
+        archive.writestr("MANIFEST.txt", build_manifest_text(files))
 
     print(f"计算 zip SHA-256 ...", flush=True)
     zip_sha256 = sha256_of(out_path)
