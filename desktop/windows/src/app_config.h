@@ -291,14 +291,19 @@ struct VoiceEditConfig {
     bool enabled = true;
     // 单独说“删除/删掉”时删除的字数（1..10）。
     int default_chars = 1;
-    // 单条显式数量指令允许删除的最大字数（1..50）；超限按普通文本处理。
+    // 单条显式数量指令允许删除的最大字数（1..1000，2026-12-10 起「不限字数」：
+    // 上限只作配置层防御，实际删除量仍被注入文本长度 clamp）；超限按普通文本处理。
     int max_chars = 20;
-    // L0 作用域时间窗（秒，10..600）：注入后超过该时长不再允许语音编辑。
+    // L0 作用域时间窗（秒，10..600）。**语音删除路径已不再使用**（2026-12-10
+    // 「删除不要时限」：字段可验证即删，不看注入时长；本字段仅供 targeted 批次 1
+    // 域与撤销的时间窗）。
     int scope_seconds = 120;
     // L1 校验模式：strict / auto / off（见 Doc §6.5）。默认 auto。
     VoiceEditVerifyMode verify_mode = VoiceEditVerifyMode::kAuto;
-    // auto 模式下字段/光标不可验证时允许执行的时间窗（秒，0..30）。
-    int unverified_seconds = 8;
+    // auto 模式下字段/光标不可验证时允许盲删的时间窗（秒，0..30）。
+    // 2026-12-10 起默认 0 = **禁止盲删**（读不到字段一律拒绝，绝不盲退格）；
+    // Load 时旧值 8（历史默认）迁移为 0。>0 为显式开启的兼容逃生舱。
+    int unverified_seconds = 0;
     // 批次 2（整框搜索域）：true（默认）= 无位置限定的「把X改成Y/删除X」在最近
     // 一次语音输入唯一命中时优先改它，否则扩展到整个输入框；false = 完全回到批次 1
     // 行为（回归开关）。与 macOS [voice_edit].field_scope 同名同默认。
@@ -318,7 +323,7 @@ struct VoiceEditConfig {
 constexpr int kVoiceEditDefaultCharsMin = 1;
 constexpr int kVoiceEditDefaultCharsMax = 10;
 constexpr int kVoiceEditMaxCharsMin = 1;
-constexpr int kVoiceEditMaxCharsMax = 50;
+constexpr int kVoiceEditMaxCharsMax = 1000;
 constexpr int kVoiceEditScopeSecondsMin = 10;
 constexpr int kVoiceEditScopeSecondsMax = 600;
 constexpr int kVoiceEditUnverifiedSecondsMin = 0;

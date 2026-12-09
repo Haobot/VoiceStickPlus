@@ -646,6 +646,9 @@ enum class StringId {
     kSettingsLocalModelSenseVoice,  // "SenseVoice (multilingual, auto)"
     kSettingsLocalModelCohere,      // "Cohere Transcribe 2.0 Nano (multilingual)"
     kModelDownloadAsrItemCohere,    // 下载向导 Cohere ASR 条目（约 0.66GB）
+    // 选区删除（2026-12-10「鼠标选中的内容可以删除」）：只能在末尾追加，
+    // localization.cc 的 kStringCount 哨兵与中英双表同步更新。
+    kVoiceEditDeletedSelection,     // "Deleted the selected text" / "已删除选中的内容"
 };
 
 // 返回 UTF-8 本地化文本

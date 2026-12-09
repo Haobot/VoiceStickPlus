@@ -802,6 +802,13 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
             if (auto value = TomlInt(*voice_edit, "unverified_seconds")) {
                 config.voice_edit.unverified_seconds = std::clamp(
                     *value, kVoiceEditUnverifiedSecondsMin, kVoiceEditUnverifiedSecondsMax);
+                // 2026-12-10 策略迁移：历史默认 8 秒盲删窗随「删除不要时限/读不到
+                // 字段一律拒绝」关闭。旧配置文件里显式写着 8（Save 会全量落盘，
+                // 分不清「用户主动设的 8」与「旧默认」）统一按未配置处理迁到 0；
+                // 想恢复盲删请改用 1..7 或 9..30。
+                if (config.voice_edit.unverified_seconds == 8) {
+                    config.voice_edit.unverified_seconds = 0;
+                }
             }
             if (auto value = TomlBool(*voice_edit, "field_scope")) {
                 config.voice_edit.field_scope = *value;

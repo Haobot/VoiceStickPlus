@@ -160,14 +160,18 @@ midline_strip_period = true
 # 「删除刚才的/撤销」「删除」），命中后删掉最近一次语音输入、不粘贴命令文本、
 # 不写会话历史；仅对 focused_app 输出、文本未被改动时生效（「删掉最后几个字」等
 # 尾部删除另需光标在末尾；安全拒绝优先）。
+# 2026-12-10「删除不要时限」：① 鼠标选中的内容（任意长度）说「删除」即整段删除，
+# 不要求注入记录、不受任何时间窗限制；② 字段可校验就删，注入时长不再拦截；
+# ③ 读不到字段一律拒绝，绝不盲退格。
 # 设置页「语音编辑」区块只暴露 enabled 与 default_chars，其余字段手编。
 [voice_edit]
 enabled = true
 default_chars = 1            # 单独说“删除”时删几个字（1~10）
-max_chars = 20               # 单条指令允许删除的最大字数（1~50，与 Windows 一致），超限按普通文本上屏
-scope_seconds = 120          # 只允许删除最近 N 秒内的语音注入（10~600）
-verify_mode = "auto"         # strict=读不到字段/光标一律拒绝 / auto=允许短窗盲删 / off=不校验
-unverified_seconds = 8       # auto 模式下不可验证的允许窗口秒数（0~30）
+max_chars = 20               # 单条指令允许删除的最大字数（1~1000，与 Windows 一致），超限按普通文本上屏
+scope_seconds = 120          # 语音删除已不使用本字段（不限时）；仅供 targeted 批次 1 域与撤销（10~600）
+verify_mode = "auto"         # strict=读不到字段/光标一律拒绝 / auto=可验证即删、读不到拒绝 / off=不校验
+unverified_seconds = 0       # auto 模式下不可验证的盲删窗口秒数（0~30）；0=禁止盲删（默认）。
+                             # 旧配置里的历史默认 8 加载时自动迁移到 0；要恢复盲删填 1~7 或 9~30
 field_scope = true           # 批次 2：「替换/删除X」搜索整个输入框（最近一次语音输入唯一命中时优先）；
                              # 多处匹配追问“第几个”；false = 只在最近一次语音输入里找（批次 1 行为）
 domain_mode = "whole_field"  # targeted 搜索域优先级：whole_field（默认，始终整框检索，

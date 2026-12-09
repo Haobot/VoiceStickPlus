@@ -147,6 +147,8 @@ enum L10nKey: String, CaseIterable {
     case voiceEditDeletedAll, voiceEditUnverifiedSuffix
     case voiceEditNoInjection, voiceEditScopeExpired, voiceEditAppChanged, voiceEditFieldMismatch
     case voiceEditCaretNotEnd, voiceEditSelectionPresent, voiceEditVerifyUnavailable
+    // 选区删除（2026-12-10「鼠标选中的内容可以删除」）。
+    case voiceEditDeletedSelection
     case voiceEditForegroundElevated, voiceEditAccessibilityDenied, voiceEditInjectFailed
     case voiceTargetedDeleted, voiceTargetedReplaced
     case voiceTargetedNotFound, voiceTargetedAmbiguous, voiceTargetedInvalid
@@ -536,6 +538,7 @@ enum Localization {
         .voiceEditCaretNotEnd: "Move the cursor back to the end first",
         .voiceEditSelectionPresent: "Clear the selection first",
         .voiceEditVerifyUnavailable: "Cannot verify the cursor position in this app; nothing deleted",
+        .voiceEditDeletedSelection: "Deleted the selected text",
         .voiceEditForegroundElevated: "Cannot delete in an elevated window",
         .voiceEditAccessibilityDenied: "Accessibility permission is not granted",
         .voiceEditInjectFailed: "Deletion may not have been applied; check the text field",
@@ -876,6 +879,7 @@ enum Localization {
         .voiceEditCaretNotEnd: "请先将光标移回末尾",
         .voiceEditSelectionPresent: "请先取消选中",
         .voiceEditVerifyUnavailable: "当前应用无法确认光标位置，未删除",
+        .voiceEditDeletedSelection: "已删除选中的内容",
         .voiceEditForegroundElevated: "目标窗口权限较高，无法删除",
         .voiceEditAccessibilityDenied: "辅助功能权限未授予",
         .voiceEditInjectFailed: "删除可能未生效，请检查输入框",

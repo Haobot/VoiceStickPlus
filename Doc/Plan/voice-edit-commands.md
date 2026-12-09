@@ -3,6 +3,13 @@
 > 状态：已实现（2026-10-20）。macOS 本机 swift build 通过、swift run VoiceStickTests PASSED 1336/1336；Windows 纯逻辑本机 clang 对拍通过，Windows MSVC 构建/CTest 与双端真机验收待补（见 §16 实施记录）。确认项：D1 单独"删除"=1 字、"撤销/撤回"=整段；D2 默认开启；D4 Windows 不可校验时 auto（8s 窗口）；D3 字/句/整段；D6 含常见自然句式；D7 仅 focused_app；D8 两端 auto（spike 后可调 macOS strict）；D9 暂不调 0.5s 门槛；D10 双端同期。
 > 关联：[交互模型](../Agent/interaction-model.md)、[桌面端配置](../Ref/desktop-config.md)、[协议参考](../Ref/protocol.md)、[用户数据飞轮](typeless-lessons-and-user-data-flywheel.md)、[语音输入延迟根因链](../Expe/voice-input-latency-root-cause-chain-2026-10-12.md)
 > 结论先行：需求可行。建议采用「ASR final 后本地规则解析 + 最近一次注入记录 + 焦点字段/光标校验 + 受控退格注入」四层方案；不改固件、不改 BLE 协议、不依赖云端 LLM。唯一硬假设（焦点字段 + 光标位置可读）需先做 0.5~1 天双端真机 spike 验证。
+>
+> **2026-12-10 变更（用户反馈 F6/F7/F8/F9，P0「删除功能：不要时限、鼠标选中的内容可以删除、不限字数」）**——本节之后的正文若与之冲突，以本节为准：
+> 1. **选区删除**：焦点字段可读且**选区非空**时，说「删除」= 一次退格删掉整段选区（长度任意 = 不限字数），**不要求注入记录、不受任何时间窗限制**。密码框（Windows UIA IsPassword / macOS AXSecureTextField）与只读控件（Windows UIA ValuePattern::IsReadOnly）除外；macOS 无对应 AX 只读属性，靠「选区是用户显式动作」兜底（双端差异）。
+> 2. **去时限**：语音删除路径不再使用 `scope_seconds`（该字段仅供 targeted 批次 1 域与撤销）；`unverified_seconds` 默认 8 → **0 = 禁止盲删**，读不到字段一律拒绝（旧配置里的 8 加载时自动迁 0，1..7/9..30 为显式逃生舱）。即 §6.2「时间」闸与 §6.5「auto 盲删窗」在默认配置下都不再生效。
+> 3. **字数**：`max_chars` 上限 50 → 1000（配置层防御；实际删除量仍被注入文本长度 clamp）。
+> 4. **选区删除后的注入记录**：退格完成后重读字段，记录文本仍在框内 → 保留；否则**作废**（后续提示「没有可删除的语音输入」，绝不拿失效锚点盲删）。
+> 5. 正文 §1.4「不编辑用户手打内容」的非目标、§6.4「选区非空 → 拒绝」与拒绝码表中的 `selection_present` 描述**仅对「无选区时按注入记录删除」路径仍然成立**；有选区时一律走上面的选区删除分支。
 
 ---
 

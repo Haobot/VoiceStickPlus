@@ -864,6 +864,9 @@ private:
     void StartVoiceEditBackspaces(int count, std::uint64_t generation, std::string message,
                                   std::string new_remaining_text, bool new_pressed_enter,
                                   std::optional<TailUndoIngredients> undo_ingredients = std::nullopt);
+    // 选区删除（2026-12-10）：一次退格删掉整段选区；完成后重读字段决定注入记录
+    // 去留（记录文本仍在框内保留，否则作废）。须在 UI 线程发起（读字段回 UI 线程）。
+    void StartVoiceEditSelectionDelete(std::uint64_t generation, std::string message);
     // 批次 1（字段内定位）：尾删前置光标移动——MoveCaretTo(anchor_end) + 按读回
     // 节拍轮询确认（UIA 读取须在 UI 线程，经 RunOnUiThread 重入）；到位后转正常
     // 退格；耗尽 → caret_move_failed（零退格、记录保留）。须在 UI 线程调用。

@@ -459,6 +459,22 @@ public enum VoiceEditParser {
 /// 删除计划纯函数：把「剩余注入文本 + 焦点字段/光标状态 + verify_mode」换算成退格
 /// 次数与写回记录，或拒绝码。绝不注入、绝不 IO——执行与收尾在协调器。
 public enum VoiceEditPlanner {
+    /// 选区删除资格（2026-12-10「鼠标选中的内容可以删除 / 不限字数 / 不要时限」）：
+    /// 字段可读（state 非 nil）+ 选区非空即合格——选区长度任意，一次退格整段删除，
+    /// 不依赖注入记录、不看时间窗。密码/安全输入框在 AX 读取层即返回 nil
+    /// （FocusedFieldAXReader.readState），故不进本判定；Windows 侧另有 UIA 只读
+    /// 控件守卫（macOS 无对应 AX 只读属性，靠「选区是用户显式动作」兜底）。
+    public static func selectionDeleteEligible(_ state: FocusedFieldState?) -> Bool {
+        guard let state else { return false }
+        return (state.selectionLength ?? 0) > 0
+    }
+
+    /// auto 模式盲删窗（2026-12-10 起默认 0 = 关闭：读不到字段一律拒绝，绝不盲删；
+    /// >0 为显式开启的兼容逃生舱，按注入后 elapsed 秒开窗）。
+    public static func unverifiedWindowOpen(seconds: Int, elapsed: TimeInterval) -> Bool {
+        seconds > 0 && elapsed <= TimeInterval(seconds)
+    }
+
     /// 生成删除计划。
     /// - Parameters:
     ///   - remainingText: LastInjection.remainingText（理论上仍在输入框的剩余文本）。

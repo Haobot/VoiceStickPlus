@@ -545,6 +545,20 @@ bool IsVoiceEditUndoPhrase(std::string_view text) {
            normalized == "撤回刚才的";
 }
 
+// 选区删除资格（2026-12-10「鼠标选中的内容可以删除」）：字段可读 + 选区非空 +
+// 非密码框 + 非只读控件。密码框由读取层直接短路（readable=false），此处再判一次
+// 作纵深防御；只读控件上的退格可能触发导航等意外行为，一律不删。
+bool VoiceEditSelectionDeleteEligible(const VoiceEditFieldState& field) {
+    return field.readable && !field.selection_collapsed && !field.is_password &&
+           !field.read_only;
+}
+
+// auto 盲删窗（2026-12-10 起默认关闭 = 不可验证一律拒绝）。>0 才开窗，
+// 且注入后 elapsed_seconds（向下取整的秒）须落在窗内；<=0 恒关（含 elapsed=0）。
+bool VoiceEditUnverifiedWindowOpen(int unverified_seconds, long long elapsed_seconds) {
+    return unverified_seconds > 0 && elapsed_seconds <= unverified_seconds;
+}
+
 // 批次 2（交付 D）光标前降级计划：字段前缀 [0, caret) 上计算删除量——
 //「删掉最后N个字」= 删光标前 N 个字（grapheme，clamp 到光标前可用字数，max_chars
 // 纵深防御不变）；「删掉最后N句」= 尾句 grapheme 数对 field[0..<caret] 计算。

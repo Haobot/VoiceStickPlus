@@ -3008,16 +3008,39 @@ public final class VoiceStickCoordinator {
         finishEditTracking(status: EditTrackingStatus.skipped, editedSpan: nil)
         cancelStreamingRefinement()
 
-        let result = evaluateVoiceEditCommand(command, settings: settings)
+        // 字段读取提前（2026-12-10）：一次读取同时供「选区删除」与 L1 校验使用，
+        // 因此必须早于 L0 注入记录闸（手打文本 + 鼠标全选时根本没有注入记录）。
+        let fieldState = readFocusedFieldStateForVoiceEdit()
+
+        // 选区删除（2026-12-10「鼠标选中的内容可以删除 / 不要时限 / 不限字数」）：
+        // 选区非空 → 一次退格整段删除（长度任意），不依赖注入记录、不看任何时间窗。
+        // 安全输入框在 AX 读取层即返回 nil，不进本分支。
+        if VoiceEditPlanner.selectionDeleteEligible(fieldState) {
+            guard isProcessTrusted?() ?? false else {
+                finishVoiceEditCommandRound()
+                NSLog("voice_edit command=selection result=failure code=accessibility_denied")
+                logVoiceEditFailure(
+                    stage: "focused_element",
+                    code: VoiceEditFailureCode.accessibilityDenied.rawValue)
+                showVoiceEditFailureToast(.accessibilityDenied)
+                return true
+            }
+            finishVoiceEditCommandRound()
+            NSLog("voice_edit command=selection result=plan count=1")
+            let generation = voiceEditGeneration
+            injectVoiceEditBackspaces(1) { [weak self] in
+                self?.finalizeVoiceEditSelectionDelete(generation: generation)
+            }
+            return true
+        }
+
+        let result = evaluateVoiceEditCommand(
+            command, settings: settings, fieldState: fieldState)
         let commandDescription = describeVoiceEditCommand(command)
 
         // 收尾先做（命令轮不新增状态，方案 §8.1）：计划/记录已在上面算好；
         // toast 必须在收尾之后，避免被 hideOverlay 吞掉。
-        finishRecognitionCycle()
-        statusController.hideOverlay()
-        statusController.setStatus("Ready")
-        sendUIStateForActiveDevice("ready")
-        mainInputState = .ready
+        finishVoiceEditCommandRound()
 
         switch result {
         case .failure(let code):
@@ -3100,23 +3123,24 @@ public final class VoiceStickCoordinator {
         }
     }
 
-    /// L0 作用域闸 + L1 目标校验（方案 §6.2/§6.3）：返回删除计划或拒绝码；
-    /// 任一闸失败都绝不注入按键。检查顺序 = 方案 §6.2 编号顺序（记录→时间→应用→权限）。
+    /// L0 记录闸 + L1 目标校验（方案 §6.2/§6.3）：返回删除计划或拒绝码；
+    /// 任一闸失败都绝不注入按键。检查顺序 = 方案 §6.2 编号顺序（记录→应用→权限）。
+    /// 2026-12-10「删除不要时限」：scopeSeconds 不再参与（字段可验证即删，注入时长
+    /// 不构成拒绝理由）；不可验证时由默认关闭的盲删窗决定（读不到字段一律拒绝）。
     private func evaluateVoiceEditCommand(
-        _ command: VoiceEditCommand, settings: VoiceEditSettings
+        _ command: VoiceEditCommand, settings: VoiceEditSettings,
+        fieldState: FocusedFieldState?
     ) -> VoiceEditPlanResult {
         guard let record = lastInjection, !record.remainingText.isEmpty else {
             return .failure(.noInjection)
         }
         let elapsed = Date().timeIntervalSince(record.injectedAt)
-        guard elapsed <= TimeInterval(settings.scopeSeconds) else { return .failure(.scopeExpired) }
         guard let recordedApp = record.appID, frontmostAppBundleID?() == recordedApp else {
             return .failure(.appChanged)
         }
         // 辅助功能权限与 CGEvent 注入同源：权限被收回后注入会被静默丢弃。
         guard isProcessTrusted?() ?? false else { return .failure(.accessibilityDenied) }
-        // L1：可验证→必须通过；不可验证→由 verify_mode + unverified 窗口决定（§6.5）。
-        let fieldState = readFocusedFieldStateForVoiceEdit()
+        // L1：可验证→必须通过；不可验证→由 verify_mode + 盲删窗（默认关）决定（§6.5）。
         return VoiceEditPlanner.plan(
             remainingText: record.remainingText,
             pressedEnter: record.pressedEnter,
@@ -3126,9 +3150,38 @@ public final class VoiceStickCoordinator {
             selectionLength: fieldState?.selectionLength,
             maxChars: settings.maxChars,
             verifyMode: settings.verifyMode,
-            unverifiedWindowOpen: elapsed <= TimeInterval(settings.unverifiedSeconds),
+            unverifiedWindowOpen: VoiceEditPlanner.unverifiedWindowOpen(
+                seconds: settings.unverifiedSeconds, elapsed: elapsed),
             fieldScopeEnabled: settings.fieldScope
         )
+    }
+
+    /// 命令轮统一收尾（方案 §8.1）：命令轮不新增状态；toast 必须在本调用之后，
+    /// 避免被 hideOverlay 吞掉。
+    private func finishVoiceEditCommandRound() {
+        finishRecognitionCycle()
+        statusController.hideOverlay()
+        statusController.setStatus("Ready")
+        sendUIStateForActiveDevice("ready")
+        mainInputState = .ready
+    }
+
+    /// 选区删除收尾：退格已发出 → 决定注入记录去留（记录文本仍在框内 → 保留，后续
+    ///「删除最后 N 字」照常可用；否则作废——动过任意选区后旧锚点不再可信，宁可诚实
+    /// 提示「没有可删除的语音输入」也绝不拿失效锚点盲删）→ toast。
+    private func finalizeVoiceEditSelectionDelete(generation: Int) {
+        if generation == voiceEditGeneration, let record = lastInjection {
+            let state = readFocusedFieldStateForVoiceEdit()
+            let stillPresent = state?.text.contains(record.remainingText) ?? false
+            if !stillPresent {
+                lastInjection = nil
+                voiceEditGeneration += 1
+                NSLog("voice_edit selection: injection record invalidated")
+            }
+        }
+        statusController.showTimedMessage(
+            voiceEditText("voiceEditDeletedSelection"), duration: 2.0,
+            deviceID: activeDeviceID)
     }
 
     // ---- 批次 1 交付 D：可观测性（fail_stage 日志）+ Electron AX 三级回退 ----

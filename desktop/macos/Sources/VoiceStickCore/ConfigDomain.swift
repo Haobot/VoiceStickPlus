@@ -192,12 +192,15 @@ public struct VoiceEditSettings: Equatable {
     public var defaultChars = 1
     /// 单条指令允许删除的最大字数；显式数量超限按普通文本上屏。
     public var maxChars = 20
-    /// L0 作用域时间窗（秒）：只允许删除最近 N 秒内的语音注入。
+    /// L0 作用域时间窗（秒）。**语音删除路径已不再使用**（2026-12-10「删除不要时限」：
+    /// 字段可验证即删，不看注入时长）；仅供 targeted 批次 1 域与撤销的时间窗。
     public var scopeSeconds = 120
     /// L1 校验模式（决策点 D8：默认 auto，本机 spike 覆盖良好后可调 strict）。
     public var verifyMode: VoiceEditVerifyMode = .auto
-    /// auto 模式下不可验证时的允许窗口（秒）：短窗 + 前台应用一致才允许盲删。
-    public var unverifiedSeconds = 8
+    /// auto 模式下不可验证时的允许盲删窗口（秒）。2026-12-10 起默认 0 = **禁止盲删**
+    ///（读不到字段一律拒绝，绝不盲退格）；加载时历史默认 8 迁移为 0。>0 为显式
+    /// 开启的兼容逃生舱。
+    public var unverifiedSeconds = 0
     /// 批次 2（整框搜索域）：true（默认）= 无位置限定的「把X改成Y/删除X」在最近
     /// 一次语音输入中唯一命中时优先改它，否则扩展到整个输入框；显式「刚才的」
     /// 在最近输入不可定位时退回整框。false = 完全回到批次 1 行为（只在最近一次
@@ -223,10 +226,10 @@ public struct VoiceEditSettings: Equatable {
     public static let `default` = VoiceEditSettings()
 
     /// 加载钳位范围（方案 §9.1）：与 Windows app_config.h 的 kVoiceEdit*Min/Max 完全
-    /// 一致（max_chars 1..50），加载时按区间钳位（不是回落默认），保证同一份
-    /// config.toml 跨端行为一致。
+    /// 一致（max_chars 1..1000，2026-12-10「不限字数」），加载时按区间钳位（不是
+    /// 回落默认），保证同一份 config.toml 跨端行为一致。
     public static let defaultCharsRange = 1...10
-    public static let maxCharsRange = 1...50
+    public static let maxCharsRange = 1...1000
     public static let scopeSecondsRange = 10...600
     public static let unverifiedSecondsRange = 0...30
     public static let localAlignTimeoutRange = 500...10000
@@ -727,8 +730,12 @@ public struct KeySpec: Equatable {
             settings.verifyMode = VoiceEditVerifyMode.parse(value)
         }
         if let value = file.unverified_seconds {
-            settings.unverifiedSeconds = clampVoiceEditValue(
+            let clamped = clampVoiceEditValue(
                 value, range: VoiceEditSettings.unverifiedSecondsRange)
+            // 2026-12-10 策略迁移：历史默认 8 秒盲删窗随「删除不要时限 / 读不到字段
+            // 一律拒绝」关闭。旧配置里显式写着 8（保存会全量落盘，分不清「用户主动
+            // 设的 8」与「旧默认」）统一按未配置处理迁到 0；要恢复盲删用 1..7 / 9..30。
+            settings.unverifiedSeconds = clamped == 8 ? 0 : clamped
         }
         if let value = file.field_scope { settings.fieldScope = value }
         if let value = file.local_align_enabled { settings.localAlignEnabled = value }

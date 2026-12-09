@@ -824,6 +824,35 @@ void TestVoiceEditVerifyModeNames() {
     assert(VoiceEditVerifyModeName(VoiceEditVerifyMode::kOff) == "off");
 }
 
+// 2026-12-10「删除不要时限 / 鼠标选中的内容可以删除 / 不限字数」：
+// 选区删除资格与 auto 盲删窗判定（双端同判定，macOS 同名用例钉同一组向量）。
+void TestVoiceEditSelectionDeleteAndWindow() {
+    // 选区删除资格 = 字段可读 + 选区非空 + 非密码框 + 非只读控件。
+    auto field = VerifiedField("手打的这一段", true, /*collapsed=*/false);
+    assert(VoiceEditSelectionDeleteEligible(field));
+    field.selection_collapsed = true;   // 无选区 → 回落注入文本删除路径
+    assert(!VoiceEditSelectionDeleteEligible(field));
+    field.selection_collapsed = false;
+    field.read_only = true;             // 只读控件上的退格可能触发导航等意外 → 不删
+    assert(!VoiceEditSelectionDeleteEligible(field));
+    field.read_only = false;
+    field.is_password = true;           // 密码框纵深防御
+    assert(!VoiceEditSelectionDeleteEligible(field));
+    field.is_password = false;
+    field.readable = false;             // 读不到字段 → 不删（绝不盲删）
+    assert(!VoiceEditSelectionDeleteEligible(field));
+    assert(!VoiceEditSelectionDeleteEligible(VoiceEditFieldState{}));
+
+    // 盲删窗：0/负数 = 关闭（2026-12-10 起默认 0，含刚注入的 elapsed=0）；
+    // >0 才按注入后秒数开窗（旧 8s 行为作为显式配置的逃生舱保留）。
+    assert(!VoiceEditUnverifiedWindowOpen(0, 0));
+    assert(!VoiceEditUnverifiedWindowOpen(0, 3));
+    assert(!VoiceEditUnverifiedWindowOpen(-1, 0));
+    assert(VoiceEditUnverifiedWindowOpen(8, 0));
+    assert(VoiceEditUnverifiedWindowOpen(8, 8));
+    assert(!VoiceEditUnverifiedWindowOpen(8, 9));
+}
+
 
 #ifdef _WIN32
 // ======================= Windows 集成：配置持久化 + 协调器接线 =======================
@@ -832,7 +861,9 @@ void TestVoiceEditVerifyModeNames() {
 
 void TestVoiceEditConfigDefaultsAndPersistence() {
     // 产品默认值（已确认）：功能默认开启；单独“删除”删 1 字；verify_mode=auto；
-    // 不可读仅 8s 内允许。WriteTo 白名单必须含 [voice_edit]（否则重启回默认，
+    // 2026-12-10「删除不要时限」：不可验证一律拒绝（unverified_seconds 默认 0），
+    // 语音删除不再受 scope_seconds 限制（该字段仅供 targeted/撤销）。
+    // WriteTo 白名单必须含 [voice_edit]（否则重启回默认，
     // 参考 xiaomi_gateway_repeat_interval_ms 只 load 不 save 的既有坑）。
     const AppConfig defaults = AppConfig::Defaults();
     assert(defaults.voice_edit.enabled);
@@ -840,7 +871,7 @@ void TestVoiceEditConfigDefaultsAndPersistence() {
     assert(defaults.voice_edit.max_chars == 20);
     assert(defaults.voice_edit.scope_seconds == 120);
     assert(defaults.voice_edit.verify_mode == VoiceEditVerifyMode::kAuto);
-    assert(defaults.voice_edit.unverified_seconds == 8);
+    assert(defaults.voice_edit.unverified_seconds == 0);
     // 新默认：始终整框检索（不再优先最近注入域，无 scope_seconds 时间窗）。
     assert(defaults.voice_edit.domain_mode == VoiceEditDomainMode::kWholeField);
 
@@ -866,6 +897,26 @@ void TestVoiceEditConfigDefaultsAndPersistence() {
     assert(loaded.voice_edit.verify_mode == VoiceEditVerifyMode::kAuto);
     assert(loaded.voice_edit.unverified_seconds == 30);
     assert(loaded.voice_edit.domain_mode == VoiceEditDomainMode::kWholeField);
+
+    // 2026-12-10 策略迁移：旧配置里的历史默认 8 秒盲删窗统一迁到 0（读不到字段
+    // 一律拒绝）；1..7 / 9..30 作为显式逃生舱原样保留。
+    {
+        const auto migrated =
+            std::filesystem::temp_directory_path() / "voicestick_voice_edit_migrate.toml";
+        std::filesystem::remove(migrated);
+        {
+            std::ofstream out(migrated);
+            out << "[voice_edit]\n";
+            out << "unverified_seconds = 8\n";
+        }
+        assert(AppConfig::Load(migrated).voice_edit.unverified_seconds == 0);
+        std::ofstream out(migrated, std::ios::trunc);
+        out << "[voice_edit]\n";
+        out << "unverified_seconds = 15\n";
+        out.close();
+        assert(AppConfig::Load(migrated).voice_edit.unverified_seconds == 15);
+        std::filesystem::remove(migrated);
+    }
 
     // Save → Load 往返（WriteTo 白名单覆盖全部 6 个字段）。
     AppConfig config = AppConfig::Defaults();
@@ -1139,6 +1190,76 @@ void TestVoiceEditCoordinatorUnverifiedWindowExecutes() {
     assert(harness.RunCommand("删掉最后两个字", 62));
     assert(harness.input().sent_key_combos.size() == 2);  // 无 auto_enter：2 字
     assert(harness.input().pasted_text == "你好世界");
+}
+
+// 2026-12-10 选区删除：手打文本 + 鼠标选中 → 说“删除”→ 一次退格删掉整段选区，
+// 不要求注入记录、不受任何时间窗限制（旧版在此直接 no_injection 拒绝）。
+void TestVoiceEditCoordinatorSelectionDeleteWithoutRecord() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceEditHarness harness(config);
+    harness.focus().state = VerifiedField("手打的这一段", true, /*collapsed=*/false);
+    assert(harness.RunCommand("删除", 101));
+    assert(harness.input().sent_key_combos.size() == 1);
+    assert(harness.input().sent_key_combos.back() == "Backspace");
+    assert(harness.input().pasted_text.empty());  // 命令轮绝不写正文
+    assert(harness.ui().statuses.back() == "Ready");
+    assert(HasUiState(harness.ble(), "ready", "5A74"));
+    assert(harness.ui().timed_messages.back() ==
+           WithToastDuration(Tr(StringId::kVoiceEditDeletedSelection, harness.language())));
+}
+
+// 选区删除后注入记录去留：记录文本仍在框内 → 保留（后续按记录删除照常）；
+// 已不在框内 → 作废（此后提示「没有可删除的语音输入」，绝不拿失效锚点盲删）。
+void TestVoiceEditCoordinatorSelectionDeleteRecordLifecycle() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceEditHarness harness(config);
+    harness.focus().state = VerifiedField("你好世界");
+    assert(harness.PasteText("你好世界", 111));  // 有注入记录
+
+    // (a) 选中的是一段手打文本，注入文本仍在框内 → 记录保留。
+    harness.focus().state = VerifiedField("你好世界手打的一段", true, /*collapsed=*/false);
+    assert(harness.RunCommand("删除", 112));
+    assert(harness.input().sent_key_combos.size() == 1);
+    harness.focus().state = VerifiedField("你好世界");
+    assert(harness.RunCommand("删除", 113));  // 记录仍在 → 按记录删 1 字
+    assert(harness.input().sent_key_combos.size() == 2);
+
+    // (b) 选中并删掉了注入文本本身 → 记录作废 → 后续删除零注入 + no_injection。
+    harness.focus().state = VerifiedField("别的内容", true, /*collapsed=*/false);
+    assert(harness.RunCommand("删除", 114));
+    assert(harness.input().sent_key_combos.size() == 3);
+    harness.focus().state = VerifiedField("别的内容");
+    const std::size_t toasts_before = harness.ui().timed_messages.size();
+    assert(harness.RunCommand("删除", 115));
+    assert(harness.input().sent_key_combos.size() == 3);  // 零退格
+    assert(harness.ui().timed_messages.size() == toasts_before + 1);
+    assert(harness.ui().timed_messages.back() ==
+           WithToastDuration(Tr(StringId::kVoiceEditNoTarget, harness.language())));
+}
+
+// 2026-12-10「不要时限」的另一半：默认 unverified_seconds=0 → auto 读不到字段
+// 一律拒绝（不盲删），提示用「无法校验」文案而非「超时」。
+void TestVoiceEditCoordinatorUnreadableRejectsByDefault() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    assert(config.voice_edit.unverified_seconds == 0);
+    VoiceEditHarness harness(config);
+    harness.focus().state = VoiceEditFieldState{};  // 不可验证
+    assert(harness.PasteText("你好世界", 121));
+    const std::size_t toasts_before = harness.ui().timed_messages.size();
+    harness.RecordAndStop(122);
+    harness.asr().on_final("删除");
+    assert(harness.PumpUntil([&] {
+        return harness.ui().timed_messages.size() > toasts_before;
+    }));
+    assert(harness.ui().timed_messages.back() ==
+           WithToastDuration(Tr(StringId::kVoiceEditUnreadable, harness.language())));
+    assert(harness.input().sent_key_combos.empty());
 }
 
 // verify_mode=strict 且 UIA 不可读：一律拒绝（无任何注入）。
@@ -2972,6 +3093,7 @@ void RunVoiceEditTests() {
     TestVoiceEditPlannerVerified();
     TestVoiceEditPlannerUnverified();
     TestVoiceEditVerifyModeNames();
+    TestVoiceEditSelectionDeleteAndWindow();
     TestVoiceEditAnchorLocator();
     TestVoiceEditAnchorPlanner();
     TestTargetedAnchorPlanner();
@@ -2993,6 +3115,9 @@ void RunVoiceEditTests() {
     TestVoiceEditCoordinatorRejectsChangedWindow();
     TestVoiceEditCoordinatorRejectsElevatedForeground();
     TestVoiceEditCoordinatorUnverifiedWindowExecutes();
+    TestVoiceEditCoordinatorSelectionDeleteWithoutRecord();
+    TestVoiceEditCoordinatorSelectionDeleteRecordLifecycle();
+    TestVoiceEditCoordinatorUnreadableRejectsByDefault();
     TestVoiceEditCoordinatorStrictRejectsUnreadable();
     TestVoiceEditCoordinatorDisabledPastesNormally();
     TestVoiceEditCoordinatorElevatedForegroundSkipsPaste();

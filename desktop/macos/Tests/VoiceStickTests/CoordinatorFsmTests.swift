@@ -510,8 +510,12 @@ func runVoiceEditCoordinatorTests() {
     checkEqual(h.sink.timedMessages.last, "voiceEditVerifyUnavailable",
                "voiceEdit: 不可验证 toast key")
 
-    // auto + 不可验证 + 8s 窗口内 → unverified 盲删（1 字 + 换行 = 2 次退格）。
+    // auto + 不可验证 + 显式开窗（unverified_seconds=8，2026-12-10 起默认 0，
+    // 8 是兼容逃生舱）→ 盲删（1 字 + 换行 = 2 次退格）。
     h = makeVoiceEditHarness()
+    var escapeHatchConfig = AppConfig.defaults
+    escapeHatchConfig.voiceEdit.unverifiedSeconds = 8
+    h.coordinator.updateConfig(escapeHatchConfig)
     h.asr.onFinal?("你好世界")
     pumpMainRunLoop(0.1)
     h.field.state = nil
@@ -567,15 +571,47 @@ func runVoiceEditCoordinatorTests() {
     checkEqual(h.sink.timedMessages.last, "voiceEditCaretMoveFailed",
                "voiceEdit: 光标移动失败 toast key")
 
-    // 选区非空 → selection_present（零容错：选区先拒绝，不进定位器）。
+    // 选区非空 → 选区删除（2026-12-10「鼠标选中的内容可以删除」：不再拒绝，
+    // 一次退格删掉整段选区，长度任意 = 不限字数）。
     h = makeVoiceEditHarness()
     h.asr.onFinal?("你好世界")
     pumpMainRunLoop(0.1)
     h.field.state = FocusedFieldState(text: "你好世界", caretUTF16: 0, selectionLength: 4)
+    h.input.sentKeyCombos.removeAll()
     h.asr.onFinal?("删除")
-    pumpMainRunLoop(0.2)
-    checkEqual(h.sink.timedMessages.last, "voiceEditSelectionPresent",
-               "voiceEdit: 选区存在 toast key")
+    pumpMainRunLoop(0.3)
+    checkEqual(h.input.sentKeyCombos, voiceEditBackspaces(1),
+               "voiceEdit: 选区删除一次退格")
+    checkEqual(h.sink.timedMessages.last, "voiceEditDeletedSelection",
+               "voiceEdit: 选区删除 toast key")
+
+    // 手打文本 + 鼠标选中（无任何注入记录）→ 照样能删（旧版 no_injection 拒绝）。
+    h = makeVoiceEditHarness()
+    h.field.state = FocusedFieldState(
+        text: "这是我手打的一段话", caretUTF16: 10, selectionLength: 10)
+    h.asr.onFinal?("删除")
+    pumpMainRunLoop(0.3)
+    checkEqual(h.input.sentKeyCombos, voiceEditBackspaces(1),
+               "voiceEdit: 无注入记录的选区删除一次退格")
+    checkEqual(h.input.pastedTexts.count, 0, "voiceEdit: 选区删除命令轮不粘贴")
+    checkEqual(h.sink.timedMessages.last, "voiceEditDeletedSelection",
+               "voiceEdit: 无记录选区删除 toast key")
+
+    // 「删除不要时限」：scopeSeconds=0（加载钳位下限 10 都不允许的白盒值）且注入
+    // 已过 1 秒——若旧 L0 时间闸还在，elapsed > scope 必拒；现在只要字段可验证就删。
+    h = makeVoiceEditHarness()
+    var noScopeConfig = AppConfig.defaults
+    noScopeConfig.voiceEdit.scopeSeconds = 0
+    h.coordinator.updateConfig(noScopeConfig)
+    h.asr.onFinal?("你好世界")
+    pumpMainRunLoop(0.1)
+    h.field.state = FocusedFieldState(text: "你好世界", caretUTF16: 4, selectionLength: 0)
+    pumpMainRunLoop(1.1)
+    h.input.sentKeyCombos.removeAll()
+    h.asr.onFinal?("删除")
+    pumpMainRunLoop(0.3)
+    checkEqual(h.input.sentKeyCombos, voiceEditBackspaces(1),
+               "voiceEdit: 无时限——scopeSeconds=0 仍可验证删除")
 
     // 字幕模式不拦截：命令按普通文本走字幕链路（不粘贴、不注入退格）。
     h = makeVoiceEditHarness()

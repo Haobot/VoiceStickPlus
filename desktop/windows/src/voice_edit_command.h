@@ -96,6 +96,9 @@ struct VoiceEditFieldState {
     bool is_password = false;
     // GetSelection 恰好返回 1 个选区且首尾折叠（CompareEndpoints==0）才为 true。
     bool selection_collapsed = true;
+    // 控件只读（UIA ValuePattern::IsReadOnly；读不到按 false 处理）。只读控件上的
+    // 选区不允许退格删除（浏览器/文档类只读区按退格可能触发导航等意外行为）。
+    bool read_only = false;
     // 该折叠选区末端 == 文档 range 末端（CompareEndpoints，非字符偏移）。
     bool caret_at_end = false;
     // 字段尾部文本（UTF-8，约最后 512 个 UTF-16 码元）；仅用于尾部后缀匹配。
@@ -190,6 +193,19 @@ VoiceEditPlan PlanVoiceEdit(std::string_view remaining_text, bool pressed_enter,
 
 // 批次 2（交付 E）：上下文撤销短语白名单（撤销/撤回/撤销刚才的/撤回刚才的）。
 bool IsVoiceEditUndoPhrase(std::string_view text);
+
+// ======================== 选区删除与时间窗（2026-12-10「删除不要时限」） ========================
+// 需求：① 鼠标选中的内容可以直接删（任意长度，一次退格即删完 = 不限字数）；
+//       ② 删除不再受 scope_seconds / unverified_seconds 时间窗限制；
+//       ③ 字段读不到时一律拒绝（绝不盲退格）。
+
+// 选区删除资格：字段可读 + 选区非空 + 非密码框 + 非只读控件。全部满足才由
+// 协调器走「删选区」分支（纯逻辑，双端同判定，单测钉死）。
+bool VoiceEditSelectionDeleteEligible(const VoiceEditFieldState& field);
+
+// auto 模式盲删窗是否开着：unverified_seconds <= 0 = 关闭（2026-12-10 起默认 0，
+// 即不可验证一律拒绝）；>0 时仅在注入后 unverified_seconds 秒内放行。
+bool VoiceEditUnverifiedWindowOpen(int unverified_seconds, long long elapsed_seconds);
 
 // ======================== 光标结构化删除（Doc/Plan/voice-edit-structural-delete.md） ========================
 // 「删掉这句话/这一段/这一行」：按光标位置找句子/段落/行边界删除，与语音输入
