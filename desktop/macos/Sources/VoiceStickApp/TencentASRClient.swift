@@ -566,8 +566,7 @@ enum ASRClientFactory {
             return LocalAsrClient(
                 model: config.localAsr.model,
                 modelsDir: config.localAsr.resolvedModelsDir(
-                    configDirectory: AppConfig.configDirectory),
-                language: config.localAsr.resolvedLanguage())
+                    configDirectory: AppConfig.configDirectory))
         }
         switch config.asrProvider {
         case .tencent:

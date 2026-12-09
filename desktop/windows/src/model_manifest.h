@@ -20,9 +20,8 @@ enum class ModelKind { kAsr, kRefine };
 // 本地离线 ASR 模型族（[local_asr].model）。
 //
 // - kSenseVoice：SenseVoice-Small int8（多语种自动识别，语言参数忽略）。
-// - kCohereTranscribe：Cohere Transcribe 14-lang int8（sherpa-onnx 官方导出，
-//   cohere-transcribe-03-2026）；解码必须显式指定一种语言（14 选一，无 auto），
-//   否则上游解码恒为空。
+// - kCohereTranscribe：Cohere Transcribe 2.0 Nano int4（社区 sherpa 导出
+//   choppli/choppli-cohere-transcribe-2-nano-sherpa）；多语种自动识别，无需语言参数。
 //
 // 模型族 ↔ 安装目录名 ↔ 清单条目三处同源（本枚举 + 条目 + macOS
 // ModelManifest.swift / scripts/pack_local_models.py）。
@@ -34,10 +33,6 @@ std::string LocalAsrModelDirName(LocalAsrModel model);
 std::string LocalAsrModelConfigName(LocalAsrModel model);
 // 解析配置字符串；未知/空回退默认（旧配置无 model 键时向 SenseVoice 兼容）。
 LocalAsrModel LocalAsrModelFromConfig(const std::string& raw);
-// 是否必须显式指定识别语言（Cohere 14 选一、无 auto；SenseVoice 恒 auto）。
-bool LocalAsrModelRequiresLanguage(LocalAsrModel model);
-// Cohere Transcribe 支持的 14 种语言（上游 sherpa-onnx 权威列表，顺序一致）。
-const std::vector<std::string>& CohereTranscribeLanguages();
 
 // 单个模型文件的分发描述。
 struct ModelFileSpec {
@@ -67,9 +62,10 @@ struct ModelEntrySpec {
 // 逐字节一致（哈希校验兜底，不一致仅表现为该源失败回退）。
 const std::vector<ModelEntrySpec>& BundledModelEntries();
 
-// Cohere Transcribe ASR 条目（encoder + external-data 权重 .data + decoder +
-// tokens 四件；与 SenseVoice 条目二选一）。内置清单不含此条目（BundledModelEntries
-// 恒为 SenseVoice + 精修两个），下载向导按所选模型族经 ModelEntriesForLocalAsr 取用。
+// Cohere Transcribe 2.0 Nano ASR 条目（encoder + external-data 权重 .data +
+// decoder + external-data 权重 .data + tokens 五件；与 SenseVoice 条目二选一）。
+// 内置清单不含此条目（BundledModelEntries 恒为 SenseVoice + 精修两个），下载向导
+// 按所选模型族经 ModelEntriesForLocalAsr 取用。
 const ModelEntrySpec& CohereTranscribeModelEntry();
 
 // 按所选模型族组装的清单条目：该模型族的 ASR 条目 + 精修条目，顺序即展示序。

@@ -1767,31 +1767,18 @@ void Win32App::SyncLocalMicRuntime() {
         const std::string models_dir = ResolveLocalMicModelsDir(
             config_.local_asr.models_dir,
             std::filesystem::path(CurrentExecutableDir()).string());
-        // 模型族 + 识别语言（仅 Cohere 生效）参与幂等键：任一变化都重建运行件
-        //（换模型族/换语言必须重建 recognizer，复用旧引擎会继续按旧配置解码）。
+        // 模型族参与幂等键：切换模型族必须重建运行件（换模型族要重建 recognizer，
+        // 复用旧引擎会继续按旧配置解码；两模型均自动识别语言，无语言键）。
         const LocalAsrModel model = LocalAsrModelFromConfig(config_.local_asr.model);
-        // 识别语言：镜像 macOS LocalAsrSettings.resolvedLanguage——Cohere 必须显式
-        // 指定且为 14 语言之一（手改配置非法/空时回退 zh，避免空语言解码恒为空）；
-        // SenseVoice 恒 auto（引擎忽略，传空串）。
-        std::string language;
-        if (LocalAsrModelRequiresLanguage(model)) {
-            const std::string raw = config_.local_asr.language;
-            const auto& langs = CohereTranscribeLanguages();
-            language = std::find(langs.begin(), langs.end(), raw) != langs.end()
-                           ? raw
-                           : std::string("zh");
-        }
-        const std::string runtime_key = models_dir + "|" +
-                                        LocalAsrModelConfigName(model) + "|" + language;
+        const std::string runtime_key =
+            models_dir + "|" + LocalAsrModelConfigName(model);
         if (runtime_key != local_mic_models_dir_applied_) {
             coordinator_->SetLocalMicRuntime(
                 std::make_unique<WasapiMicCapture>(),
-                std::make_unique<LocalAsrClient>(models_dir, 2, nullptr, model,
-                                                 language));
+                std::make_unique<LocalAsrClient>(models_dir, 2, nullptr, model));
             local_mic_models_dir_applied_ = runtime_key;
             LogLine("Local mic runtime ready, models: " + models_dir +
-                    " model: " + LocalAsrModelConfigName(model) +
-                    (language.empty() ? std::string() : " language: " + language));
+                    " model: " + LocalAsrModelConfigName(model));
         }
     } else if (wechat_click_hold) {
         // 仅方案 A：注入采集器不建本地 ASR（WeType 识别，不占模型内存）。

@@ -199,10 +199,9 @@ private:
     // 本地语音识别（原「本机麦克风」区合并进「语音识别」，见
     // Doc/Plan/asr-settings-local-provider-merge.md）：模型目录 + 有效性回显，
     // 选中提供方下拉框「本地语音识别」时显示；按住说话热键移托管盘菜单。
-    // 识别模型族 + 识别语言（[local_asr].model/language）：SenseVoice（多语种自动）
-    // 或 Cohere Transcribe（14 选一，必须指定语言）；语言下拉仅 Cohere 可见。
+    // 识别模型族（[local_asr].model）：SenseVoice 或 Cohere Transcribe 2.0 Nano
+    //（均多语种自动识别）。
     HWND local_model_combo_ = nullptr;
-    HWND local_language_combo_ = nullptr;
     HWND local_mic_models_dir_edit_ = nullptr;
     HWND local_mic_models_dir_browse_button_ = nullptr;
     // 模型目录有效性回显（✓ 就绪 / ✗ 缺文件），与 Resolve+Validate 同口径。
@@ -292,9 +291,8 @@ private:
     static constexpr UINT kIdHotwordActivity = 2058;
     static constexpr UINT kIdHotwordTrayRefresh = 2059;
     static constexpr UINT kIdHotwordTrayEdit = 2060;
-    // 识别模型族 + 识别语言下拉（本地语音识别区，选中「本地语音识别」时可见）。
+    // 识别模型族下拉（本地语音识别区，选中「本地语音识别」时可见）。
     static constexpr UINT kIdLocalModelCombo = 2061;
-    static constexpr UINT kIdLocalLanguageCombo = 2062;
 };
 
 } // namespace voicestick

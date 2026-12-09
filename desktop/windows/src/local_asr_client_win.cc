@@ -39,10 +39,13 @@ std::vector<float> Pcm16ToFloat(const std::vector<std::int16_t>& pcm) {
 // 支持两种模型族（与 macOS SherpaOfflineAsrEngine 同构）：
 // - kSenseVoice：model.int8.onnx + tokens.txt；language 恒 auto（忽略入参）、
 //   use_itn=1、feat 16kHz/80 维。
-// - kCohereTranscribe：encoder.int8.onnx(+.data) + decoder.int8.onnx +
-//   tokens.txt；必须显式指定 language（上游 14 选一、无 auto，否则解码恒为空）；
-//   use_punct/use_itn=1、feat 16kHz/128 维。
+// - kCohereTranscribe：encoder.onnx(+.data) + decoder.onnx(+.data) + tokens.txt；
+//   多语种自动识别，但上游仍强制要求一个合法 language 占位值（留空/非法会
+//   建会话失败），故引擎内部固定 kCoherePlaceholderLanguage；use_punct/use_itn=1、
+//   feat 16kHz/128 维。
 // 共同点：decoding_method=greedy_search（cohere 上游只支持 greedy）。
+constexpr char kCoherePlaceholderLanguage[] = "zh";
+
 class SherpaOfflineAsrEngine : public SenseVoiceEngine {
  public:
     ~SherpaOfflineAsrEngine() override {
@@ -51,8 +54,7 @@ class SherpaOfflineAsrEngine : public SenseVoiceEngine {
 
     // 构建 recognizer；失败返回 nullptr（调用方如实报错，不静默降级）。
     static std::unique_ptr<SherpaOfflineAsrEngine> Create(
-        const std::string& models_dir, LocalAsrModel model,
-        const std::string& language, int num_threads) {
+        const std::string& models_dir, LocalAsrModel model, int num_threads) {
         namespace fs = std::filesystem;
         const fs::path tokens = fs::path(models_dir) / "tokens.txt";
         // config 里的 const char* 必须指向稳定内存（CreateRecognizer 读取前临时
@@ -64,12 +66,13 @@ class SherpaOfflineAsrEngine : public SenseVoiceEngine {
         SherpaOnnxOfflineRecognizerConfig config = {};
         if (model == LocalAsrModel::kCohereTranscribe) {
             const std::string encoder_path =
-                (fs::path(models_dir) / "encoder.int8.onnx").string();
+                (fs::path(models_dir) / "encoder.onnx").string();
             const std::string decoder_path =
-                (fs::path(models_dir) / "decoder.int8.onnx").string();
+                (fs::path(models_dir) / "decoder.onnx").string();
             config.model_config.cohere_transcribe.encoder = encoder_path.c_str();
             config.model_config.cohere_transcribe.decoder = decoder_path.c_str();
-            config.model_config.cohere_transcribe.language = language.c_str();
+            config.model_config.cohere_transcribe.language =
+                kCoherePlaceholderLanguage;
             config.model_config.cohere_transcribe.use_punct = 1;
             config.model_config.cohere_transcribe.use_itn = 1;
             config.model_config.tokens = tokens_path.c_str();
@@ -125,7 +128,6 @@ struct LocalAsrClient::Impl {
     std::string models_dir;
     int num_threads = 2;
     LocalAsrModel model = LocalAsrModel::kSenseVoice;
-    std::string language;
 
     std::string last_start_error;
     // 实际使用的推理引擎：生产 = SherpaOfflineAsrEngine（跨会话复用），
@@ -301,13 +303,12 @@ struct LocalAsrClient::Impl {
 
 LocalAsrClient::LocalAsrClient(std::string models_dir, int num_threads,
                                std::unique_ptr<SenseVoiceEngine> engine_override,
-                               LocalAsrModel model, std::string language)
+                               LocalAsrModel model)
     : impl_(std::make_unique<Impl>()) {
     impl_->models_dir = std::move(models_dir);
     impl_->num_threads = num_threads;
     impl_->engine = std::move(engine_override);
     impl_->model = model;
-    impl_->language = std::move(language);
     impl_->client = this;
 }
 
@@ -322,11 +323,12 @@ std::optional<std::string> ValidateLocalAsrModelsDir(const std::string& models_d
         return fs::exists(fs::path(models_dir) / name);
     };
     if (model == LocalAsrModel::kCohereTranscribe) {
-        if (!exists("encoder.int8.onnx") || !exists("encoder.int8.onnx.data") ||
-            !exists("decoder.int8.onnx") || !exists("tokens.txt")) {
+        if (!exists("encoder.onnx") || !exists("encoder.onnx.data") ||
+            !exists("decoder.onnx") || !exists("decoder.onnx.data") ||
+            !exists("tokens.txt")) {
             return "本地识别模型未就位: " + models_dir +
-                   "（需 Cohere Transcribe encoder.int8.onnx、encoder.int8.onnx.data、"
-                   "decoder.int8.onnx 与 tokens.txt）";
+                   "（需 Cohere Transcribe encoder.onnx、encoder.onnx.data、"
+                   "decoder.onnx、decoder.onnx.data 与 tokens.txt）";
         }
     } else if (!exists("model.int8.onnx") || !exists("tokens.txt")) {
         return "本地识别模型未就位: " + models_dir +
@@ -381,7 +383,7 @@ bool LocalAsrClient::Start(AsrSessionOptions /*options*/) {
             return false;
         }
         impl_->engine = SherpaOfflineAsrEngine::Create(
-            impl_->models_dir, impl_->model, impl_->language, impl_->num_threads);
+            impl_->models_dir, impl_->model, impl_->num_threads);
         if (!impl_->engine) {
             impl_->last_start_error = "本地识别引擎初始化失败（模型损坏或不受支持）";
             return false;

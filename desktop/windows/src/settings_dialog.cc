@@ -505,13 +505,9 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
             return TRUE;
         case kIdLocalModelCombo:
             if (HIWORD(w_param) == CBN_SELCHANGE) {
-                // 模型族切换：语言行显隐（仅 Cohere 需要）+ 状态回显口径变化。
-                Relayout();
+                // 模型族切换：状态回显口径变化（两模型均自动识别语言）。
                 UpdateLocalMicModelsStatus();
             }
-            return TRUE;
-        case kIdLocalLanguageCombo:
-            // 识别语言切换不影响文件校验，仅记录保存时读取。
             return TRUE;
         case kIdApiKeyEdit:
             if (HIWORD(w_param) == EN_CHANGE) UpdateProviderVisibility();
@@ -1034,7 +1030,7 @@ void SettingsDialog::BuildControls() {
     }
     {
         // 识别模型族（[local_asr].model）：SenseVoice（多语种自动）或 Cohere
-        // Transcribe（14 选一，必须显式指定语言）；选中「本地语音识别」时显示。
+        // Transcribe 2.0 Nano（多语种自动）；选中「本地语音识别」时显示。
         HWND model_label = remember_label(CreateLabel(
             hwnd_, label_text(StringId::kSettingsLocalMicModel).c_str(),
             0, 0, label_w, Dp(20), instance_));
@@ -1050,26 +1046,6 @@ void SettingsDialog::BuildControls() {
             {model_label, Dp(10), Dp(3), label_w, Dp(20)},
             {local_model_combo_, ctrl_x, 0, ctrl_w, Dp(200)},
         }, [this]() { return ProviderComboLocalSelected(); });
-    }
-    {
-        // 识别语言（[local_asr].language）：Cohere 必须显式指定（无 auto），下拉显示
-        // 上游 14 个语言 ISO 码；SenseVoice 恒自动，整行隐藏。
-        HWND lang_label = remember_label(CreateLabel(
-            hwnd_, label_text(StringId::kSettingsLocalMicLanguage).c_str(),
-            0, 0, label_w, Dp(20), instance_));
-        local_language_combo_ = remember(CreateCombo(hwnd_, 0, 0, ctrl_w, Dp(200),
-                                                     kIdLocalLanguageCombo, instance_));
-        for (const auto& code : CohereTranscribeLanguages()) {
-            SendMessageW(local_language_combo_, CB_ADDSTRING, 0,
-                         reinterpret_cast<LPARAM>(Utf16(code).c_str()));
-        }
-        add(row_h + Dp(10), {
-            {lang_label, Dp(10), Dp(3), label_w, Dp(20)},
-            {local_language_combo_, ctrl_x, 0, ctrl_w, Dp(200)},
-        }, [this]() {
-            return ProviderComboLocalSelected() &&
-                   LocalAsrModelRequiresLanguage(SelectedLocalModel());
-        });
     }
     {
         // 本地语音识别模型目录（原「本机麦克风」区并入）：仅提供方选中本地时显示，
@@ -1738,25 +1714,14 @@ void SettingsDialog::LoadConfigIntoControls() {
 
     // 本地语音识别：模型目录为空显示默认值提示（留空 = exe 目录下 models/）。
     SetWindowTextW(local_mic_models_dir_edit_, Utf16(config_.local_asr.models_dir).c_str());
-    // 识别模型族 + 识别语言（[local_asr].model/language）：下拉选中当前配置。模型
-    // 非法/未知回退 SenseVoice（索引 0）；语言越界回退首个（ar），由引擎侧保证合法。
+    // 识别模型族（[local_asr].model）：下拉选中当前配置。模型非法/未知回退
+    // SenseVoice（索引 0）。两模型均自动识别语言，无 language 键。
     SendMessageW(local_model_combo_, CB_SETCURSEL,
                  LocalAsrModelFromConfig(config_.local_asr.model) ==
                          LocalAsrModel::kCohereTranscribe
                      ? 1
                      : 0,
                  0);
-    {
-        const auto& langs = CohereTranscribeLanguages();
-        int lang_idx = 0;
-        for (std::size_t i = 0; i < langs.size(); ++i) {
-            if (langs[i] == config_.local_asr.language) {
-                lang_idx = static_cast<int>(i);
-                break;
-            }
-        }
-        SendMessageW(local_language_combo_, CB_SETCURSEL, lang_idx, 0);
-    }
     UpdateLocalMicModelsStatus();
     // 本地文本精修：勾选态 + 模型在位状态回显 + 当前生效提示词（空配置填
     // 内置 few-shot 默认，让用户看得见、改得动）。
@@ -1824,18 +1789,12 @@ void SettingsDialog::SaveSettings() {
     config_.local_asr.enabled = local_selected;
     // 按住说话热键不再由设置页编辑（移托管盘菜单「热键 → 按住说话热键」），保留原值。
     config_.local_asr.models_dir = Utf8(GetWindowText(local_mic_models_dir_edit_));
-    // 识别模型族 + 识别语言：下拉选中项写回配置（模型 0=SenseVoice / 1=Cohere；
-    // 语言下拉索引映射 CohereTranscribeLanguages 顺序）。
+    // 识别模型族：下拉选中项写回配置（模型 0=SenseVoice / 1=Cohere）。
     {
         int model_idx = static_cast<int>(SendMessageW(local_model_combo_, CB_GETCURSEL, 0, 0));
         config_.local_asr.model =
             LocalAsrModelConfigName(model_idx == 1 ? LocalAsrModel::kCohereTranscribe
                                                    : LocalAsrModel::kSenseVoice);
-        const auto& langs = CohereTranscribeLanguages();
-        int lang_idx = static_cast<int>(SendMessageW(local_language_combo_, CB_GETCURSEL, 0, 0));
-        if (lang_idx >= 0 && lang_idx < static_cast<int>(langs.size())) {
-            config_.local_asr.language = langs[static_cast<std::size_t>(lang_idx)];
-        }
     }
     config_.local_asr.refine_enabled =
         SendMessageW(local_refine_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -2290,7 +2249,7 @@ void SettingsDialog::UpdateLocalMicModelsStatus() {
     }();
     const std::string resolved = ResolveLocalMicModelsDir(configured, exe_dir);
     // 校验口径随所选模型族（SenseVoice 需 model.int8.onnx+tokens.txt；Cohere 需
-    // encoder/decoder.int8.onnx+tokens.txt）。
+    // encoder/decoder.onnx（各带 .data）+ tokens.txt）。
     const bool ready = !ValidateLocalAsrModelsDir(resolved, SelectedLocalModel()).has_value();
     SetWindowTextW(local_mic_models_status_label_,
                    TrW(ready ? StringId::kSettingsLocalMicModelsOk

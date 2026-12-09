@@ -3,9 +3,9 @@ import Foundation
 /// 本地离线 ASR 模型族（[local_asr].model）。
 ///
 /// - `senseVoice`：SenseVoice-Small int8（多语种自动识别，语言参数忽略）。
-/// - `cohereTranscribe`：Cohere Transcribe 14-lang int8（sherpa-onnx 官方导出，
-///   `cohere-transcribe-03-2026`）；解码必须显式指定一种语言（14 选一，无 auto），
-///   否则上游解码恒为空。
+/// - `cohereTranscribe`：Cohere Transcribe 2.0 Nano int4（社区 sherpa-onnx 导出，
+///   `cohere-transcribe-2.0-nano-int4`）；多语种自动识别（上游实现仍要求传一个
+///   合法 language 占位符，为使 prompt 合法由引擎内部固定，非用户可配）。
 ///
 /// 模型族 ↔ 安装目录名 ↔ 清单条目三处同源（本枚举 + ModelManifest 条目 +
 /// Windows model_manifest.cc / scripts/pack_local_models.py）。
@@ -19,23 +19,9 @@ public enum LocalAsrModel: String, CaseIterable, Equatable {
     public var installDirName: String {
         switch self {
         case .senseVoice: return "sense-voice-int8-2024-07-17"
-        case .cohereTranscribe: return "cohere-transcribe-14-lang-int8-2026-04-01"
+        case .cohereTranscribe: return "cohere-transcribe-2.0-nano-int4"
         }
     }
-
-    /// 是否必须显式指定识别语言（Cohere 14 选一、无 auto；SenseVoice 恒 auto）。
-    public var requiresLanguage: Bool {
-        switch self {
-        case .senseVoice: return false
-        case .cohereTranscribe: return true
-        }
-    }
-
-    /// Cohere Transcribe 支持的 14 种语言（上游 sherpa-onnx 权威列表，顺序一致）。
-    public static let cohereLanguages = [
-        "ar", "de", "el", "en", "es", "fr", "it",
-        "ja", "ko", "nl", "pl", "pt", "vi", "zh",
-    ]
 
     /// 解析配置字符串；未知/空回退默认（旧配置无 model 键时向 SenseVoice 兼容）。
     public static func fromConfig(_ raw: String?) -> LocalAsrModel {
@@ -148,17 +134,13 @@ public enum ModelManifest {
     static let modelScopeAsrBase =
         "https://modelscope.cn/models/pengzhendong/"
         + "sherpa-onnx-sense-voice-zh-en-ja-ko-yue/resolve/master"
-    /// Cohere Transcribe 14-lang int8 的 HuggingFace 官方导出仓（sherpa-onnx 作者，
-    /// 与 COS/GitHub 同源；`resolve/main` 直链支持 Range 断点续传）。
+    /// Cohere Transcribe 2.0 Nano int4 的社区 sherpa-onnx 导出仓（choppli；派生自
+    /// Sporer 导出并修复 ORT 1.28.2 上 decoder 建会话 SIGSEGV，`resolve/main`
+    /// 直链支持 Range 断点续传）。上游 issue k2-fsa/sherpa-onnx#4418 仍未合并，
+    /// 故官方仓暂无该模型，分发第三方导出。
     static let hfCohereBase =
-        "https://huggingface.co/csukuangfj2/"
-        + "sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01/resolve/main"
-    /// 同一模型的魔搭镜像（sherpa 作者 csukuangfj 官方仓；字节/SHA 与 HF 完全一致，
-    /// 已核）。国内直连 HF 实测极慢（参考 voicestick-local-asr：hf-mirror 55 分钟仅
-    /// 12 MB，魔搭同量 5 分钟），故排在 HF 之前作国内分流。
-    static let modelScopeCohereBase =
-        "https://modelscope.cn/models/csukuangfj/"
-        + "sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01/resolve/master"
+        "https://huggingface.co/choppli/"
+        + "choppli-cohere-transcribe-2-nano-sherpa/resolve/main"
     static let githubModelPackBase =
         "https://github.com/Haobot/VoiceStickPlus/releases/download/model-pack-v1"
     /// sherpa-onnx 官方 release（运行时 tarball 的权威源；COS 镜像待发布侧上传，
@@ -188,22 +170,26 @@ public enum ModelManifest {
     static let runtimeOrtSHA256 =
         "3567d114f7299d559993e536d605a6f46d7bc9d2542004accc80ee9bf5457f0b"
 
-    /// Cohere Transcribe 14-lang int8（`cohere-transcribe-03-2026`；与 Windows 在发
-    /// 同款；字节数/SHA 权威源 = HuggingFace `csukuangfj2/...-int8-2026-04-01` 仓，
-    /// 亦见 scripts/pack_local_models.py COHERE_MODEL_FILES）。encoder + decoder + tokens
-    /// 三件必装，encoder 的 2.6GB 外部权重 `.data` 与 `.onnx` 同目录（ONNX external data）。
-    static let cohereEncoderBytes: Int64 = 3_090_822
+    /// Cohere Transcribe 2.0 Nano int4（`cohere-transcribe-2.0-nano-int4`；与 Windows
+    /// 在发同款；字节数/SHA 权威源 = HuggingFace `choppli/choppli-cohere-transcribe-2-nano-sherpa`，
+    /// 亦见 scripts/pack_local_models.py COHERE_MODEL_FILES）。encoder 与 decoder
+    /// 各自带 ONNX external-data 权重（`.onnx` 与 `.onnx.data` 必须同目录），
+    /// 连同 tokens.txt 五件合计 ~656MB。
+    static let cohereEncoderBytes: Int64 = 378_953
     static let cohereEncoderSHA256 =
-        "cf704f8cfa90e3f0a76f9ffc05998bdf00ba9ae983192c14a85a3a5eb008b367"
-    static let cohereEncoderDataBytes: Int64 = 2_731_503_072
+        "fe9533c8ca1751a387f953dee23630b93af3a4200753e8c9adc024fb8d13f8c2"
+    static let cohereEncoderDataBytes: Int64 = 375_134_208
     static let cohereEncoderDataSHA256 =
-        "bcf1b7148c8518ae52df1ad2d2fc2b4e89261ea23e6c874eef1d9f55bcbaa4a3"
-    static let cohereDecoderBytes: Int64 = 153_250_705
+        "11578f6b291907a062353bdd0fdfb96d68bf12283b007d9638e5fbd0ae24d984"
+    static let cohereDecoderBytes: Int64 = 362_820
     static let cohereDecoderSHA256 =
-        "8372ca6c8ff4db8b916ca3592f5c757a715e691b9edec751ba19b29fc854baf9"
-    static let cohereTokensBytes: Int64 = 207_437
+        "51c9adbf4d6a2524d2024a2ca445152e171dd735c7637c75f229f608a1cb2e19"
+    static let cohereDecoderDataBytes: Int64 = 311_586_816
+    static let cohereDecoderDataSHA256 =
+        "6c0ca42832d509d6700af31141d2f7d3c6f643c294b4b7532f7a949722d60a70"
+    static let cohereTokensBytes: Int64 = 207_432
     static let cohereTokensSHA256 =
-        "013ede043ae2480e3a9205cc34550d9686100cc682bacc90f702facdfbb93035"
+        "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"
 
     /// 本地 LLM GGUF：**Ollama registry 的 qwen2.5 Q4_K_M blob（评测验证过的
     /// 原件——2026-10-29 复测：Qwen 官方 ModelScope Q4_K_M 在对齐任务上
@@ -267,35 +253,44 @@ public enum ModelManifest {
                 isArchive: false, approxArchiveBytes: 0),
         ])
 
-    /// Cohere Transcribe 14-lang int8 识别模型（与 SenseVoice 二选一；含 encoder
-    /// external-data 权重 `.data`，四件合计 ~2.9GB）。下载源与 SenseVoice 同回退链。
+    /// Cohere Transcribe 2.0 Nano int4 识别模型（与 SenseVoice 二选一；encoder 与
+    /// decoder 各带 external-data 权重 `.data`，五件合计 ~656MB）。下载源与
+    /// SenseVoice 同回退链。
     static let cohereAsrEntry = EntrySpec(
         kind: .asr(.cohereTranscribe),
         required: true,
         installRoot: LocalAsrModel.cohereTranscribe.installDirName,
         artifacts: [
             ArtifactSpec(
-                urls: cohereURLs(rel: "encoder.int8.onnx"),
+                urls: cohereURLs(rel: "encoder.onnx"),
                 files: [
                     FileSpec(
-                        relPath: "encoder.int8.onnx", bytes: cohereEncoderBytes,
+                        relPath: "encoder.onnx", bytes: cohereEncoderBytes,
                         sha256: cohereEncoderSHA256, archiveMember: ""),
                 ],
                 isArchive: false, approxArchiveBytes: 0),
             ArtifactSpec(
-                urls: cohereURLs(rel: "encoder.int8.onnx.data"),
+                urls: cohereURLs(rel: "encoder.onnx.data"),
                 files: [
                     FileSpec(
-                        relPath: "encoder.int8.onnx.data", bytes: cohereEncoderDataBytes,
+                        relPath: "encoder.onnx.data", bytes: cohereEncoderDataBytes,
                         sha256: cohereEncoderDataSHA256, archiveMember: ""),
                 ],
                 isArchive: false, approxArchiveBytes: 0),
             ArtifactSpec(
-                urls: cohereURLs(rel: "decoder.int8.onnx"),
+                urls: cohereURLs(rel: "decoder.onnx"),
                 files: [
                     FileSpec(
-                        relPath: "decoder.int8.onnx", bytes: cohereDecoderBytes,
+                        relPath: "decoder.onnx", bytes: cohereDecoderBytes,
                         sha256: cohereDecoderSHA256, archiveMember: ""),
+                ],
+                isArchive: false, approxArchiveBytes: 0),
+            ArtifactSpec(
+                urls: cohereURLs(rel: "decoder.onnx.data"),
+                files: [
+                    FileSpec(
+                        relPath: "decoder.onnx.data", bytes: cohereDecoderDataBytes,
+                        sha256: cohereDecoderDataSHA256, archiveMember: ""),
                 ],
                 isArchive: false, approxArchiveBytes: 0),
             ArtifactSpec(
@@ -308,14 +303,14 @@ public enum ModelManifest {
                 isArchive: false, approxArchiveBytes: 0),
         ])
 
-    /// Cohere 单文件五源：COS 正式域名 / COS 新桶直连 / 魔搭镜像（国内分流） /
-    /// HuggingFace 官方导出仓 / GitHub model-pack（安装目录名 = LocalAsrModel.cohereTranscribe）。
+    /// Cohere Nano 单文件四源：COS 正式域名 / COS 新桶直连 / HuggingFace choppli
+    /// 社区导出（权威源，国内需代理）/ GitHub model-pack（安装目录名 =
+    /// LocalAsrModel.cohereTranscribe）。
     static func cohereURLs(rel: String) -> [String] {
         let dir = LocalAsrModel.cohereTranscribe.installDirName
         return [
             cosPrimaryBase + "/" + dir + "/" + rel,
             cosDirectBase + "/" + dir + "/" + rel,
-            modelScopeCohereBase + "/" + rel,
             hfCohereBase + "/" + rel,
             githubModelPackBase + "/" + dir + "/" + rel,
         ]

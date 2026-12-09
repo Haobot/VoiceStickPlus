@@ -242,11 +242,9 @@ public struct LocalAsrSettings: Equatable {
     /// 音频不出本机）。模型/运行时未就位时 start 如实报错，不静默降级云端。
     public var enabled = false
     /// 本地识别模型族（见 `LocalAsrModel`）：sense-voice（默认，多语自动）或
-    /// cohere-transcribe（14 语言显式指定）。决定模型目录、ONNX 布局与解码参数。
+    /// cohere-transcribe（Transcribe 2.0 Nano，多语自动）。决定模型目录、ONNX
+    /// 布局与解码参数。
     public var model = LocalAsrModel.default
-    /// 识别语言（仅 cohere-transcribe 生效；SenseVoice 忽略）：Cohere 14 语言之一，
-    /// 默认 zh；非法/空按 zh 兜底。见 `resolvedLanguage()`。
-    public var language = "zh"
     /// 模型目录（须含所选模型的 ONNX 与 tokens.txt）。
     /// 空 = 默认 `~/Library/Application Support/VoiceStick/models/<installDirName>`
     ///（与 Windows 离线包 scripts/pack_local_models.py 的目录布局同名）。
@@ -281,18 +279,6 @@ public struct LocalAsrSettings: Equatable {
             dir = configDirectory.appendingPathComponent(raw)
         }
         return dir.path
-    }
-
-    /// 解析实际识别语言：Cohere 必须为 14 语言之一（非法/空回退 zh）；SenseVoice
-    /// 恒 auto（引擎忽略语言参数）。
-    public func resolvedLanguage() -> String {
-        switch model {
-        case .senseVoice:
-            return "auto"
-        case .cohereTranscribe:
-            let lang = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return LocalAsrModel.cohereLanguages.contains(lang) ? lang : "zh"
-        }
     }
 }
 
@@ -769,10 +755,6 @@ public struct KeySpec: Equatable {
         var settings = fallback
         if let enabled = file.enabled { settings.enabled = enabled }
         if let model = file.model { settings.model = LocalAsrModel.fromConfig(model) }
-        if let value = file.language?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !value.isEmpty {
-            settings.language = value.lowercased()
-        }
         if let value = file.models_dir?.trimmingCharacters(in: .whitespacesAndNewlines) {
             settings.modelsDir = value
         }
@@ -794,7 +776,6 @@ public struct KeySpec: Equatable {
         var file = LocalAsrConfigFile()
         file.enabled = values["enabled"].map { boolValue($0, default: fallback.enabled) }
         file.model = values["model"]
-        file.language = values["language"]
         file.models_dir = values["models_dir"]
         return localAsrSettingsValue(file, default: fallback)
     }

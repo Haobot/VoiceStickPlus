@@ -309,14 +309,15 @@ func runLocalAsrTests() {
         check(LocalAsrClient.validateModelsDir(dir.path) == nil,
               "LAsr: SenseVoice 两文件齐备校验通过")
         // Cohere 目录布局校验：缺 encoder 时（仅 model.int8.onnx+tokens.txt）失败，
-        // 补齐 encoder/encoder.data/decoder 后通过。
+        // 补齐 nano 五文件后通过。
         check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribe) != nil,
               "LAsr: Cohere 缺文件校验失败")
-        try Data([0x01]).write(to: dir.appendingPathComponent("encoder.int8.onnx"))
-        try Data([0x02]).write(to: dir.appendingPathComponent("encoder.int8.onnx.data"))
-        try Data([0x03]).write(to: dir.appendingPathComponent("decoder.int8.onnx"))
+        try Data([0x01]).write(to: dir.appendingPathComponent("encoder.onnx"))
+        try Data([0x02]).write(to: dir.appendingPathComponent("encoder.onnx.data"))
+        try Data([0x03]).write(to: dir.appendingPathComponent("decoder.onnx"))
+        try Data([0x04]).write(to: dir.appendingPathComponent("decoder.onnx.data"))
         check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribe) == nil,
-              "LAsr: Cohere 四文件齐备校验通过")
+              "LAsr: Cohere 五文件齐备校验通过")
     } catch {
         check(false, "LAsr: 校验测试 IO 失败 \(error)")
     }

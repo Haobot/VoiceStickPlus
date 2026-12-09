@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Voice Stick contributors. All rights reserved.
 //
 // 本地离线 ASR 客户端：sherpa-onnx 离线识别（SenseVoice-Small 或 Cohere
-// Transcribe 14-lang，模型族由 [local_asr].model 选择）。
+// Transcribe 2.0 Nano，模型族由 [local_asr].model 选择）。两者均自动识别语言。
 // 实现标准 AsrClient 接口——协调器经 asr_factory 切换本地/云端，音频管线零改动。
 //
 // 数据流：SendOggOpusChunk 攒 Ogg 字节流（与 BLE 路径同格式），worker 线程按
@@ -27,7 +27,7 @@ namespace voicestick {
 // 校验本地识别模型目录是否含所选模型族所需文件：有效返回 nullopt，无效返回
 // 中文错误描述（与 LocalAsrClient::Start 同口径，设置界面即时反馈与启动校验
 // 共用，避免两处判定漂移）。SenseVoice 需 model.int8.onnx + tokens.txt；
-// Cohere 需 encoder.int8.onnx + encoder.int8.onnx.data + decoder.int8.onnx +
+// Cohere 需 encoder.onnx + encoder.onnx.data + decoder.onnx + decoder.onnx.data +
 // tokens.txt。
 std::optional<std::string> ValidateLocalAsrModelsDir(
     const std::string& models_dir, LocalAsrModel model = LocalAsrModel::kSenseVoice);
@@ -63,17 +63,15 @@ class SenseVoiceEngine {
 class LocalAsrClient : public AsrClient {
  public:
   // models_dir: 本地识别模型目录（SenseVoice 含 model.int8.onnx + tokens.txt；
-  // Cohere 含 encoder.int8.onnx + encoder.int8.onnx.data + decoder.int8.onnx +
+  // Cohere 含 encoder.onnx + encoder.onnx.data + decoder.onnx + decoder.onnx.data +
   // tokens.txt）。
   // Start 时校验文件存在，缺失则失败并在 LastStartError 如实说明（不静默降级）。
   // num_threads: 推理线程数（int8 短句 2 线程足够）。
   // engine_override: 测试注入假引擎；非空时跳过模型目录校验与生产引擎创建。
   // model: 模型族（决定 ONNX 布局与 config 通道）。
-  // language: 识别语言；Cohere 必填（14 选一），SenseVoice 忽略（恒 auto）。
   explicit LocalAsrClient(std::string models_dir, int num_threads = 2,
                           std::unique_ptr<SenseVoiceEngine> engine_override = nullptr,
-                          LocalAsrModel model = LocalAsrModel::kSenseVoice,
-                          std::string language = "");
+                          LocalAsrModel model = LocalAsrModel::kSenseVoice);
   ~LocalAsrClient() override;
 
   LocalAsrClient(const LocalAsrClient&) = delete;

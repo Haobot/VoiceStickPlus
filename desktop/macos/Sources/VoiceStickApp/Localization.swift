@@ -60,7 +60,7 @@ enum L10nKey: String, CaseIterable {
     case settingsSaved, settingsSaveFailedTitle
     // 本地语音识别（provider 下拉本地虚项 + 条件行，对齐 Windows D1/D2）
     case settingsProviderLocal
-    case settingsLocalModel, settingsLocalLanguage
+    case settingsLocalModel
     case settingsLocalModelSenseVoice, settingsLocalModelCohere
     case settingsLocalModelsDir, settingsLocalModelsDirHint
     case settingsLocalStatusReady, settingsLocalStatusMissingModel, settingsLocalStatusMissingRuntime
@@ -322,9 +322,8 @@ enum Localization {
         .settingsHotwordsHint: "Separate hotwords with commas or new lines.",
         .settingsProviderLocal: "Local ASR (offline, no cloud key)",
         .settingsLocalModel: "Recognition Model",
-        .settingsLocalLanguage: "Recognition Language",
         .settingsLocalModelSenseVoice: "SenseVoice (auto multi-language)",
-        .settingsLocalModelCohere: "Cohere Transcribe (14 languages)",
+        .settingsLocalModelCohere: "Cohere Transcribe 2.0 Nano (auto multi-language)",
         .settingsLocalModelsDir: "Models Directory",
         .settingsLocalModelsDirHint: "Leave empty to use the default location under ~/Library/Application Support/VoiceStick/models.",
         .settingsLocalStatusReady: "✓ Models ready",
@@ -341,7 +340,7 @@ enum Localization {
         .modelDownloadTitle: "Download Local Models",
         .modelDownloadIntro: "Downloads local models into your user library:",
         .modelDownloadEntryAsr: "Speech recognition model (required, ~240 MB)",
-        .modelDownloadEntryAsrCohere: "Speech recognition model (required, ~2.9 GB)",
+        .modelDownloadEntryAsrCohere: "Speech recognition model (required, ~660 MB)",
         .modelDownloadEntryRuntime: "Recognition runtime (required, ~30 MB)",
         .modelDownloadEntryLlm: "Local LLM model (%@, optional)",
         .modelDownloadSpaceNeeded: "Disk space needed: ~%@",
@@ -663,9 +662,8 @@ enum Localization {
         .settingsHotwordsHint: "使用逗号或换行分隔热词。",
         .settingsProviderLocal: "本地语音识别（离线，无需云端密钥）",
         .settingsLocalModel: "识别模型",
-        .settingsLocalLanguage: "识别语言",
         .settingsLocalModelSenseVoice: "SenseVoice（多语种自动）",
-        .settingsLocalModelCohere: "Cohere Transcribe（14 语言）",
+        .settingsLocalModelCohere: "Cohere Transcribe 2.0 Nano（多语种自动）",
         .settingsLocalModelsDir: "模型目录",
         .settingsLocalModelsDirHint: "留空使用默认位置（~/Library/Application Support/VoiceStick/models/<所选模型的安装目录>）。",
         .settingsLocalStatusReady: "✓ 模型就绪",
@@ -682,7 +680,7 @@ enum Localization {
         .modelDownloadTitle: "下载本地模型",
         .modelDownloadIntro: "将本地模型下载到用户目录：",
         .modelDownloadEntryAsr: "语音识别模型（必选，约 240 MB）",
-        .modelDownloadEntryAsrCohere: "语音识别模型（必选，约 2.9 GB）",
+        .modelDownloadEntryAsrCohere: "语音识别模型（必选，约 660 MB）",
         .modelDownloadEntryRuntime: "识别运行时（必选，约 30 MB）",
         .modelDownloadEntryLlm: "本地大模型（%@，可选）",
         .modelDownloadSpaceNeeded: "需要磁盘空间：约 %@",

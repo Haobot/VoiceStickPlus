@@ -683,11 +683,10 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kVoiceTargetedUndoChanged)] = "The text changed; cannot undo";
     table[Index(StringId::kPasteElevated)] = "The target window has elevated permissions. Run VoiceStick as administrator.";
     table[Index(StringId::kSettingsLocalMicModel)] = "Recognition Model";
-    table[Index(StringId::kSettingsLocalMicLanguage)] = "Recognition Language";
     table[Index(StringId::kSettingsLocalModelSenseVoice)] = "SenseVoice (auto multi-language)";
-    table[Index(StringId::kSettingsLocalModelCohere)] = "Cohere Transcribe (14 languages)";
+    table[Index(StringId::kSettingsLocalModelCohere)] = "Cohere Transcribe 2.0 Nano (auto multi-language)";
     table[Index(StringId::kModelDownloadAsrItemCohere)] =
-        "Speech recognition model (required, ~2.9 GB)";
+        "Speech recognition model (required, ~660 MB)";
     return table;
 }
 
@@ -1305,11 +1304,10 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kVoiceTargetedUndoChanged)] = "文本已变化，无法撤销";
     table[Index(StringId::kPasteElevated)] = "目标窗口权限较高，无法输入；请以管理员身份运行 VoiceStick";
     table[Index(StringId::kSettingsLocalMicModel)] = "识别模型";
-    table[Index(StringId::kSettingsLocalMicLanguage)] = "识别语言";
     table[Index(StringId::kSettingsLocalModelSenseVoice)] = "SenseVoice（多语种自动）";
-    table[Index(StringId::kSettingsLocalModelCohere)] = "Cohere Transcribe（14 语言）";
+    table[Index(StringId::kSettingsLocalModelCohere)] = "Cohere Transcribe 2.0 Nano（多语种自动）";
     table[Index(StringId::kModelDownloadAsrItemCohere)] =
-        "语音识别模型（必选，约 2.9 GB）";
+        "语音识别模型（必选，约 660 MB）";
     return table;
 }
 

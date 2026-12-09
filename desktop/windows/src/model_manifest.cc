@@ -84,55 +84,59 @@ ModelEntrySpec MakeAsrEntry() {
     return entry;
 }
 
-// Cohere Transcribe 14-lang int8（cohere-transcribe-03-2026；encoder + external
-// 权重 .data + decoder + tokens 四件，合计 ~2.9GB）。单文件五源：COS 正式域名 /
-// COS 直连 / ModelScope 镜像（国内分流） / HuggingFace 官方导出仓 / GitHub。
+// Cohere Transcribe 2.0 Nano int4（社区 sherpa 导出
+// choppli/choppli-cohere-transcribe-2-nano-sherpa；encoder + external 权重 .data +
+// decoder + external 权重 .data + tokens 五件，合计 ~0.69GB）。多语种自动，无需语言参数。
+// 单文件四源：COS 正式域名 / COS 直连 / HuggingFace 导出仓 / GitHub。
 ModelEntrySpec MakeCohereAsrEntry() {
     const std::string dir = LocalAsrModelDirName(LocalAsrModel::kCohereTranscribe);
-    const char* kModelScopeCohere =
-        "https://modelscope.cn/models/csukuangfj/"
-        "sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01/resolve/master";
     const char* kHfCohere =
-        "https://huggingface.co/csukuangfj2/"
-        "sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01/resolve/main";
+        "https://huggingface.co/choppli/"
+        "choppli-cohere-transcribe-2-nano-sherpa/resolve/main";
     const char* kGitHubBase =
         "https://github.com/Haobot/VoiceStickPlus/releases/download/model-pack-v1";
     const auto urls = [&](const char* rel) {
         return std::vector<std::string>{
             std::string(kCosPrimaryBase) + "/" + dir + "/" + rel,
             std::string(kCosDirectBase) + "/" + dir + "/" + rel,
-            std::string(kModelScopeCohere) + "/" + rel,
             std::string(kHfCohere) + "/" + rel,
             std::string(kGitHubBase) + "/" + dir + "/" + rel,
         };
     };
 
     ModelFileSpec encoder;
-    encoder.rel_path = "encoder.int8.onnx";
-    encoder.bytes = 3090822;
+    encoder.rel_path = "encoder.onnx";
+    encoder.bytes = 378953;
     encoder.sha256 =
-        "cf704f8cfa90e3f0a76f9ffc05998bdf00ba9ae983192c14a85a3a5eb008b367";
-    encoder.urls = urls("encoder.int8.onnx");
+        "fe9533c8ca1751a387f953dee23630b93af3a4200753e8c9adc024fb8d13f8c2";
+    encoder.urls = urls("encoder.onnx");
 
     ModelFileSpec encoder_data;
-    encoder_data.rel_path = "encoder.int8.onnx.data";
-    encoder_data.bytes = 2731503072;
+    encoder_data.rel_path = "encoder.onnx.data";
+    encoder_data.bytes = 375134208;
     encoder_data.sha256 =
-        "bcf1b7148c8518ae52df1ad2d2fc2b4e89261ea23e6c874eef1d9f55bcbaa4a3";
-    encoder_data.urls = urls("encoder.int8.onnx.data");
+        "11578f6b291907a062353bdd0fdfb96d68bf12283b007d9638e5fbd0ae24d984";
+    encoder_data.urls = urls("encoder.onnx.data");
 
     ModelFileSpec decoder;
-    decoder.rel_path = "decoder.int8.onnx";
-    decoder.bytes = 153250705;
+    decoder.rel_path = "decoder.onnx";
+    decoder.bytes = 362820;
     decoder.sha256 =
-        "8372ca6c8ff4db8b916ca3592f5c757a715e691b9edec751ba19b29fc854baf9";
-    decoder.urls = urls("decoder.int8.onnx");
+        "51c9adbf4d6a2524d2024a2ca445152e171dd735c7637c75f229f608a1cb2e19";
+    decoder.urls = urls("decoder.onnx");
+
+    ModelFileSpec decoder_data;
+    decoder_data.rel_path = "decoder.onnx.data";
+    decoder_data.bytes = 311586816;
+    decoder_data.sha256 =
+        "6c0ca42832d509d6700af31141d2f7d3c6f643c294b4b7532f7a949722d60a70";
+    decoder_data.urls = urls("decoder.onnx.data");
 
     ModelFileSpec tokens;
     tokens.rel_path = "tokens.txt";
-    tokens.bytes = 207437;
+    tokens.bytes = 207432;
     tokens.sha256 =
-        "013ede043ae2480e3a9205cc34550d9686100cc682bacc90f702facdfbb93035";
+        "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899";
     tokens.urls = urls("tokens.txt");
 
     ModelEntrySpec entry;
@@ -140,7 +144,8 @@ ModelEntrySpec MakeCohereAsrEntry() {
     entry.asr_model = LocalAsrModel::kCohereTranscribe;
     entry.required = true;
     entry.files = {std::move(encoder), std::move(encoder_data),
-                   std::move(decoder), std::move(tokens)};
+                   std::move(decoder), std::move(decoder_data),
+                   std::move(tokens)};
     return entry;
 }
 
@@ -184,7 +189,7 @@ const std::vector<ModelEntrySpec>& BundledModelEntries() {
 std::string LocalAsrModelDirName(LocalAsrModel model) {
     switch (model) {
         case LocalAsrModel::kCohereTranscribe:
-            return "cohere-transcribe-14-lang-int8-2026-04-01";
+            return "cohere-transcribe-2.0-nano-int4";
         case LocalAsrModel::kSenseVoice:
         default:
             return "sense-voice-int8-2024-07-17";
@@ -200,19 +205,6 @@ LocalAsrModel LocalAsrModelFromConfig(const std::string& raw) {
     const std::string trimmed = Trim(raw);
     if (trimmed == "cohere-transcribe") return LocalAsrModel::kCohereTranscribe;
     return LocalAsrModel::kSenseVoice;
-}
-
-bool LocalAsrModelRequiresLanguage(LocalAsrModel model) {
-    return model == LocalAsrModel::kCohereTranscribe;
-}
-
-const std::vector<std::string>& CohereTranscribeLanguages() {
-    // 顺序与上游 sherpa-onnx::IsValidCohereTranscribeLanguage 权威列表一致。
-    static const std::vector<std::string> kLanguages = {
-        "ar", "de", "el", "en", "es", "fr", "it",
-        "ja", "ko", "nl", "pl", "pt", "vi", "zh",
-    };
-    return kLanguages;
 }
 
 const ModelEntrySpec& CohereTranscribeModelEntry() {

@@ -44,31 +44,37 @@ MODEL_FILES = [
     ),
 ]
 
-# Cohere Transcribe 14-lang int8（可选第二识别模型，sherpa-onnx 官方导出
-# cohere-transcribe-03-2026）。三处同源：本常量 / macOS ModelManifest.swift 的
-# cohere* 常量 / Windows model_manifest.cc；VoiceStickTests 直接解析本常量对拍。
-# 体积约 2.9 GB（encoder 外部权重 .data 占大头），默认不纳入打包——离线用户
-# 若不需第二模型可省 2.9 GB；需要时加 --with-cohere。
+# Cohere Transcribe 2.0 Nano int4（可选第二识别模型，社区 sherpa 导出
+# choppli/choppli-cohere-transcribe-2-nano-sherpa，上游 CohereLabs/
+# cohere-transcribe-2.0-nano）。五处同源：本常量 / macOS ModelManifest.swift
+# 的 cohere* 常量 / Windows model_manifest.cc；VoiceStickTests 直接解析本常量对拍。
+# 体积约 0.69 GB（encoder/decoder 外部权重 .data 占大头），默认不纳入打包——
+# 离线用户若不需第二模型可省；需要时加 --with-cohere。
 COHERE_MODEL_FILES = [
     (
-        "cohere-transcribe-14-lang-int8-2026-04-01/encoder.int8.onnx",
-        3090822,
-        "cf704f8cfa90e3f0a76f9ffc05998bdf00ba9ae983192c14a85a3a5eb008b367",
+        "cohere-transcribe-2.0-nano-int4/encoder.onnx",
+        378953,
+        "fe9533c8ca1751a387f953dee23630b93af3a4200753e8c9adc024fb8d13f8c2",
     ),
     (
-        "cohere-transcribe-14-lang-int8-2026-04-01/encoder.int8.onnx.data",
-        2731503072,
-        "bcf1b7148c8518ae52df1ad2d2fc2b4e89261ea23e6c874eef1d9f55bcbaa4a3",
+        "cohere-transcribe-2.0-nano-int4/encoder.onnx.data",
+        375134208,
+        "11578f6b291907a062353bdd0fdfb96d68bf12283b007d9638e5fbd0ae24d984",
     ),
     (
-        "cohere-transcribe-14-lang-int8-2026-04-01/decoder.int8.onnx",
-        153250705,
-        "8372ca6c8ff4db8b916ca3592f5c757a715e691b9edec751ba19b29fc854baf9",
+        "cohere-transcribe-2.0-nano-int4/decoder.onnx",
+        362820,
+        "51c9adbf4d6a2524d2024a2ca445152e171dd735c7637c75f229f608a1cb2e19",
     ),
     (
-        "cohere-transcribe-14-lang-int8-2026-04-01/tokens.txt",
-        207437,
-        "013ede043ae2480e3a9205cc34550d9686100cc682bacc90f702facdfbb93035",
+        "cohere-transcribe-2.0-nano-int4/decoder.onnx.data",
+        311586816,
+        "6c0ca42832d509d6700af31141d2f7d3c6f643c294b4b7532f7a949722d60a70",
+    ),
+    (
+        "cohere-transcribe-2.0-nano-int4/tokens.txt",
+        207432,
+        "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899",
     ),
 ]
 
@@ -82,9 +88,10 @@ NOTICE_TEXT = """VoiceStick 本地模型离线包
     sherpa-onnx-sense-voice-zh-en-ja-ko-yue
   - Qwen3-1.7B-Q4_K_M（GGUF 量化）文本精修模型，源自
     https://modelscope.cn/models/unsloth/Qwen3-1.7B-GGUF
-  - （可选，--with-cohere）Cohere Transcribe 14-lang int8 语音识别模型，
-    源自 https://modelscope.cn/models/csukuangfj/
-    sherpa-onnx-cohere-transcribe-14-lang-int8-2026-04-01
+  - （可选，--with-cohere）Cohere Transcribe 2.0 Nano int4 语音识别模型
+    （多语种自动），源自 https://huggingface.co/choppli/
+    choppli-cohere-transcribe-2-nano-sherpa（上游 CohereLabs/
+    cohere-transcribe-2.0-nano）
 
 许可证：上述模型均以 Apache License 2.0 提供，原文见
 https://www.apache.org/licenses/LICENSE-2.0.txt
@@ -153,7 +160,7 @@ def main() -> None:
     parser.add_argument("--check-only", action="store_true",
                         help="只校验源文件，不打包")
     parser.add_argument("--with-cohere", action="store_true",
-                        help="把 Cohere Transcribe 14-lang int8（+~2.9 GB）一并打包")
+                        help="把 Cohere Transcribe 2.0 Nano int4（+~0.69 GB）一并打包")
     args = parser.parse_args()
 
     source_root = args.source or default_source()
@@ -178,7 +185,7 @@ def main() -> None:
     out_path = args.out or (Path(__file__).resolve().parent.parent / "dist" / ZIP_NAME)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # STORED：onnx/gguf 已是高熵数据，DEFLATE 收益可忽略且打包耗时数倍。
-    approx_gb = 1.3 + (2.9 if args.with_cohere else 0.0)
+    approx_gb = 1.3 + (0.69 if args.with_cohere else 0.0)
     print(f"打包 {out_path}（STORED，约 {approx_gb:.1f} GB）...")
     with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_STORED,
                          allowZip64=True) as archive:

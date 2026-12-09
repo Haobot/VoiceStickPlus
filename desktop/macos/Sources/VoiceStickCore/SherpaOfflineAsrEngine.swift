@@ -25,8 +25,9 @@ public protocol OfflineAsrEngine: AnyObject {
 /// SherpaOfflineAsrEngine 同构）：
 /// - `senseVoice`：`model.int8.onnx` + `tokens.txt`；language 恒 auto（忽略入参）、
 ///   use_itn=1、feat 16kHz/80 维。
-/// - `cohereTranscribe`：`encoder.int8.onnx`(+`.data`) + `decoder.int8.onnx` +
-///   `tokens.txt`；**必须显式指定 language**（上游 14 选一、无 auto，否则解码恒为空）；
+/// - `cohereTranscribe`：`encoder.onnx`(+`.data`) + `decoder.onnx`(+`.data`) +
+///   `tokens.txt`；多语种自动识别，但上游实现仍要求传一个合法 language 占位符
+///   （空/非法会拒绝建识别器或解码恒空），故引擎内部固定为 `coherePlaceholderLanguage`；
 ///   use_punct/use_itn=1；feat 16kHz/128 维（上游引擎内部亦强制覆盖，见下）。
 ///
 /// 共同点：decoding_method=greedy_search（cohere 上游只支持 greedy，否则退出进程）。
@@ -37,6 +38,11 @@ public final class SherpaOfflineAsrEngine: OfflineAsrEngine {
         case symbolMissing(String)
         case recognizerCreateFailed
     }
+
+    /// Cohere 识别语言占位符：Nano 导出会自行识别语言（实测 en/zh 对同段音频
+    /// 输出一致），但上游 sherpa 实现仍强制要求一个合法 language 值（空字符串
+    /// 会拒绝解码、非法值会拒绝建识别器），故此占位值固定、不再由配置暴露。
+    static let coherePlaceholderLanguage = "zh"
 
     /// dylib 文件名（sherpa-onnx v2.0.4 官方 release 布局）。
     static let libraryName = "libsherpa-onnx-c-api.dylib"
@@ -82,11 +88,10 @@ public final class SherpaOfflineAsrEngine: OfflineAsrEngine {
     /// - Parameters:
     ///   - model: 模型族（决定 ONNX 布局与 config 通道）。
     ///   - modelsDir: 模型目录（SenseVoice 含 model.int8.onnx + tokens.txt；
-    ///     Cohere 含 encoder/decoder + tokens.txt）。
-    ///   - language: 识别语言；Cohere 必填（14 选一），SenseVoice 忽略（恒 auto）。
+    ///     Cohere 含 encoder/decoder（各带 .data）+ tokens.txt）。
     ///   - numThreads: 推理线程数（Windows 同参默认 2）。
     ///   - libraryDir: 显式 dylib 所在目录（含 lib/ 子目录的根）；nil = 按搜索序。
-    public init(model: LocalAsrModel, modelsDir: String, language: String = "",
+    public init(model: LocalAsrModel, modelsDir: String,
                 numThreads: Int32 = 2, libraryDir: String? = nil) throws {
         // 1) dlopen（RTLD_LOCAL|GLOBAL 均可； sherpa 头无回调注册，LOCAL 即可）。
         let dylibPath: String
@@ -173,11 +178,11 @@ public final class SherpaOfflineAsrEngine: OfflineAsrEngine {
                 recognizer = createRecognizer(&config)
             }}}}}
         case .cohereTranscribe:
-            let encoderPath = (modelsDir as NSString).appendingPathComponent("encoder.int8.onnx")
-            let decoderPath = (modelsDir as NSString).appendingPathComponent("decoder.int8.onnx")
+            let encoderPath = (modelsDir as NSString).appendingPathComponent("encoder.onnx")
+            let decoderPath = (modelsDir as NSString).appendingPathComponent("decoder.onnx")
             var encoderC = Array(encoderPath.utf8CString)
             var decoderC = Array(decoderPath.utf8CString)
-            var languageC = Array(language.utf8CString)
+            var languageC = Array(Self.coherePlaceholderLanguage.utf8CString)
             encoderC.withUnsafeBufferPointer { encoderBuf in
             decoderC.withUnsafeBufferPointer { decoderBuf in
             tokensC.withUnsafeBufferPointer { tokensBuf in

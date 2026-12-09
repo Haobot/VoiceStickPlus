@@ -103,13 +103,14 @@ private func testManifestWellFormedAndBucketGuard() {
         check(filtered.contains { $0.kind == .runtime }, "Manifest.filterKeepsRuntime")
     }
 
-    // Cohere 条目四文件（encoder + external data + decoder + tokens）落同一安装根。
+    // Cohere 2.0 Nano 条目五文件（encoder + external data + decoder + external data +
+    // tokens）落同一安装根。
     if let cohere = ModelManifest.entries.first(where: {
         if case .asr(.cohereTranscribe) = $0.kind { return true }; return false
     }) {
         let relPaths = Set(cohere.artifacts.flatMap { $0.files.map { $0.relPath } })
-        check(relPaths == ["encoder.int8.onnx", "encoder.int8.onnx.data",
-                           "decoder.int8.onnx", "tokens.txt"],
+        check(relPaths == ["encoder.onnx", "encoder.onnx.data",
+                           "decoder.onnx", "decoder.onnx.data", "tokens.txt"],
               "Manifest.cohereFiles \(relPaths)")
         check(cohere.installRoot == LocalAsrModel.cohereTranscribe.installDirName,
               "Manifest.cohereInstallRoot")
@@ -171,13 +172,15 @@ private func testManifestSyncWithPythonPack() {
         check(false, "Manifest.pyPackHasTokensEntry")
     }
 
-    // Cohere Transcribe 四文件对拍（py COHERE_MODEL_FILES ↔ Swift 常量）。
+    // Cohere Transcribe 2.0 Nano 五文件对拍（py COHERE_MODEL_FILES ↔ Swift 常量）。
     let cohereDir = LocalAsrModel.cohereTranscribe.installDirName
     let cohereExpect: [(String, Int64, String)] = [
-        ("encoder.int8.onnx", ModelManifest.cohereEncoderBytes, ModelManifest.cohereEncoderSHA256),
-        ("encoder.int8.onnx.data", ModelManifest.cohereEncoderDataBytes,
+        ("encoder.onnx", ModelManifest.cohereEncoderBytes, ModelManifest.cohereEncoderSHA256),
+        ("encoder.onnx.data", ModelManifest.cohereEncoderDataBytes,
          ModelManifest.cohereEncoderDataSHA256),
-        ("decoder.int8.onnx", ModelManifest.cohereDecoderBytes, ModelManifest.cohereDecoderSHA256),
+        ("decoder.onnx", ModelManifest.cohereDecoderBytes, ModelManifest.cohereDecoderSHA256),
+        ("decoder.onnx.data", ModelManifest.cohereDecoderDataBytes,
+         ModelManifest.cohereDecoderDataSHA256),
         ("tokens.txt", ModelManifest.cohereTokensBytes, ModelManifest.cohereTokensSHA256),
     ]
     for (name, bytes, sha) in cohereExpect {

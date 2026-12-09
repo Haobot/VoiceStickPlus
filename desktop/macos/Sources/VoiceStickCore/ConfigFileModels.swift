@@ -172,8 +172,6 @@ public struct LocalAsrConfigFile: Decodable {
     public var enabled: Bool?
     /// 模型族（"sense-voice" / "cohere-transcribe"）；缺省回退默认（SenseVoice）。
     public var model: String?
-    /// 识别语言（Cohere 14 选一；SenseVoice 忽略）。缺省回退默认 zh。
-    public var language: String?
     public var models_dir: String?
     public var refine_model: String?
     public var refine_num_threads: Int?
