@@ -37,10 +37,11 @@ public final class LocalAsrClient: ASRClient {
     private let model: LocalAsrModel
     private let modelsDir: String
     private let numThreads: Int32
-    /// 实际使用的推理引擎：生产 = SherpaOfflineAsrEngine（跨会话复用），
-    /// 测试 = 构造注入的假引擎（跳过模型校验与创建）。start 前后不再变更
-    ///（worker 侧无锁读取安全）。
-    private let engine: OfflineAsrEngine?
+    /// 实际使用的推理引擎：生产 = SherpaOfflineAsrEngine，测试 = 构造注入的假引擎
+    ///（跳过模型校验与创建）。**跨会话复用**：首个 start 创建后缓存于此，后续 start
+    /// 直接复用（与 Windows `impl_->engine` 同构）——否则每会话都会重建识别器、
+    /// 重载整份模型（实测每次 +~1.4s，直接拖长首字延迟）。仅 start 调用线程读写。
+    private var engine: OfflineAsrEngine?
 
     /// worker 锚定上下文（线程闭包强持有；生命周期覆盖 owner）。
     private let ctx = WorkerContext()
@@ -82,6 +83,9 @@ public final class LocalAsrClient: ASRClient {
             do {
                 engine = try SherpaOfflineAsrEngine(
                     model: model, modelsDir: modelsDir, numThreads: numThreads)
+                // 跨会话复用：缓存回属性，后续 start 直接命中，避免每会话重建识别器、
+                // 重载整份模型（与 Windows `impl_->engine` 同构）。
+                self.engine = engine
             } catch {
                 lastStartError = Self.describeEngineError(error)
                 return false
