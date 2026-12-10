@@ -1049,6 +1049,18 @@ bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
         last_injection_->foreground_window == 0 ||
         foreground_window != last_injection_->foreground_window ||
         foreground_process != last_injection_->foreground_process) {
+        // 拒绝时同时记「记录里的窗口/进程」与「当前前台」：只记当前值无法判断是
+        // 用户真的切了应用，还是注入时记错了目标（2026-12-10 macOS 侧排查实测
+        // 教训：当时只能去翻系统前台切换日志才定位到文字其实注入到了另一个应用）。
+        const auto u64 = [](std::uintptr_t v) { return std::to_string(v); };
+        LogCoordinatorLine(
+            "voice_edit app_changed recorded_hwnd=" + u64(last_injection_->foreground_window) +
+            " recorded_proc=" + (last_injection_->foreground_process.empty()
+                                     ? std::string("?")
+                                     : last_injection_->foreground_process) +
+            " current_hwnd=" + u64(foreground_window) +
+            " current_proc=" + (foreground_process.empty() ? std::string("?")
+                                                           : foreground_process));
         reject_with_stage(StringId::kVoiceEditWrongWindow, "app_changed", "focused_element");
         return true;
     }
