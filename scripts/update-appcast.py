@@ -160,7 +160,7 @@ def main() -> None:
         {notes}
       ]]></description>
       <pubDate>{pub_date}</pubDate>
-      <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure
         url="{html.escape(args.zip_url)}"
         sparkle:os="macos"

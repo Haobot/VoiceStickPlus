@@ -26,7 +26,7 @@ ASR 路径不把 Opus 解码回 PCM；微信输入法模式是例外（解码 PC
 | 模块 | 语言/框架 | 构建工具 | 目标平台 |
 |---|---|---|---|
 | 固件 | C (ESP-IDF v5.5.1) | `idf.py` | ESP32-S3 (M5Stack StickS3) |
-| macOS 桌面端 | Swift 5.9, AppKit, CoreBluetooth | SwiftPM | macOS 12+ |
+| macOS 桌面端 | Swift 5.9, AppKit, CoreBluetooth | SwiftPM | macOS 14+ |
 | Windows 桌面端 | C++20, Win32, C++/WinRT, Direct2D | CMake + Ninja + MSVC 2022 x64 | Windows 10 1903+ |
 | 网站 | Vue 3, Vite, vue-i18n, esptool-js | Vite | 静态站点 (GitHub Pages) |
 
