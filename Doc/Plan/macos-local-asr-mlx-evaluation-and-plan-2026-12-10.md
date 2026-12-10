@@ -1,7 +1,8 @@
 # macOS 本地识别引擎 MLX 化评估与优化方案
 
+> 状态：方案（评估完成；**P0 基线已建、P1 已实验并否决**，见 §9；P2 起未实现）
+
 - 日期：2026-12-10
-- 状态：方案（评估完成，**未实现**；P0 起每阶段可独立验收、可回退）
 - 背景：外部专家建议「苹果 Mac 端采用 MLX 模型」。本文评估当前 macOS 本地识别栈，
   盘点 MLX 侧可行路径，给出分阶段优化方案与验收口径。
 
@@ -19,6 +20,8 @@
 4. **先做成本最低的两件事再谈 MLX**：① 建立可比较基线（P0）；② sherpa-onnx
    `provider=coreml` 一行实验（P1）。MLX（P2）是决定性 spike，达标（不劣于现状）
    才进入落地（P3）。
+   → **P0/P1 已于 2026-12-10 完成**：P0 基线复现；P1 的 CoreML EP 本机**全面变差**，
+   否决（见 §9）。低成本苹果加速这条路走不通，收益只能来自 MLX（P2）或真流式（P4）。
 
 ## 2. 现状评估
 
@@ -137,7 +140,55 @@
 6. 许可登记：模型 Apache-2.0、`mlx-audio-swift` MIT、`mlx-swift` MIT——新增依赖须登记
    `THIRD_PARTY_LICENSES.md`。
 
-## 9. 参考资料
+## 9. P0/P1 实测结果（2026-12-10）
+
+本机 Apple Silicon（arm64），sherpa-onnx 2.0.1；语料 `scripts/e2e_test/corpus` 31 条 × 3 轮，
+CER 复用 `scripts/e2e_test/asr_bench/metrics.py`（与云端基线同口径）。
+
+### 9.1 P0 基线（sensevoice int8，provider=cpu）
+
+- 精度：**CER 均值 2.22%**、最差 21.74%（`tech_02` 的「ASR/Opus/Ogg」被同音乱码化）、跨轮抖动 0；
+  分区间最差为 `tech` 10.79% 与 `noise` 3.51%。与 2026-10-28 基线一致，可作为后续对拍锚点。
+- 热延迟：**p50 42ms / p95 142ms**，模型加载 380ms。
+- 报告：`scripts/local_model_eval/results/asr_local_20261210-090808.{json,md}`。
+
+逐环节延迟（真机日志 `VOICESTICK_LATENCY_TRACE=1`，9 个会话 / 84 次 partial 解码）：
+
+| 音频长度 | n | infer avg | infer max | 上屏间隔 avg |
+|---|---|---|---|---|
+| 0-2s | 25 | 103.6ms | 301.6 | 740.7ms |
+| 2-4s | 24 | 175.4 | 213.6 | 778.9 |
+| 4-6s | 16 | 265.2 | 330.6 | 869.0 |
+| 6-8s | 7 | 368.5 | 399.8 | 971.7 |
+| 8-10s | 6 | 446.2 | 489.6 | 1050.0 |
+| ≥10s | 6 | 606.7 | 709.9 | 1211.7 |
+
+- partial 推理 avg 237.4 / p50 202.3 / p95 538.7 ms；节流等待 avg 37.2 ms；Opus 解码 1.0 ms。
+- final（松键后）推理 avg 288.5 ms；UI 侧主队列等待 ≈0，上屏总耗时 partial 1.7 ms、final_paste 3.7 ms。
+- **关键发现：推理耗时随音频长度近线性增长**（0-2s → ≥10s：103.6 → 606.7 ms），
+  证实 §2.1「全量滚动重解码」伪流式的固有代价——这是体验缺口的根因，也是 P2/P4 的优化目标。
+
+### 9.2 P1 sherpa-onnx coreml provider A/B（否决）
+
+同一 harness，31 条 × 3 轮，仅切换 `provider`：
+
+| provider | CER 均值 | 热延迟 p50 | 热延迟 p95 | 模型加载 |
+|---|---|---|---|---|
+| cpu（基线） | **0.0222** | 42.8~43.0 ms | 144.3~146.4 ms | **415~497 ms** |
+| coreml | 0.0250 | 53.8~55.9 ms | 168.9~174.5 ms | 2312~2538 ms |
+
+数值为两次独立运行的范围（抖动在噪声级），原始数据见
+`scripts/local_model_eval/results/asr_local_p1_coreml_ab_20261210.json`。
+
+- **coreml 全面变差**：CER 上升、热延迟与 p95 变慢、模型加载约 5~6×；首个冷推理 64~138 ms。
+- **确认真实启用（非静默回退 CPU）**：控制实验——`provider=cuda` 打印
+  「Please compile with -DSHERPA_ONNX_ENABLE_GPU=ON… Fallback to cpu!」、非法串 `xyz` 打印
+  「Unsupported string: xyz. Fallback to cpu」，而 `coreml` 无任何回退提示 ⇒ provider 列表内含
+  `CoreMLExecutionProvider` 且被真实使用。
+- **结论**：对本项目的 int8 小模型，CoreML EP 的算子拆分/图优化收益为负。**保持 `cpu`，P1 关闭。**
+  低成本「苹果加速」路线走不通，收益只能来自 MLX（P2）或真流式（P4）。
+
+## 10. 参考资料
 
 - [CohereLabs/cohere-transcribe-2.0-nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)
 - [mlx-audio（Python）](https://github.com/Blaizzy/mlx-audio)
