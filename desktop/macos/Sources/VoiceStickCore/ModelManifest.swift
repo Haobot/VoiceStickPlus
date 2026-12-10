@@ -39,16 +39,6 @@ public enum LocalAsrModel: String, CaseIterable, Equatable {
         }
     }
 
-    /// 是否已纳入分发清单（`ModelManifest.entries`）。MLX 权重条目在 P3c 落地前为
-    /// false——下载向导暂不提供该类条目，目录由用户手动放置。
-    /// 见 Doc/Plan/macos-local-asr-mlx-evaluation-and-plan-2026-12-10.md §6。
-    public var isManifestDistributed: Bool {
-        switch self {
-        case .senseVoice, .cohereTranscribe: return true
-        case .cohereTranscribeMLX: return false
-        }
-    }
-
     /// 解析配置字符串；未知/空/当前架构不可用一律回退默认（旧配置无 model 键时向
     /// SenseVoice 兼容；Intel 上写了 mlx 也安全回退）。
     public static func fromConfig(_ raw: String?) -> LocalAsrModel {
@@ -170,6 +160,11 @@ public enum ModelManifest {
     static let hfCohereBase =
         "https://huggingface.co/choppli/"
         + "choppli-cohere-transcribe-2-nano-sherpa/resolve/main"
+    /// Cohere Transcribe 2.0 Nano 的 MLX 权重社区仓（`nativ-community`，P2 评测原件；
+    /// `resolve/main` 直链支持 Range 断点续传）。**macOS 专属**——Windows 不消费。
+    static let hfMlxBase =
+        "https://huggingface.co/nativ-community/"
+        + "cohere-transcribe-2.0-nano-8bit/resolve/main"
     static let githubModelPackBase =
         "https://github.com/Haobot/VoiceStickPlus/releases/download/model-pack-v1"
     /// sherpa-onnx 官方 release（运行时 tarball 的权威源；COS 镜像待发布侧上传，
@@ -220,6 +215,31 @@ public enum ModelManifest {
     static let cohereTokensSHA256 =
         "21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"
 
+    /// Cohere Transcribe 2.0 Nano 的 **MLX 权重**（8bit；Apple Silicon GPU，`mlx-audio-swift`
+    /// 的 `CohereTranscribe2`，安装目录 `cohere-transcribe-2.0-nano-mlx`）。与 sherpa int4
+    /// 条目**文件集不同**：HF 布局五件——`config.json` + 单文件 `model.safetensors`
+    /// + `tokenizer.json` + `tokenizer_config.json`（tokenizer 与词级对齐所需）
+    /// + `processor_config.json`（dither）。`CohereTranscribe2Model.fromModelDirectory`
+    /// 只读这五件（`model.safetensors.index.json` / `special_tokens_map.json` /
+    /// `generation_config.json` / `alignment_tokenizer/` 均不被 Swift 加载器读取）。
+    /// 权威源 = HuggingFace `nativ-community/cohere-transcribe-2.0-nano-8bit`
+    /// （P2 评测原件，CER 1.11%）。**仅 macOS**——Windows manifest 无此条目（平台过滤）。
+    static let mlxConfigBytes: Int64 = 2_422
+    static let mlxConfigSHA256 =
+        "1d19bb6e8606415cc7471971fc8dd9fb06793167c2205a926584f1e98a73bc59"
+    static let mlxWeightsBytes: Int64 = 564_756_155
+    static let mlxWeightsSHA256 =
+        "1fc1671edf42ba9214326b5509d7dffe309c0c64c4bbb91e697e612e0bd91ae8"
+    static let mlxTokenizerBytes: Int64 = 1_816_684
+    static let mlxTokenizerSHA256 =
+        "e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5"
+    static let mlxTokenizerConfigBytes: Int64 = 4_238
+    static let mlxTokenizerConfigSHA256 =
+        "9acb489676f6933e83f121cb0974d1f055b283dca5b7bf7c99cc647c7942abc3"
+    static let mlxProcessorConfigBytes: Int64 = 1_187
+    static let mlxProcessorConfigSHA256 =
+        "c6b8badb39b4621af0348edf9c2fca088ff178d8b6e664933c5023ced493b773"
+
     /// 本地 LLM GGUF：**Ollama registry 的 qwen2.5 Q4_K_M blob（评测验证过的
     /// 原件——2026-10-29 复测：Qwen 官方 ModelScope Q4_K_M 在对齐任务上
     /// accuracy 69% vs blob 76%、在 editform 精修上 damage=1 越线（blob damage=0），
@@ -234,10 +254,10 @@ public enum ModelManifest {
 
     /// 全部条目（下载向导按此渲染勾选列表；顺序即展示序）。
     ///
-    /// 两个 ASR 模型条目并存，但下载向导按所选模型过滤（`entries(for:)`）——同一时刻
-    /// 只装一个识别模型；runtime/LLM 条目恒在。
+    /// 三个 ASR 模型条目并存（SenseVoice / Cohere int4 / Cohere MLX），但下载向导按所选
+    /// 模型过滤（`entries(for:)`）——同一时刻只装一个识别模型；runtime/LLM 条目恒在。
     public static let entries: [EntrySpec] = [
-        asrEntry, cohereAsrEntry, runtimeEntry, llmAlignEntry, llmRefineEntry,
+        asrEntry, cohereAsrEntry, cohereMlxAsrEntry, runtimeEntry, llmAlignEntry, llmRefineEntry,
     ]
 
     /// 按所选模型族过滤的条目集（下载向导用：仅保留当前模型的 ASR 条目，
@@ -341,6 +361,70 @@ public enum ModelManifest {
             cosPrimaryBase + "/" + dir + "/" + rel,
             cosDirectBase + "/" + dir + "/" + rel,
             hfCohereBase + "/" + rel,
+            githubModelPackBase + "/" + dir + "/" + rel,
+        ]
+    }
+
+    /// Cohere Transcribe 2.0 Nano 的 **MLX 权重**（Apple Silicon GPU，`mlx-audio-swift`）。
+    /// 与 sherpa int4 条目二选一（同一时刻只装一个识别模型）；文件集为 HF 布局五件
+    /// （见 mlx* 常量注释）。**仅 macOS**——Windows manifest 无此条目（平台过滤）；
+    /// Intel macOS 上 `LocalAsrModel.availableCases` 亦不列出该族，故本条目不会被选中。
+    static let cohereMlxAsrEntry = EntrySpec(
+        kind: .asr(.cohereTranscribeMLX),
+        required: true,
+        installRoot: LocalAsrModel.cohereTranscribeMLX.installDirName,
+        artifacts: [
+            ArtifactSpec(
+                urls: cohereMlxURLs(rel: "config.json"),
+                files: [
+                    FileSpec(
+                        relPath: "config.json", bytes: mlxConfigBytes,
+                        sha256: mlxConfigSHA256, archiveMember: ""),
+                ],
+                isArchive: false, approxArchiveBytes: 0),
+            ArtifactSpec(
+                urls: cohereMlxURLs(rel: "model.safetensors"),
+                files: [
+                    FileSpec(
+                        relPath: "model.safetensors", bytes: mlxWeightsBytes,
+                        sha256: mlxWeightsSHA256, archiveMember: ""),
+                ],
+                isArchive: false, approxArchiveBytes: 0),
+            ArtifactSpec(
+                urls: cohereMlxURLs(rel: "tokenizer.json"),
+                files: [
+                    FileSpec(
+                        relPath: "tokenizer.json", bytes: mlxTokenizerBytes,
+                        sha256: mlxTokenizerSHA256, archiveMember: ""),
+                ],
+                isArchive: false, approxArchiveBytes: 0),
+            ArtifactSpec(
+                urls: cohereMlxURLs(rel: "tokenizer_config.json"),
+                files: [
+                    FileSpec(
+                        relPath: "tokenizer_config.json", bytes: mlxTokenizerConfigBytes,
+                        sha256: mlxTokenizerConfigSHA256, archiveMember: ""),
+                ],
+                isArchive: false, approxArchiveBytes: 0),
+            ArtifactSpec(
+                urls: cohereMlxURLs(rel: "processor_config.json"),
+                files: [
+                    FileSpec(
+                        relPath: "processor_config.json", bytes: mlxProcessorConfigBytes,
+                        sha256: mlxProcessorConfigSHA256, archiveMember: ""),
+                ],
+                isArchive: false, approxArchiveBytes: 0),
+        ])
+
+    /// MLX 权重单文件四源：COS 正式域名 / COS 新桶直连 / HuggingFace
+    /// `nativ-community/cohere-transcribe-2.0-nano-8bit`（P2 评测原件，**未上 COS 前
+    /// 亦可直接下载**）/ GitHub model-pack（安装目录名 = LocalAsrModel.cohereTranscribeMLX）。
+    static func cohereMlxURLs(rel: String) -> [String] {
+        let dir = LocalAsrModel.cohereTranscribeMLX.installDirName
+        return [
+            cosPrimaryBase + "/" + dir + "/" + rel,
+            cosDirectBase + "/" + dir + "/" + rel,
+            hfMlxBase + "/" + rel,
             githubModelPackBase + "/" + dir + "/" + rel,
         ]
     }

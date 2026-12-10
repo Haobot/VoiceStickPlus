@@ -1,6 +1,6 @@
 # macOS 本地识别引擎 MLX 化评估与优化方案
 
-> 状态：方案（评估完成；**P0 基线已建、P1 已实验并否决、P2 spike 已跑通且达标**，见 §9；**P3 落地进行中——P3a 引擎接线（`#if arch(arm64)` + `VOICESTICK_MLX_MODEL_DIR` env 门控）已实现并提交，P3b 设置项 / P3c 清单与 COS 分发待做**）
+> 状态：方案（评估完成；**P0 基线已建、P1 已实验并否决、P2 spike 已跑通且达标**，见 §9；**P3 落地进行中——P3a 引擎接线、P3b 设置项、P3c 清单/COS 分发（四处同源 + 平台过滤）均已实现；真机验证待做**）
 
 - 日期：2026-12-10
 - 背景：外部专家建议「苹果 Mac 端采用 MLX 模型」。本文评估当前 macOS 本地识别栈，
@@ -140,7 +140,16 @@
     本地化/`AsrReplayCli` 适配。`swift build --arch arm64` 通过、
     `swift run --arch arm64 VoiceStickTests` PASSED 2237/2237（新增平台门控/解析/校验断言）；
     真机验证待做。
-  - **P3c 清单/COS 分发（四处同源 + 平台过滤）** 待做。
+  - **P3c 清单/COS 分发（已完成，2026-12-10）**：`ModelManifest.swift` 新增 `cohereMlxAsrEntry`
+    （HF 布局五件：`config.json` / `model.safetensors` / `tokenizer.json` / `tokenizer_config.json` /
+    `processor_config.json`）与 `cohereMlxURLs`（COS 正式域名 → myqcloud 直连 → HF `nativ-community` →
+    GitHub model-pack 四源）；**删除 `isManifestDistributed`**（三族 ASR 全部纳入分发，MLX 权重进
+    `entries`，下载向导按所选模型过滤即可得条目）。四处同源：`scripts/pack_local_models.py` 加
+    `COHERE_MLX_MODEL_FILES` + `--with-cohere-mlx`、`scripts/setup-mac-local-asr.sh` 加 MLX 下载块 +
+    `--with-cohere-mlx`；**平台过滤**——`desktop/windows/src/model_manifest.cc` 不含 MLX 条目（Windows
+    不编译 MLX），仅加说明注释。`Doc/Ref/cos-distribution.md` 补 MLX 对象（5 行）+ 桶内布局；
+    `Doc/Ref/desktop-config.md` 与 `config.example.toml` 删「MLX 权重未纳入下载向导需手动放置」，改述
+    已纳入。
 - **P4（可选）补真流式 partial**
   当前栈最大体验缺口。若 MLX 流式模型（Voxtral Realtime / Nemotron streaming /
   Parakeet EOU）在本项目语料上 CER 可接受，可顺手补齐真流式 partial 输出
@@ -300,9 +309,9 @@ env 门控；未命中则 sherpa-onnx，Intel/未配置者零感知）。该 env
   残余错误分布（tech_02 `Ogg→AUG`、voice_01 `男声→男生`、noise 句）与 §9.3 P2（xcodebuild 口径）
   一致 ⇒ **SwiftPM 构建下精度未观察到劣化**（真机复测为准）。
 
-- **未做（P3c 与后续）**：~~设置「识别引擎」项（替代 env 门控）~~（P3b 已完成，改为模型下拉即
-  引擎；见 §6）、`ModelManifest`/COS 分发与四处同源（平台过滤）、依赖许可登记（`mlx-audio-swift` MIT /
-  `mlx-swift` MIT）、真机「说话→本地识别→上屏」验收、冷启动 Metal 预热与内嵌 llama.cpp 的 GPU 争用实测。
+- **未做（后续）**：依赖许可登记（`mlx-audio-swift` MIT / `mlx-swift` MIT）、真机「说话→本地识别→上屏」
+  验收、冷启动 Metal 预热与内嵌 llama.cpp 的 GPU 争用实测。（`ModelManifest`/COS 分发与四处同源
+  （平台过滤）已由 P3c 完成，见 §6；设置项已由 P3b 完成。）
 
 ## 10. 参考资料
 

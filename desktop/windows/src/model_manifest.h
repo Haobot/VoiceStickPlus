@@ -25,6 +25,10 @@ enum class ModelKind { kAsr, kRefine };
 //
 // 模型族 ↔ 安装目录名 ↔ 清单条目三处同源（本枚举 + 条目 + macOS
 // ModelManifest.swift / scripts/pack_local_models.py）。
+//
+// 注：macOS 另有 `cohere-transcribe-mlx` 族（同上游模型的 MLX 权重，Apple
+// Silicon GPU，`cohere-transcribe-2.0-nano-mlx`），**仅 macOS**——Windows 不编译
+// MLX，故本枚举与清单不含该族（平台过滤）。
 enum class LocalAsrModel { kSenseVoice, kCohereTranscribe };
 
 // 安装目录名（models/<dir>；与 macOS/清单同源）。

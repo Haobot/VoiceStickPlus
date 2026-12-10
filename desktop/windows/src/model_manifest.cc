@@ -178,6 +178,11 @@ ModelEntrySpec MakeRefineEntry() {
 
 }  // namespace
 
+// 平台过滤：Cohere Transcribe 2.0 Nano 的 **MLX 权重**条目（HF 布局五件，
+// Apple Silicon GPU 经 mlx-audio-swift 推理）**仅 macOS** 消费——Windows 端不
+// 编译 MLX，故本清单不提供该条目（`LocalAsrModel` 亦无对应枚举值）。三端同源
+// 见 macOS ModelManifest.swift 的 cohereMlxAsrEntry 与 scripts/pack_local_models.py
+// 的 COHERE_MLX_MODEL_FILES（后者经 --with-cohere-mlx 显式开启）。
 const std::vector<ModelEntrySpec>& BundledModelEntries() {
     static const std::vector<ModelEntrySpec> kEntries = {
         MakeAsrEntry(),

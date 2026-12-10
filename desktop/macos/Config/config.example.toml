@@ -195,8 +195,8 @@ local_align_timeout_ms = 3000               # 单次对齐超时（500~10000）
 #（Cohere Transcribe 2.0 Nano int4，多语种自动，体积约 0.66 GB）/
 # cohere-transcribe-mlx（Cohere Transcribe 2.0 Nano 的 MLX 权重，走 Apple Silicon GPU，
 # 仅 arm64；Intel 与 < macOS 14 会自动回退默认，设置下拉也不列出）。三者下载向导按所选
-# 模型只装其一（MLX 权重暂未纳入下载向导，需手动放置到安装目录）；均自动识别语言，
-# 无需配置 language。
+# 模型只装其一（MLX 权重已纳入下载向导，也可 scripts/setup-mac-local-asr.sh
+# --with-cohere-mlx 安装）；均自动识别语言，无需配置 language。
 # models_dir 留空 = 默认路径（macOS: ~/Library/Application Support/VoiceStick/models/
 # <所选模型安装目录名>；Windows: exe 同级 models/）。
 [local_asr]

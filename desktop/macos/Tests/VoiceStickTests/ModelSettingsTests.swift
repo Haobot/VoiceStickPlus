@@ -88,9 +88,9 @@ private func testManifestWellFormedAndBucketGuard() {
     check(ModelManifest.entries.filter { !$0.kind.isAsr && $0.kind != .runtime }
         .allSatisfy { !$0.required }, "Manifest.llmOptional")
 
-    // 已纳入分发的 ASR 模型族都在清单内（MLX 条目 P3c 落地前 isManifestDistributed=false，
-    // 不进本清单），且 entries(for:) 只留所选模型族（runtime/LLM 恒在）。
-    let distributedAsrModels = LocalAsrModel.allCases.filter { $0.isManifestDistributed }
+    // 全部 ASR 模型族都纳入分发（P3c 起三族齐全：SenseVoice / Cohere int4 / Cohere MLX），
+    // 且 entries(for:) 只留所选模型族（runtime/LLM 恒在）。
+    let distributedAsrModels = LocalAsrModel.allCases
     let asrModels = ModelManifest.entries.compactMap { entry -> LocalAsrModel? in
         if case .asr(let model) = entry.kind { return model }
         return nil
@@ -120,6 +120,21 @@ private func testManifestWellFormedAndBucketGuard() {
               "Manifest.cohereInstallRoot")
     } else {
         check(false, "Manifest.cohereEntryExists")
+    }
+
+    // Cohere MLX 条目 HF 布局五件（config / 单文件 safetensors / tokenizer /
+    // tokenizer_config / processor_config）落同一安装根。
+    if let mlx = ModelManifest.entries.first(where: {
+        if case .asr(.cohereTranscribeMLX) = $0.kind { return true }; return false
+    }) {
+        let relPaths = Set(mlx.artifacts.flatMap { $0.files.map { $0.relPath } })
+        check(relPaths == ["config.json", "model.safetensors", "tokenizer.json",
+                           "tokenizer_config.json", "processor_config.json"],
+              "Manifest.cohereMlxFiles \(relPaths)")
+        check(mlx.installRoot == LocalAsrModel.cohereTranscribeMLX.installDirName,
+              "Manifest.cohereMlxInstallRoot")
+    } else {
+        check(false, "Manifest.cohereMlxEntryExists")
     }
 
     // dylib 成员路径与引擎搜索序的安装位一致（lib/ 前缀）。
@@ -195,6 +210,26 @@ private func testManifestSyncWithPythonPack() {
             check(false, "Manifest.pyPackHasCohereEntry.\(name)")
         }
     }
+
+    // Cohere Transcribe 2.0 Nano MLX 五文件对拍（py COHERE_MLX_MODEL_FILES ↔ Swift 常量）。
+    let mlxDir = LocalAsrModel.cohereTranscribeMLX.installDirName
+    let mlxExpect: [(String, Int64, String)] = [
+        ("config.json", ModelManifest.mlxConfigBytes, ModelManifest.mlxConfigSHA256),
+        ("model.safetensors", ModelManifest.mlxWeightsBytes, ModelManifest.mlxWeightsSHA256),
+        ("tokenizer.json", ModelManifest.mlxTokenizerBytes, ModelManifest.mlxTokenizerSHA256),
+        ("tokenizer_config.json", ModelManifest.mlxTokenizerConfigBytes,
+         ModelManifest.mlxTokenizerConfigSHA256),
+        ("processor_config.json", ModelManifest.mlxProcessorConfigBytes,
+         ModelManifest.mlxProcessorConfigSHA256),
+    ]
+    for (name, bytes, sha) in mlxExpect {
+        if let entry = byRelPath["\(mlxDir)/\(name)"] {
+            checkEqual(bytes, entry.bytes, "Manifest.syncCohereMlxBytes.\(name)")
+            checkEqual(sha, entry.sha, "Manifest.syncCohereMlxSHA.\(name)")
+        } else {
+            check(false, "Manifest.pyPackHasCohereMlxEntry.\(name)")
+        }
+    }
 }
 
 // MARK: - 本地模型族 / 平台门控（P3b）
@@ -202,15 +237,12 @@ private func testManifestSyncWithPythonPack() {
 /// 校验 `LocalAsrModel` 枚举的平台门控与解析回退：
 /// - arm64 上 `availableCases` 含 MLX，Intel 上不含（MLX 需 Apple Silicon GPU）；
 /// - `fromConfig` 对未知 / 架构不可用值回退默认（Intel 写 mlx 安全回退）；
-/// - MLX 安装目录名 / 分发标记；
+/// - MLX 安装目录名；
 /// - `validateModelsDir` MLX 分支（config.json + 至少一个 *.safetensors）。
 private func testLocalAsrModelPlatformGating() {
-    // installDirName / 分发标记。
+    // installDirName。
     checkEqual(LocalAsrModel.cohereTranscribeMLX.installDirName,
                "cohere-transcribe-2.0-nano-mlx", "Model.mlxInstallDirName")
-    check(!LocalAsrModel.cohereTranscribeMLX.isManifestDistributed, "Model.mlxNotDistributedYet")
-    check(LocalAsrModel.senseVoice.isManifestDistributed, "Model.senseVoiceDistributed")
-    check(LocalAsrModel.cohereTranscribe.isManifestDistributed, "Model.cohereDistributed")
 
     // 架构可用集与解析：MLX 仅 arm64 可选。
     #if arch(arm64)

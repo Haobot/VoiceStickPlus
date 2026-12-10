@@ -12,6 +12,8 @@
 #           ModelScope 国内直连。SHA-256 与 scripts/pack_local_models.py（Windows
 #           分发清单）及 desktop/windows/CMakeLists sherpa-onnx 段同源锁定。
 # Cohere 体积约 0.69 GB，仅当 --with-cohere 时下载（对齐 pack_local_models.py）。
+# Cohere MLX 权重体积约 0.53 GB，仅当 --with-cohere-mlx 时下载（仅 arm64；对齐
+# pack_local_models.py 的 --with-cohere-mlx）。
 
 set -euo pipefail
 
@@ -36,16 +38,30 @@ COHERE_ENCODER_DATA_SHA256="11578f6b291907a062353bdd0fdfb96d68bf12283b007d9638e5
 COHERE_DECODER_SHA256="51c9adbf4d6a2524d2024a2ca445152e171dd735c7637c75f229f608a1cb2e19"
 COHERE_DECODER_DATA_SHA256="6c0ca42832d509d6700af31141d2f7d3c6f643c294b4b7532f7a949722d60a70"
 COHERE_TOKENS_SHA256="21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899"
+# Cohere Transcribe 2.0 Nano 的 MLX 权重（8bit，Apple Silicon GPU，仅供 macOS；
+# 上游 nativ-community/cohere-transcribe-2.0-nano-8bit，P2 评测原件）。
+# 文件集为 HF 布局五件（权重单文件 model.safetensors，无 external-data）。
+# 体积约 0.53 GB，仅当 --with-cohere-mlx 时下载（对齐 pack_local_models.py）。
+MLX_URL_BASE="https://huggingface.co/nativ-community/cohere-transcribe-2.0-nano-8bit/resolve/main"
+MLX_DIR="cohere-transcribe-2.0-nano-mlx"
+MLX_CONFIG_SHA256="1d19bb6e8606415cc7471971fc8dd9fb06793167c2205a926584f1e98a73bc59"
+MLX_WEIGHTS_SHA256="1fc1671edf42ba9214326b5509d7dffe309c0c64c4bbb91e697e612e0bd91ae8"
+MLX_TOKENIZER_SHA256="e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5"
+MLX_TOKENIZER_CONFIG_SHA256="9acb489676f6933e83f121cb0974d1f055b283dca5b7bf7c99cc647c7942abc3"
+MLX_PROCESSOR_CONFIG_SHA256="c6b8badb39b4621af0348edf9c2fca088ff178d8b6e664933c5023ced493b773"
 
 WITH_COHERE=0
+WITH_COHERE_MLX=0
 for arg in "$@"; do
     [[ "${arg}" == "--with-cohere" ]] && WITH_COHERE=1
+    [[ "${arg}" == "--with-cohere-mlx" ]] && WITH_COHERE_MLX=1
 done
 
 sha256_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
 mkdir -p "${DEST_ROOT}/sherpa-onnx/lib" "${DEST_ROOT}/sense-voice-int8-2024-07-17"
 [[ "${WITH_COHERE}" == "1" ]] && mkdir -p "${DEST_ROOT}/${COHERE_DIR}"
+[[ "${WITH_COHERE_MLX}" == "1" ]] && mkdir -p "${DEST_ROOT}/${MLX_DIR}"
 
 # ---- sherpa-onnx dylib（c-api + onnxruntime 两个 dylib）----
 DYLIB_CAPI="${DEST_ROOT}/sherpa-onnx/lib/libsherpa-onnx-c-api.dylib"
@@ -130,9 +146,44 @@ if [[ "${WITH_COHERE}" == "1" ]]; then
     fi
 fi
 
+## ---- Cohere Transcribe 2.0 Nano MLX 权重（可选，--with-cohere-mlx，仅 arm64）----
+if [[ "${WITH_COHERE_MLX}" == "1" ]]; then
+    MLX_WEIGHTS="${DEST_ROOT}/${MLX_DIR}/model.safetensors"
+    MLX_CONFIG="${DEST_ROOT}/${MLX_DIR}/config.json"
+    if [[ -f "${MLX_WEIGHTS}" && -f "${MLX_CONFIG}" ]] \
+        && [[ "$(sha256_of "${MLX_WEIGHTS}")" == "${MLX_WEIGHTS_SHA256}" ]] \
+        && [[ "$(sha256_of "${MLX_CONFIG}")" == "${MLX_CONFIG_SHA256}" ]]; then
+        echo "Cohere Transcribe 2.0 Nano MLX 权重已就位且校验通过，跳过"
+    else
+        TMP=$(mktemp -d)
+        trap 'rm -rf "${TMP}"' EXIT
+        echo "下载 Cohere Transcribe 2.0 Nano MLX 权重（HuggingFace，必要时请先 export https_proxy，约 0.53 GB）..."
+        for f in config.json model.safetensors tokenizer.json tokenizer_config.json processor_config.json; do
+            curl -fL --retry 3 -o "${TMP}/${f}" "${MLX_URL_BASE}/${f}"
+        done
+        check_sha() {
+            local actual
+            actual=$(sha256_of "${TMP}/$1")
+            if [[ "${actual}" != "$2" ]]; then
+                echo "SHA-256 校验失败: $1" >&2
+                echo "  期望 $2" >&2
+                echo "  实际 ${actual}" >&2
+                exit 1
+            fi
+        }
+        check_sha config.json "${MLX_CONFIG_SHA256}"
+        check_sha model.safetensors "${MLX_WEIGHTS_SHA256}"
+        check_sha tokenizer.json "${MLX_TOKENIZER_SHA256}"
+        check_sha tokenizer_config.json "${MLX_TOKENIZER_CONFIG_SHA256}"
+        check_sha processor_config.json "${MLX_PROCESSOR_CONFIG_SHA256}"
+        cp "${TMP}/config.json" "${TMP}/model.safetensors" "${TMP}/tokenizer.json" "${TMP}/tokenizer_config.json" "${TMP}/processor_config.json" "${DEST_ROOT}/${MLX_DIR}/"
+        echo "已安装 Cohere Transcribe MLX 权重到 ${DEST_ROOT}/${MLX_DIR}/"
+    fi
+fi
+
 echo ""
 echo "完成。在 config.toml 中启用："
 echo "  [local_asr]"
 echo "  enabled = true"
-echo "  model = \"sense-voice\"   # 或 \"cohere-transcribe\""
-echo "（两模型均自动识别语言；models_dir 留空即默认路径）"
+echo "  model = \"sense-voice\"   # 或 \"cohere-transcribe\" / \"cohere-transcribe-mlx\"（仅 arm64）"
+echo "（各模型均自动识别语言；models_dir 留空即默认路径）"

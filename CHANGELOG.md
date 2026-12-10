@@ -4,7 +4,7 @@
 
 - 修复（macOS）：设置「启动音频调试」在安装包中恒弹「找不到脚本」——`spectrogram_server.py` 此前只在仓库树内能被解析，装到 `/Applications/VoiceStick.app` 后从 exe 向上逐级查找命中不了仓库根；现由 `build-macos.sh` 随包拷入 `Contents/Resources/`，脚本解析新增 bundle 资源探测（开发构建仍走 exe 同目录/仓库根回退）。
 - 修复（Windows）：设置「打开频谱查看器」同一缺陷——MSI 此前未打包 `spectrogram_server.py`（脚本解析第一支「exe 同目录」注释里写着"预留 MSI 打包"却从未落地）；现由 CMake POST_BUILD 拷入构建目录、`VoiceStick.wxs` 随 MSI 装到 exe 同级，装包后按钮命中第一探测点。
-- 新增（macOS）：**本地离线识别新增 MLX（Apple GPU）引擎选项（实验）**——`[local_asr].model` 新增 `cohere-transcribe-mlx`（Cohere Transcribe 2.0 Nano 的 MLX 权重，走 Apple Silicon GPU），设置「识别模型」下拉即引擎选择：选该族走 MLX、选其余走 sherpa-onnx（CPU）；仅 arm64 且 macOS 14+ 可用（Intel / 更旧系统下拉不列出该族，配置写入该值解析回退默认，缺失/失败回退 sherpa-onnx）。MLX 权重暂未纳入下载向导（后续落地），需手动放置到安装目录。
+- 新增（macOS）：**本地离线识别新增 MLX（Apple GPU）引擎选项（实验）**——`[local_asr].model` 新增 `cohere-transcribe-mlx`（Cohere Transcribe 2.0 Nano 的 MLX 权重，走 Apple Silicon GPU），设置「识别模型」下拉即引擎选择：选该族走 MLX、选其余走 sherpa-onnx（CPU）；仅 arm64 且 macOS 14+ 可用（Intel / 更旧系统下拉不列出该族，配置写入该值解析回退默认，缺失/失败回退 sherpa-onnx）。MLX 权重（HF 布局五件，约 539MB）已纳入下载向导（按所选模型出条目，多源回退 + SHA-256 校验；也可 `scripts/setup-mac-local-asr.sh --with-cohere-mlx` 安装）。
 
 ## v2.5.0
 
