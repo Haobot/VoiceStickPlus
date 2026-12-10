@@ -140,8 +140,14 @@ public final class LocalAsrClient: ASRClient {
             thread.start()
         }
         if engineNew {
-            NSLog("LocalAsr engine ready model=%@ models=%@ threads=%d",
-                  model.rawValue, modelsDir, numThreads)
+            // kind 区分实际引擎（P3a MLX / 默认 sherpa）——否则 MLX 路径会误报 model=sense-voice。
+            #if arch(arm64)
+            let engineKind = (engine is MLXOfflineAsrEngine) ? "mlx" : "sherpa"
+            #else
+            let engineKind = "sherpa"
+            #endif
+            NSLog("LocalAsr engine ready kind=%@ model=%@ models=%@ threads=%d",
+                  engineKind, model.rawValue, modelsDir, numThreads)
         }
         return true
     }
