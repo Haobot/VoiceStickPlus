@@ -259,11 +259,18 @@ public struct LocalAsrSettings: Equatable {
     public var refineModel = ""
     /// CPU 推理线程数（M 系性能/能效核混合，默认 4 稳妥；Windows 默认 6 为 x86）。
     public var refineNumThreads = 4
+    /// partial 推理节流周期（ms）：worker 对「当前全量音频」滚动重解码，两次推理至少
+    /// 间隔该值——直接决定流式上屏间隔（gap ≈ 周期 + 单次推理耗时）。默认 300
+    ///（2026-12-10 由 600 下调以缩短文字流动间隔）；键名与 Windows 同名。
+    public var partialIntervalMs = 300
 
     public static let `default` = LocalAsrSettings()
 
     /// 加载钳位（与 Windows app_config.h kLocalRefineThreadsMin/Max 一致）。
     public static let refineThreadsRange = 1...32
+
+    /// partial 节流周期加载钳位（50~2000ms；Windows 同区间，越界回落默认）。
+    public static let partialIntervalRange = 50...2000
 
     /// 解析实际模型目录：空 = 默认路径（按所选模型族的安装目录名）；`~` 展开；
     /// 相对路径以配置目录为基准。
@@ -773,6 +780,10 @@ public struct KeySpec: Equatable {
                 max(threads, LocalAsrSettings.refineThreadsRange.lowerBound),
                 LocalAsrSettings.refineThreadsRange.upperBound)
         }
+        if let value = file.partial_interval_ms {
+            settings.partialIntervalMs = clampVoiceEditValue(
+                value, range: LocalAsrSettings.partialIntervalRange)
+        }
         return settings
     }
 
@@ -784,6 +795,7 @@ public struct KeySpec: Equatable {
         file.enabled = values["enabled"].map { boolValue($0, default: fallback.enabled) }
         file.model = values["model"]
         file.models_dir = values["models_dir"]
+        file.partial_interval_ms = values["partial_interval_ms"].flatMap(Int.init)
         return localAsrSettingsValue(file, default: fallback)
     }
 

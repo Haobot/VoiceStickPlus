@@ -911,6 +911,7 @@ public struct AppConfig {
         models_dir = "\(localAsr.modelsDir.tomlEscaped)"
         refine_model = "\(localAsr.refineModel.tomlEscaped)"
         refine_num_threads = \(localAsr.refineNumThreads)
+        partial_interval_ms = \(localAsr.partialIntervalMs)
         """
     }
 
@@ -924,6 +925,7 @@ public struct AppConfig {
         file.models_dir = values["models_dir"]
         file.refine_model = values["refine_model"]
         file.refine_num_threads = values["refine_num_threads"].flatMap { Int($0) }
+        file.partial_interval_ms = values["partial_interval_ms"].flatMap { Int($0) }
         return file
     }
 

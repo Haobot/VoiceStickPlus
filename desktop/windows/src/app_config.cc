@@ -759,6 +759,11 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
             if (auto value = TomlBool(*local_asr, "refine_cross_turn")) {
                 config.local_asr.refine_cross_turn = *value;
             }
+            if (auto value = TomlInt(*local_asr, "partial_interval_ms")) {
+                if (*value >= 50 && *value <= 2000) {
+                    config.local_asr.partial_interval_ms = *value;
+                }
+            }
         }
         // [license]：离线授权（串码激活 + 试用锚点 + 防回拨 last_seen）。
         // 串码是密文签名，落盘无妨；不敏感之外的内容不落盘。
@@ -1207,6 +1212,7 @@ void AppConfig::WriteTo(const std::filesystem::path& path) const {
     output << "refine_enabled = " << (local_asr.refine_enabled ? "true" : "false") << "\n";
     output << "refine_model = \"" << TomlEscape(local_asr.refine_model) << "\"\n";
     output << "refine_num_threads = " << local_asr.refine_num_threads << "\n";
+    output << "partial_interval_ms = " << local_asr.partial_interval_ms << "\n";
     if (!local_asr.refine_prompt.empty()) {  // 空=内置默认，不落盘降噪
         output << "refine_prompt = \"" << TomlEscape(local_asr.refine_prompt) << "\"\n";
     }

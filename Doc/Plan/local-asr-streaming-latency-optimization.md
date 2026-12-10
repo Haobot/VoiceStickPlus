@@ -173,11 +173,15 @@ BLE 音频 chunk ──► Coordinator.handleAudioFrame
 
 > 收益按「gap ≈ 600 + infer」模型推演；P0 数据可直接由 §2 取数命令验证。
 
-### P0 — 缩短节流周期（低风险、立竿见影）
+### P0 — 缩短节流周期（低风险、立竿见影）✅ 已实现（2026-12-10）
 - **做法**：`LocalAsrClient.partialInterval` 600ms → **300ms**（提为配置项 `[local_asr].partial_interval_ms`，默认 300，双端 macOS/Windows 同步）。
+- **实现**：
+  - macOS：`LocalAsrClient.defaultPartialIntervalMs = 300`，构造参数 `partialIntervalMs`（来自 `config.localAsr.partialIntervalMs`）；`ConfigFileModels`/`ConfigDomain`（`LocalAsrSettings.partialIntervalMs`，钳位 `50...2000`）/`AppConfig` 双写、`TencentASRClient` 工厂接线、`config.example.toml` 注释、`LocalAsrTests` 断言（默认值 + 序列化）。
+  - Windows：`app_config.h` 新增 `LocalAsrConfig.partial_interval_ms = 300`，`app_config.cc` 解析（钳位 50~2000）与序列化；`local_asr_client_win.cc` `kDefaultPartialIntervalMs = 300` + `Impl::partial_interval_ms` + 构造参数；`local_asr_client_win.h` 构造声明新增 `partial_interval_ms = 300`；`win32_app.cc` 调用点传 `config_.local_asr.partial_interval_ms` 并把该值并入本地 mic runtime 幂等键（改配置即重建运行件）。
+- **验证**：macOS 编译通过、`swift run VoiceStickTests` 全绿（2221/2221）；真机 A/B 待用户复测（确认 `gap avg ≈ 300 + infer_ms`，较修复前整体 −300ms）。
 - **预期收益**：gap **整体 −300ms**（等量）。短句(0-4s) 从 ~660ms → **~350ms**；长句(≥10s) 从 ~905ms → **~600ms**。文字流动节奏约快一倍。
 - **代价/风险**：单位时间推理次数翻倍（短句 44–83ms、长句 ~300ms 单次）。占空比：长句 300/300≈100% 需关注 CPU/发热与耗电；短句占空比 <30% 无压力。
-- **验证**：改后重跑 §2 取数命令，确认 `gap avg ≈ 300 + infer`；真机主观确认流动更顺、无卡顿。
+- **验证口径**：改后重跑 §2 取数命令，确认 `gap avg ≈ 300 + infer`；真机主观确认流动更顺、无卡顿。
 
 ### P1 — 降低单次推理成本（根治 infer 线性增长，中风险）
 - **P1a 前缀封存 + 尾窗重解码（推荐）**：按静音/标点把「已定稿前缀」封存，只对「当前活跃尾窗」重解码后与定稿前缀拼接——单次推理时长从 ∝ 总长 降为 ∝ 尾窗长（目标 <3s）。需引入轻量 VAD 或利用标点切句；跨段文本连贯性需实测。
@@ -191,11 +195,11 @@ BLE 音频 chunk ──► Coordinator.handleAudioFrame
 - **UI**：真机 `ui wait_ms` 已实测 ≈0（非瓶颈），无需处理。
 
 ### 建议优先级
-**§5-0 引擎复用（已完成并真机验证）→ P0（先做，1 个常量+配置项）→ P1b（对照实验，近乎零成本）→ P1a（架构改造，收益最大）→ P2**。P0+P1b 可在不引入架构风险的前提下先拿到可观体感提升。
+**§5-0 引擎复用（已完成并真机验证）→ P0（✅ 已实现，双端配置项 `partial_interval_ms`）→ P1b（对照实验，近乎零成本）→ P1a（架构改造，收益最大）→ P2**。P0+P1b 可在不引入架构风险的前提下先拿到可观体感提升。
 
 ## 7. 待补测项（工具已就绪）
 
 - [x] 真机 `open` 启动 app，取 **UI 侧 ui wait_ms** —— 已取，≈0（非瓶颈，见 §5-5）。
 - [x] 真机取 **协调器 0.5s 门控** 与 BLE 传输对首字的实际贡献（keydown→首 partial 明细）—— 已取（§4.6，新增 `first_audio` 锚点区分设备音频起点与门控），并据此定位头号根因（§5-0）。
-- [ ] P0/P1b/P1a 各做一轮 A/B，用同一取数命令出报告对比。
+- [ ] P0/P1b/P1a 各做一轮 A/B，用同一取数命令出报告对比 —— P0 代码已就位，待真机复测出 A/B。
 - [ ] Windows 端 `local_asr_client_win.cc` 同构改造 + 同口径埋点（保持双端行为对拍）——注意 Windows 引擎本就跨会话复用，仅需补 timeline/UI 埋点对齐口径。

@@ -5,7 +5,8 @@ import Foundation
 /// 与 Windows `local_asr_client_win.cc` 同构（含调度语义），双端行为对拍口径：
 ///
 /// 数据流：`sendOggOpusChunk` 攒 Ogg 字节流（与 BLE 路径同格式），worker 线程
-/// 按 600ms 节流周期对「当前全量音频」增量 Opus 解码 + 离线模型滚动重解码，
+/// 按节流周期（默认 300ms，见 `defaultPartialIntervalMs`）对「当前全量音频」增量
+/// Opus 解码 + 离线模型滚动重解码，
 /// 录音期间持续触发 onPartial（空文本不上报，录音起始静音阶段保持 Listening
 /// 显示）；isLast 时最终推理触发 onFinal——无新增样本则复用上次推理结果
 /// （松键即出，省一次推理）。回调在 worker 线程触发（与云端客户端的网络线程
@@ -21,9 +22,12 @@ import Foundation
 /// 已释放 self 的窗口（Swift 无 Thread.join，此为无 UAF 的等价形态）。
 public final class LocalAsrClient: ASRClient {
 
-    /// partial 推理节流周期：两次推理至少间隔 600ms——首块立即解码尽快出首个
-    /// partial，其后按周期轮转；单次推理超过周期时完成后立即追赶下一轮。
-    static let partialInterval = TimeInterval(600) / 1000
+    /// partial 推理节流周期默认值（ms）：两次推理至少间隔该值——首块立即解码尽快出
+    /// 首个 partial，其后按周期轮转；单次推理超过周期时完成后立即追赶下一轮。
+    /// 2026-12-10 由 600 下调为 300（缩短文字流动间隔，见
+    /// Doc/Plan/local-asr-streaming-latency-optimization.md §6 P0）；可经
+    /// `[local_asr].partial_interval_ms` 覆盖（与 Windows 同名键）。
+    public static let defaultPartialIntervalMs = 300
 
     public var onPartial: ((String) -> Void)?
     public var onSegment: ((ASRSegment) -> Void)?
@@ -37,6 +41,8 @@ public final class LocalAsrClient: ASRClient {
     private let model: LocalAsrModel
     private let modelsDir: String
     private let numThreads: Int32
+    /// partial 推理节流周期（秒）：来自 `partialIntervalMs`（默认 300ms）。
+    private let partialInterval: TimeInterval
     /// 实际使用的推理引擎：生产 = SherpaOfflineAsrEngine，测试 = 构造注入的假引擎
     ///（跳过模型校验与创建）。**跨会话复用**：首个 start 创建后缓存于此，后续 start
     /// 直接复用（与 Windows `impl_->engine` 同构）——否则每会话都会重建识别器、
@@ -53,12 +59,17 @@ public final class LocalAsrClient: ASRClient {
     ///   - modelsDir: 模型目录（SenseVoice 含 model.int8.onnx + tokens.txt；
     ///     Cohere 含 encoder/decoder（各带 .data）+ tokens.txt）。
     ///   - numThreads: 推理线程数（与 Windows 同默认 2：离线模型短句足够）。
+    ///   - partialIntervalMs: partial 节流周期（ms），来自 `[local_asr].partial_interval_ms`
+    ///     （默认 300，与 Windows 同名键）。
     ///   - engineOverride: 测试注入假引擎；非空时跳过模型目录校验与生产引擎创建。
     public init(model: LocalAsrModel = .default, modelsDir: String,
-                numThreads: Int32 = 2, engineOverride: OfflineAsrEngine? = nil) {
+                numThreads: Int32 = 2,
+                partialIntervalMs: Int = LocalAsrClient.defaultPartialIntervalMs,
+                engineOverride: OfflineAsrEngine? = nil) {
         self.model = model
         self.modelsDir = modelsDir
         self.numThreads = numThreads
+        self.partialInterval = TimeInterval(max(1, partialIntervalMs)) / 1000
         self.engine = engineOverride
     }
 
@@ -99,6 +110,7 @@ public final class LocalAsrClient: ASRClient {
         ctx.cancelled = false
         ctx.engine = engine
         ctx.owner = self   // 回调出口桥（emit* 经 weak owner 派发）
+        ctx.partialInterval = partialInterval
         ctx.resetSessionLocked()
         let needWorker = !ctx.workerStarted
         ctx.workerStarted = true
@@ -199,6 +211,8 @@ public final class LocalAsrClient: ASRClient {
         var oggVersion: UInt64 = 0    // 每次追加递增：worker 据此判断有新数据
         var isLastReceived = false
         var oggBuffer = Data()
+        /// partial 节流周期（秒）：start 时由实例写入，worker 读出（恒定值）。
+        var partialInterval = TimeInterval(LocalAsrClient.defaultPartialIntervalMs) / 1000
         // 延迟埋点（VOICESTICK_LATENCY_TRACE=1 时有意义）：chunk 计数与首/末到达时刻，
         // 供 worker 计算「新音频等了多少毫秒才被解码」（wait_ms / lag_ms）。
         var chunkCount = 0
@@ -296,6 +310,7 @@ public final class LocalAsrClient: ASRClient {
             let chunkCount = ctx.chunkCount
             let firstChunk = ctx.firstChunkUptime
             let arrival = ctx.lastChunkUptime
+            let partialInterval = ctx.partialInterval
             ctx.unlock()
             // 出锁即「解码开始」：与 arrival 的差 = 新音频被节流压了多久（wait_ms）。
             let jobStart = LatencyTrace.now()

@@ -566,7 +566,8 @@ enum ASRClientFactory {
             return LocalAsrClient(
                 model: config.localAsr.model,
                 modelsDir: config.localAsr.resolvedModelsDir(
-                    configDirectory: AppConfig.configDirectory))
+                    configDirectory: AppConfig.configDirectory),
+                partialIntervalMs: config.localAsr.partialIntervalMs)
         }
         switch config.asrProvider {
         case .tencent:

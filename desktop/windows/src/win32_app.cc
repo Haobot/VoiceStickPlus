@@ -1771,11 +1771,13 @@ void Win32App::SyncLocalMicRuntime() {
         // 复用旧引擎会继续按旧配置解码；两模型均自动识别语言，无语言键）。
         const LocalAsrModel model = LocalAsrModelFromConfig(config_.local_asr.model);
         const std::string runtime_key =
-            models_dir + "|" + LocalAsrModelConfigName(model);
+            models_dir + "|" + LocalAsrModelConfigName(model) + "|" +
+            std::to_string(config_.local_asr.partial_interval_ms);
         if (runtime_key != local_mic_models_dir_applied_) {
             coordinator_->SetLocalMicRuntime(
                 std::make_unique<WasapiMicCapture>(),
-                std::make_unique<LocalAsrClient>(models_dir, 2, nullptr, model));
+                std::make_unique<LocalAsrClient>(models_dir, 2, nullptr, model,
+                                                 config_.local_asr.partial_interval_ms));
             local_mic_models_dir_applied_ = runtime_key;
             LogLine("Local mic runtime ready, models: " + models_dir +
                     " model: " + LocalAsrModelConfigName(model));

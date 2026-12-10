@@ -21,10 +21,13 @@
 namespace voicestick {
 namespace {
 
-// partial 推理节流周期：worker 对当前全量音频滚动重解码，两次推理至少间隔
-// 600ms——首块立即解码尽快出首个 partial，其后按周期轮转；单次推理超过周期时
+// partial 推理节流周期默认值（ms）：worker 对当前全量音频滚动重解码，两次推理至少
+// 间隔该值——首块立即解码尽快出首个 partial，其后按周期轮转；单次推理超过周期时
 // 完成后立即追赶下一轮（长录音下 partial 频率随推理耗时自然下降，不丢尾）。
-constexpr auto kPartialIntervalMs = std::chrono::milliseconds(600);
+// 2026-12-10 由 600 下调为 300（缩短文字流动间隔，见
+// Doc/Plan/local-asr-streaming-latency-optimization.md §6 P0）；可经
+// [local_asr].partial_interval_ms 覆盖（与 macOS 同名键）。
+constexpr int kDefaultPartialIntervalMs = 300;
 
 // SenseVoice 推理吃的 float 样本与 16-bit PCM 的换算（sherpa-onnx 惯例 [-1,1]）。
 std::vector<float> Pcm16ToFloat(const std::vector<std::int16_t>& pcm) {
@@ -128,6 +131,8 @@ struct LocalAsrClient::Impl {
     std::string models_dir;
     int num_threads = 2;
     LocalAsrModel model = LocalAsrModel::kSenseVoice;
+    // partial 节流周期（ms），来自 [local_asr].partial_interval_ms（默认 300）。
+    int partial_interval_ms = kDefaultPartialIntervalMs;
 
     std::string last_start_error;
     // 实际使用的推理引擎：生产 = SherpaOfflineAsrEngine（跨会话复用），
@@ -265,7 +270,7 @@ struct LocalAsrClient::Impl {
                 } else if (!throttle_armed) {   // 首块即失败：武装节流防高频重试
                     throttle_armed = true;
                     next_decode_time = std::chrono::steady_clock::now() +
-                                       kPartialIntervalMs;
+                                       std::chrono::milliseconds(partial_interval_ms);
                 }
                 continue;
             }
@@ -288,7 +293,8 @@ struct LocalAsrClient::Impl {
             if (cancelled.load()) continue;
             last_text = text;
             last_decoded_samples = pcm.size();
-            next_decode_time = std::chrono::steady_clock::now() + kPartialIntervalMs;
+            next_decode_time = std::chrono::steady_clock::now() +
+                               std::chrono::milliseconds(partial_interval_ms);
             throttle_armed = true;
             if (final_job) {
                 client->on_final(text);
@@ -303,12 +309,15 @@ struct LocalAsrClient::Impl {
 
 LocalAsrClient::LocalAsrClient(std::string models_dir, int num_threads,
                                std::unique_ptr<SenseVoiceEngine> engine_override,
-                               LocalAsrModel model)
+                               LocalAsrModel model, int partial_interval_ms)
     : impl_(std::make_unique<Impl>()) {
     impl_->models_dir = std::move(models_dir);
     impl_->num_threads = num_threads;
     impl_->engine = std::move(engine_override);
     impl_->model = model;
+    if (partial_interval_ms > 0) {
+        impl_->partial_interval_ms = partial_interval_ms;
+    }
     impl_->client = this;
 }
 

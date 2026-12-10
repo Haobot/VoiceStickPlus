@@ -175,6 +175,8 @@ public struct LocalAsrConfigFile: Decodable {
     public var models_dir: String?
     public var refine_model: String?
     public var refine_num_threads: Int?
+    /// partial 推理节流周期（ms）；缺省回退默认（300）。
+    public var partial_interval_ms: Int?
 }
 
 /// [device.<id>.interaction] 表：键名与顶层一致。

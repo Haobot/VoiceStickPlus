@@ -261,6 +261,7 @@ func runLocalAsrTests() {
         let config = AppConfig.parse(text: toml)
         check(config.localAsr.enabled, "LAsr: [local_asr] enabled 解析")
         check(config.localAsr.modelsDir == "/opt/vs-models", "LAsr: models_dir 解析")
+        check(config.localAsr.partialIntervalMs == 300, "LAsr: partial_interval_ms 默认 300")
         // 默认（无表）：enabled=false。
         check(!AppConfig.defaults.localAsr.enabled, "LAsr: 默认关闭")
 
@@ -292,6 +293,8 @@ func runLocalAsrTests() {
         check(saved.contains("[local_asr]"), "LAsr: 序列化含 [local_asr] 段")
         check(saved.contains("models_dir = \"/opt/vs-models\""),
               "LAsr: 序列化保留自定义 models_dir")
+        check(saved.contains("partial_interval_ms = 300"),
+              "LAsr: 序列化含 partial_interval_ms")
     }
 
     // ============================================================
