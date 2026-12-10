@@ -2962,6 +2962,11 @@ public final class VoiceStickCoordinator {
                 appID: frontmostAppBundleID?()
             )
             voiceEditGeneration += 1
+            // 只记长度与目标应用（不记文本内容）：删除被 app_changed 拒绝时，
+            // 日志要能直接看出「文本注入到了哪个应用」——2026-12-10 真机排查时
+            // 缺这条只能去翻系统前台切换日志才能定位。
+            NSLog("voice_edit record: len=%d app=%@", text.count,
+                  lastInjection?.appID ?? "nil")
         }
         // 新注入清追问 pending 与撤销锚点（批次 2：pending 只等待对上一条指令的
         // 应答；新注入后字段必不等于编辑后状态，撤销记录一并作废）。
@@ -3221,7 +3226,12 @@ public final class VoiceStickCoordinator {
             return .failure(.noInjection)
         }
         let elapsed = Date().timeIntervalSince(record.injectedAt)
-        guard let recordedApp = record.appID, frontmostAppBundleID?() == recordedApp else {
+        let currentApp = frontmostAppBundleID?()
+        guard let recordedApp = record.appID, currentApp == recordedApp else {
+            // 拒绝时同时记「记录里的应用」与「当前前台应用」：只记当前值无法判断
+            // 是用户真的切了应用，还是注入时记错了目标（2026-12-10 排查实测教训）。
+            NSLog("voice_edit app_changed recorded=%@ current=%@",
+                  record.appID ?? "nil", currentApp ?? "nil")
             return .failure(.appChanged)
         }
         // 辅助功能权限与 CGEvent 注入同源：权限被收回后注入会被静默丢弃。

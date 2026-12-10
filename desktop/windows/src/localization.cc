@@ -638,7 +638,7 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kVoiceEditDeletedAll)] = "Deleted this dictation";
     table[Index(StringId::kVoiceEditNoTarget)] = "No voice input to delete";
     table[Index(StringId::kVoiceEditWrongWindow)] =
-        "The active window changed; nothing deleted";
+        "App changed; nothing deleted. Select typed text first.";
     table[Index(StringId::kVoiceEditElevated)] = "Cannot delete in an elevated window";
     table[Index(StringId::kVoiceEditCursorMoved)] = "Cursor moved; nothing deleted";
     table[Index(StringId::kVoiceEditSelectionActive)] = "Clear the selection first";
@@ -1276,7 +1276,7 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kVoiceEditDeletedSentences)] = "已删除最后 %d 句";
     table[Index(StringId::kVoiceEditDeletedAll)] = "已删除本次输入";
     table[Index(StringId::kVoiceEditNoTarget)] = "没有可删除的语音输入";
-    table[Index(StringId::kVoiceEditWrongWindow)] = "前台窗口已变化，未删除";
+    table[Index(StringId::kVoiceEditWrongWindow)] = "前台窗口已变化，未删除；删除手打内容请先选中";
     table[Index(StringId::kVoiceEditElevated)] = "目标窗口权限较高，无法删除";
     table[Index(StringId::kVoiceEditCursorMoved)] = "光标位置已变化，未删除";
     table[Index(StringId::kVoiceEditSelectionActive)] = "请先取消选中";
