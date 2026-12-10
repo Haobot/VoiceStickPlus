@@ -1,6 +1,6 @@
 # macOS 本地识别引擎 MLX 化评估与优化方案
 
-> 状态：方案（评估完成；**P0 基线已建、P1 已实验并否决、P2 spike 已跑通且达标**，见 §9；P3 落地未实现）
+> 状态：方案（评估完成；**P0 基线已建、P1 已实验并否决、P2 spike 已跑通且达标**，见 §9；**P3 落地进行中——P3a 引擎接线（`#if arch(arm64)` + `VOICESTICK_MLX_MODEL_DIR` env 门控）已实现并提交，P3b 设置项 / P3c 清单与 COS 分发待做**）
 
 - 日期：2026-12-10
 - 背景：外部专家建议「苹果 Mac 端采用 MLX 模型」。本文评估当前 macOS 本地识别栈，
@@ -125,6 +125,12 @@
   下载向导新增 MLX 条目（`ModelManifest` + COS + 四处同源 + 平台过滤），
   设置新增「识别引擎」选择项，arm64 + macOS 14 双门控，缺失/失败回退 sherpa-onnx；
   Windows 不动。
+  - **P3a 引擎接线（已完成，2026-12-10）**：新增 `MLXOfflineAsrEngine`（`#if arch(arm64)`，
+    `mlx-audio-swift` 的 `CohereTranscribe2` clean 模式，懒加载、失败降级空文本），
+    `LocalAsrClient.start` 在 arm64 且 `VOICESTICK_MLX_MODEL_DIR` 指定目录时选 MLX、
+    否则回退 sherpa-onnx；`Package.swift` 增 MLX 依赖。env 变量为本地验证入口。
+    `swift build` 通过、`swift run VoiceStickTests` PASSED 2223/2223；真机验证待做。
+  - **P3b 设置项 UI**、**P3c 清单/COS 分发（四处同源 + 平台过滤）** 待做。
 - **P4（可选）补真流式 partial**
   当前栈最大体验缺口。若 MLX 流式模型（Voxtral Realtime / Nemotron streaming /
   Parakeet EOU）在本项目语料上 CER 可接受，可顺手补齐真流式 partial 输出
