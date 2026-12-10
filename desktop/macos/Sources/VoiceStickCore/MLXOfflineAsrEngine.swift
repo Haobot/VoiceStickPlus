@@ -7,18 +7,21 @@ import MLXAudioSTT
 /// （`mlx-audio-swift`），实现与 `SherpaOfflineAsrEngine` 同构的 `OfflineAsrEngine`
 /// （整段 16kHz 单声道 PCM16 → 文本），供 `LocalAsrClient` 在同一流式调度下替换使用。
 ///
-/// 平台门控：整个文件以 `#if arch(arm64)` 编译——Intel Mac 不引入 MLX 引擎，由
-/// `LocalAsrClient` 回退 sherpa-onnx。运行时以 MLX Metal 后端推理，故要求 macOS 14+
-/// （与 app 部署目标一致，见 Package.swift）。
+/// 平台门控：整个文件以 `#if arch(arm64)` 编译——Intel Mac 不引入 MLX 引擎，其
+/// `LocalAsrModel.cohereTranscribeMLX` 在配置解析阶段即回退 sherpa-onnx。运行时以
+/// MLX Metal 后端推理，故要求 macOS 14+（与 app 部署目标一致，见 Package.swift）。
 ///
 /// 加载时机：模型加载为**懒加载**（首次 `decode` 时、在 worker 线程）——MLX 权重约
 /// 0.6GB，绝不可在 `start`（主线程）同步加载；引擎跨会话复用（`LocalAsrClient` 缓存），
 /// 仅首个会话付一次加载代价。加载失败经 `decode` 返回空文本如实降级（与 sherpa
 /// 解码失败同口径；不静默切云端）。
 ///
+/// 目录校验在 `LocalAsrClient.validateModelsDir(_:model:)`（start 前置快速报错）；
+/// 此处只负责加载与推理。
+///
 /// 精度口径：MLX Metal kernel 的默认编译（SwiftPM 无 xcconfig）与上游参考（Python MLX，
 /// `MTL_FAST_MATH=NO`）存在数值差异；P2 评测（xcodebuild + `Config/MLX.xcconfig`）
-/// 的 CER 达标，SwiftPM 构建的误差需在 P3 真机复测。见方案 §9.3。
+/// 的 CER 达标，SwiftPM 构建下 §9.4 回放与 P2 口径一致（真机复测为准）。见方案 §9.3/§9.4。
 public final class MLXOfflineAsrEngine: OfflineAsrEngine {
 
     /// 转写模式：clean（去口语、加标点与 ITN，对齐 sherpa 的 use_punct/use_itn=1）。
@@ -29,26 +32,9 @@ public final class MLXOfflineAsrEngine: OfflineAsrEngine {
     /// 已加载模型（懒加载后缓存；仅 worker 线程读写，无需加锁）。
     private var model: (any STTGenerationModel)?
 
-    /// MLX 权重目录显式指定（`VOICESTICK_MLX_MODEL_DIR`）时创建。
-    /// 不做磁盘校验（`validateModelDir` 由调用方在 start 前置调用）；加载在首次 decode。
+    /// MLX 权重目录（`LocalAsrClient` 已按 `validateModelsDir` 校验存在性；加载在首次 decode）。
     public init(modelDir: String) {
         self.modelDir = modelDir
-    }
-
-    /// 目录存在性校验（仅供 start 快速报错；不做哈希，UI 线程可调用）。
-    /// 需 `config.json` 与至少一个 `*.safetensors` 权重。
-    public static func validateModelDir(_ dir: String) -> String? {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: (dir as NSString).appendingPathComponent("config.json")) else {
-            return "MLX 识别模型未就位: \(dir)（需 config.json）"
-        }
-        let hasWeights = (try? fm.contentsOfDirectory(atPath: dir))?.contains {
-            $0.hasSuffix(".safetensors")
-        } ?? false
-        guard hasWeights else {
-            return "MLX 识别模型未就位: \(dir)（需 *.safetensors 权重）"
-        }
-        return nil
     }
 
     // MARK: - OfflineAsrEngine

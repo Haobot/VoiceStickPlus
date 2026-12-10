@@ -123,14 +123,24 @@
   **结论**：MLX（Cohere Nano clean）是有效升级路径，**进入 P3**。
 - **P3 落地（仅 P2 达标才做）**
   下载向导新增 MLX 条目（`ModelManifest` + COS + 四处同源 + 平台过滤），
-  设置新增「识别引擎」选择项，arm64 + macOS 14 双门控，缺失/失败回退 sherpa-onnx；
-  Windows 不动。
+  设置「识别模型」下拉新增 MLX 模型项（**模型族即引擎选择**——不新增独立「识别引擎」
+  字段/控件；选 MLX 项走 MLX 引擎，选其余走 sherpa-onnx），arm64 + macOS 14 双门控，
+  缺失/失败回退 sherpa-onnx；Windows 不动。
   - **P3a 引擎接线（已完成，2026-12-10）**：新增 `MLXOfflineAsrEngine`（`#if arch(arm64)`，
     `mlx-audio-swift` 的 `CohereTranscribe2` clean 模式，懒加载、失败降级空文本），
-    `LocalAsrClient.start` 在 arm64 且 `VOICESTICK_MLX_MODEL_DIR` 指定目录时选 MLX、
-    否则回退 sherpa-onnx；`Package.swift` 增 MLX 依赖。env 变量为本地验证入口。
-    `swift build` 通过、`swift run VoiceStickTests` PASSED 2223/2223；真机验证待做。
-  - **P3b 设置项 UI**、**P3c 清单/COS 分发（四处同源 + 平台过滤）** 待做。
+    `LocalAsrClient.start` 在 arm64 选 MLX、否则回退 sherpa-onnx；`Package.swift` 增 MLX 依赖
+    （锁 revision）。`swift build --arch arm64` 通过、`swift run --arch arm64 VoiceStickTests`
+    PASSED 2223/2223；真机验证待做。
+  - **P3b 设置项（已完成，2026-12-10）**：`LocalAsrModel` 新增 `cohereTranscribeMLX`
+    （rawValue `cohere-transcribe-mlx`，安装目录 `cohere-transcribe-2.0-nano-mlx`）；
+    `availableCases`（arm64 全量 / Intel 过滤 MLX）驱动设置下拉与配置解析；`fromConfig` 对
+    Intel 上写入的 mlx 值安全回退默认；引擎路由由 env 门控改为按 model（**删除
+    `VOICESTICK_MLX_MODEL_DIR` 本地验证入口**）；`isManifestDistributed=false`（MLX 权重暂不进
+    `entries`，下载向导不提供、需手动放置）；设置下拉/状态行（跳过 sherpa dylib 检查）/
+    本地化/`AsrReplayCli` 适配。`swift build --arch arm64` 通过、
+    `swift run --arch arm64 VoiceStickTests` PASSED 2237/2237（新增平台门控/解析/校验断言）；
+    真机验证待做。
+  - **P3c 清单/COS 分发（四处同源 + 平台过滤）** 待做。
 - **P4（可选）补真流式 partial**
   当前栈最大体验缺口。若 MLX 流式模型（Voxtral Realtime / Nemotron streaming /
   Parakeet EOU）在本项目语料上 CER 可接受，可顺手补齐真流式 partial 输出
@@ -267,15 +277,17 @@ arm64 / macOS 14 双门控 + 回退 sherpa-onnx），并同步把 app 最低版�
 ### 9.4 P3a 引擎接线：本地验证（2026-12-10）
 
 `LocalAsrClient.start` 已接 `MLXOfflineAsrEngine`（`#if arch(arm64)` + `VOICESTICK_MLX_MODEL_DIR`
-env 门控；未命中则 sherpa-onnx，Intel/未配置者零感知）。
+env 门控；未命中则 sherpa-onnx，Intel/未配置者零感知）。该 env 门控为 P3a 临时本地验证入口，
+**P3b 已删除**（改为按 `model` 路由，见 §6 P3b 条）。
 
 - **构建**：`swift build --arch arm64` 全绿（冷启 392s / 增量 52s）；MLX Metal kernel 由 SwiftPM
   自身 Metal 插件编成 `mlx-swift_Cmlx.bundle/…/default.metallib`（见 §9.3 更正）。
-- **单测**：**2223/2223**。**注意**：必须 `env -u VOICESTICK_MLX_MODEL_DIR` 跑——设了该变量会命中
-  MLX 门控、绕过 sherpa 模型目录校验，导致 3 条 sherpa 路径断言失败（fail 文案：
-  「模型未就位 start 返回 false」等）。
+- **单测**：**2223/2223**。**注意（仅 P3a 期间）**：必须 `env -u VOICESTICK_MLX_MODEL_DIR` 跑——
+  设了该变量会命中 MLX 门控、绕过 sherpa 模型目录校验，导致 3 条 sherpa 路径断言失败（fail 文案：
+  「模型未就位 start 返回 false」等）。**P3b 起该 env 门控已删，此坑不复存在**（P3b 单测 2237/2237）。
 - **引擎回放**（`AsrReplayCli` + `VOICESTICK_MLX_MODEL_DIR` 指向 HF 缓存
-  `nativ-community/cohere-transcribe-2.0-nano-8bit`；日志 `MLX ASR model loaded: …` 证明确走 MLX）：
+  `nativ-community/cohere-transcribe-2.0-nano-8bit`；日志 `MLX ASR model loaded: …` 证明确走 MLX。
+  **P3b 起**：env 入口已删，改传模型位置参数 `cohere-transcribe-mlx` + 模型目录）：
 
   | 语料 | MLX 输出 | 参考文本 |
   |---|---|---|
@@ -288,9 +300,9 @@ env 门控；未命中则 sherpa-onnx，Intel/未配置者零感知）。
   残余错误分布（tech_02 `Ogg→AUG`、voice_01 `男声→男生`、noise 句）与 §9.3 P2（xcodebuild 口径）
   一致 ⇒ **SwiftPM 构建下精度未观察到劣化**（真机复测为准）。
 
-- **未做（P3b/P3c 与后续）**：设置「识别引擎」项（替代 env 门控）、`ModelManifest`/COS 分发与四处
-  同源（平台过滤）、依赖许可登记（`mlx-audio-swift` MIT / `mlx-swift` MIT）、真机「说话→本地识别→
-  上屏」验收、冷启动 Metal 预热与内嵌 llama.cpp 的 GPU 争用实测。
+- **未做（P3c 与后续）**：~~设置「识别引擎」项（替代 env 门控）~~（P3b 已完成，改为模型下拉即
+  引擎；见 §6）、`ModelManifest`/COS 分发与四处同源（平台过滤）、依赖许可登记（`mlx-audio-swift` MIT /
+  `mlx-swift` MIT）、真机「说话→本地识别→上屏」验收、冷启动 Metal 预热与内嵌 llama.cpp 的 GPU 争用实测。
 
 ## 10. 参考资料
 

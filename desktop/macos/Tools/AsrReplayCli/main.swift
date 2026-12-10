@@ -42,52 +42,56 @@ print("dylib 命中:", dylibs.first { FileManager.default.fileExists(atPath: $0)
 var stream = OggOpusStream()
 let parseOK = OggOpusDemuxer.parse(ogg, into: &stream)
 print("demux: ok=\(parseOK) packets=\(stream.packets.count) rate=\(stream.sampleRate) ch=\(stream.channels)")
-if let engine = try? SherpaOfflineAsrEngine(
-    model: model, modelsDir: modelsDir) {
-    let dec = try! AudioOpusDecoder()
-    var pcm = [Int16]()
-    for p in stream.packets {
-        if let f = dec.decode(p) { pcm.append(contentsOf: f) }
+let dec = try! AudioOpusDecoder()
+var pcm = [Int16]()
+for p in stream.packets {
+    if let f = dec.decode(p) { pcm.append(contentsOf: f) }
+}
+print("decoded pcm samples: \(pcm.count) (\(Double(pcm.count)/16000.0)s)")
+
+// 直接推理：仅 sherpa 引擎路径。MLX 权重不经 sherpa——模型即引擎选择，选
+// `cohere-transcribe-mlx` 时只走下方 client 路径（LocalAsrClient 内部路由到 MLX）。
+if model != .cohereTranscribeMLX {
+    guard let engine = try? SherpaOfflineAsrEngine(
+        model: model, modelsDir: modelsDir) else {
+        print("引擎创建失败！")
+        exit(1)
     }
-    print("decoded pcm samples: \(pcm.count) (\(Double(pcm.count)/16000.0)s)")
     let t0 = Date()
     let text = engine.decode(pcm)
     print(String(format: "直接推理(%.0fms): \"%@\"", -t0.timeIntervalSinceNow*1000, text))
+}
 
-    // 再过完整 client 状态机（按页分块喂，模拟 BLE chunk 节奏）
-    let client = LocalAsrClient(model: model, modelsDir: modelsDir)
-    var partialCount = 0
-    var sawFinal = false
-    client.onPartial = { partialCount += 1; print("  onPartial[\(partialCount)]: \($0)") }
-    client.onFinal = { sawFinal = true; print("  onFinal: \($0)") }
-    client.onError = { print("  onError: \($0)") }
-    let t1 = Date()
-    let ok = client.start(options: ASRSessionOptions())
-    print(String(format: "client.start = %@ (%.0fms)", "\(ok)", -t1.timeIntervalSinceNow*1000))
-    if ok {
-        // 分块喂：paced 时按 ~20ms 音频节奏（模拟 BLE 实时到达），否则均分 5 块一次喂完。
-        let duration = Double(pcm.count) / 16000.0
-        let chunks = paced ? max(1, Int(duration / 0.02)) : 5
-        let chunkSize = max(1, ogg.count / chunks)
-        var i = 0
-        var nextTick = Date()
-        while i < ogg.count {
-            let end = min(i + chunkSize, ogg.count)
-            client.sendOggOpusChunk(ogg.subdata(in: i..<end), isLast: end == ogg.count)
-            i = end
-            if paced, i < ogg.count {
-                // 按绝对节拍补偿处理耗时，保证总跨度≈音频时长（否则时延被系统性放大）。
-                nextTick = nextTick.addingTimeInterval(0.02)
-                let delay = nextTick.timeIntervalSinceNow
-                if delay > 0 { Thread.sleep(forTimeInterval: delay) } else { nextTick = Date() }
-            }
+// 再过完整 client 状态机（按页分块喂，模拟 BLE chunk 节奏）
+let client = LocalAsrClient(model: model, modelsDir: modelsDir)
+var partialCount = 0
+var sawFinal = false
+client.onPartial = { partialCount += 1; print("  onPartial[\(partialCount)]: \($0)") }
+client.onFinal = { sawFinal = true; print("  onFinal: \($0)") }
+client.onError = { print("  onError: \($0)") }
+let t1 = Date()
+let ok = client.start(options: ASRSessionOptions())
+print(String(format: "client.start = %@ (%.0fms)", "\(ok)", -t1.timeIntervalSinceNow*1000))
+if ok {
+    // 分块喂：paced 时按 ~20ms 音频节奏（模拟 BLE 实时到达），否则均分 5 块一次喂完。
+    let duration = Double(pcm.count) / 16000.0
+    let chunks = paced ? max(1, Int(duration / 0.02)) : 5
+    let chunkSize = max(1, ogg.count / chunks)
+    var i = 0
+    var nextTick = Date()
+    while i < ogg.count {
+        let end = min(i + chunkSize, ogg.count)
+        client.sendOggOpusChunk(ogg.subdata(in: i..<end), isLast: end == ogg.count)
+        i = end
+        if paced, i < ogg.count {
+            // 按绝对节拍补偿处理耗时，保证总跨度≈音频时长（否则时延被系统性放大）。
+            nextTick = nextTick.addingTimeInterval(0.02)
+            let delay = nextTick.timeIntervalSinceNow
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) } else { nextTick = Date() }
         }
-        // 等 final 回调最多 30s
-        let deadline = Date().addingTimeInterval(30)
-        while !sawFinal, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-        print("done (partialCount=\(partialCount) sawFinal=\(sawFinal))")
     }
-} else {
-    print("引擎创建失败！")
-    exit(1)
+    // 等 final 回调最多 30s
+    let deadline = Date().addingTimeInterval(30)
+    while !sawFinal, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+    print("done (partialCount=\(partialCount) sawFinal=\(sawFinal))")
 }

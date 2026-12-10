@@ -1,6 +1,7 @@
 import Foundation
 
-/// 本地离线 ASR 客户端：sherpa-onnx SenseVoice-Small int8 或 Cohere Transcribe。
+/// 本地离线 ASR 客户端：sherpa-onnx（SenseVoice-Small int8 / Cohere Transcribe 2.0
+/// Nano int4）或 MLX（Cohere Transcribe 2.0 Nano MLX 权重，Apple Silicon）。
 /// 实现标准 `ASRClient` 接口——协调器经工厂切换本地/云端，音频管线零改动。
 /// 与 Windows `local_asr_client_win.cc` 同构（含调度语义），双端行为对拍口径：
 ///
@@ -89,17 +90,17 @@ public final class LocalAsrClient: ASRClient {
 
         var engine = self.engine
         if engine == nil {
-            // P3a：arm64 + macOS 14（部署目标已抬）下，若显式指定 MLX 权重目录则用 MLX 引擎
-            // （Apple Silicon GPU）；其余情况（Intel / 未配置）回退 sherpa-onnx，零感知。
-            // 设置项在 P3b 落地；P3a 用环境变量做本地验证入口。
-            // 见 Doc/Plan/macos-local-asr-mlx-evaluation-and-plan-2026-12-10.md §6/§9.3。
+            // P3b：模型族即引擎选择——`.cohereTranscribeMLX`（仅 arm64 可解析到）走 MLX
+            // 引擎（Apple Silicon GPU），其余走 sherpa-onnx（CPU）。Intel 上 MLX 项在
+            // `LocalAsrModel.fromConfig` 已回退，不会到达这里。
+            // 见 Doc/Plan/macos-local-asr-mlx-evaluation-and-plan-2026-12-10.md §6。
             #if arch(arm64)
-            if let mlxDir = LocalAsrClient.configuredMLXModelDir {
-                if let error = MLXOfflineAsrEngine.validateModelDir(mlxDir) {
+            if model == .cohereTranscribeMLX {
+                if let error = LocalAsrClient.validateModelsDir(modelsDir, model: model) {
                     lastStartError = error
                     return false
                 }
-                engine = MLXOfflineAsrEngine(modelDir: mlxDir)
+                engine = MLXOfflineAsrEngine(modelDir: modelsDir)
                 self.engine = engine
             }
             #endif
@@ -188,20 +189,11 @@ public final class LocalAsrClient: ASRClient {
 
     // MARK: - 校验（与 Windows Validate*ModelsDir 同口径文案）
 
-    #if arch(arm64)
-    /// P3a：MLX 引擎的权重目录（环境变量 `VOICESTICK_MLX_MODEL_DIR` 显式指定）。
-    /// 为空 ⇒ 用默认 sherpa-onnx 栈（Intel / 未配置 MLX 的门控回退）；进程级恒定。
-    static let configuredMLXModelDir: String? = {
-        guard let dir = ProcessInfo.processInfo.environment["VOICESTICK_MLX_MODEL_DIR"],
-              !dir.isEmpty else { return nil }
-        return dir
-    }()
-    #endif
-
     /// 校验模型目录是否含所选模型族所需文件：有效返回 nil，无效返回中文错误描述
     /// （只查存在性，不哈希——UI 线程也调用，不能冻结）。
     /// - SenseVoice：model.int8.onnx + tokens.txt。
     /// - Cohere Transcribe Nano：encoder.onnx(+.data) + decoder.onnx(+.data) + tokens.txt。
+    /// - Cohere Transcribe Nano（MLX）：config.json + 至少一个 *.safetensors 权重。
     public static func validateModelsDir(_ modelsDir: String, model: LocalAsrModel = .default) -> String? {
         let fm = FileManager.default
         func path(_ name: String) -> String {
@@ -220,6 +212,17 @@ public final class LocalAsrClient: ASRClient {
             where !fm.fileExists(atPath: path(name)) {
                 return "本地识别模型未就位: \(modelsDir)（需 Cohere Transcribe encoder.onnx、"
                     + "encoder.onnx.data、decoder.onnx、decoder.onnx.data 与 tokens.txt）"
+            }
+            return nil
+        case .cohereTranscribeMLX:
+            guard fm.fileExists(atPath: path("config.json")) else {
+                return "本地识别模型未就位: \(modelsDir)（需 MLX 权重 config.json）"
+            }
+            let hasWeights = (try? fm.contentsOfDirectory(atPath: modelsDir))?.contains {
+                $0.hasSuffix(".safetensors")
+            } ?? false
+            guard hasWeights else {
+                return "本地识别模型未就位: \(modelsDir)（需 MLX 权重 *.safetensors）"
             }
             return nil
         }

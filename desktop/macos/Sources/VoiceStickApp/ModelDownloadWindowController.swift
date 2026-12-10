@@ -200,6 +200,9 @@ final class ModelDownloadWindowController: NSWindowController, NSWindowDelegate 
             switch model {
             case .senseVoice: return tr(.modelDownloadEntryAsr)
             case .cohereTranscribe: return tr(.modelDownloadEntryAsrCohere)
+            // MLX 权重条目在 P3c 落地后才进清单（`isManifestDistributed == false`），
+            // 现在不可达；补齐只为穷尽 switch。
+            case .cohereTranscribeMLX: return tr(.settingsLocalModelCohereMLX)
             }
         case .runtime: return tr(.modelDownloadEntryRuntime)
         case .llm(let id): return tr(.modelDownloadEntryLlm, id)

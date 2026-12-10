@@ -6,28 +6,57 @@ import Foundation
 /// - `cohereTranscribe`：Cohere Transcribe 2.0 Nano int4（社区 sherpa-onnx 导出，
 ///   `cohere-transcribe-2.0-nano-int4`）；多语种自动识别（上游实现仍要求传一个
 ///   合法 language 占位符，为使 prompt 合法由引擎内部固定，非用户可配）。
+/// - `cohereTranscribeMLX`：同上游模型的 MLX 权重（HuggingFace 布局，Apple Silicon
+///   GPU 经 `mlx-audio-swift` 推理）。模型项即「引擎」选择：选它即走 MLX 引擎，
+///   选前两者走 sherpa-onnx（见 `LocalAsrClient.start`）。**仅 arm64 可用**
+///   （Intel 不编译 MLX，`availableCases`/`fromConfig` 自动回退）。
 ///
 /// 模型族 ↔ 安装目录名 ↔ 清单条目三处同源（本枚举 + ModelManifest 条目 +
 /// Windows model_manifest.cc / scripts/pack_local_models.py）。
 public enum LocalAsrModel: String, CaseIterable, Equatable {
     case senseVoice = "sense-voice"
     case cohereTranscribe = "cohere-transcribe"
+    case cohereTranscribeMLX = "cohere-transcribe-mlx"
 
     public static let `default` = LocalAsrModel.senseVoice
+
+    /// 当前架构下可用的模型族（MLX 需 Apple Silicon；Intel 只列 sherpa-onnx 两款）。
+    /// UI 下拉、配置解析与「选中模型」回退都以此为准。
+    public static var availableCases: [LocalAsrModel] {
+        #if arch(arm64)
+        return allCases
+        #else
+        return allCases.filter { $0 != .cohereTranscribeMLX }
+        #endif
+    }
 
     /// 安装目录名（`models/<installDirName>`；与 Windows/清单同源）。
     public var installDirName: String {
         switch self {
         case .senseVoice: return "sense-voice-int8-2024-07-17"
         case .cohereTranscribe: return "cohere-transcribe-2.0-nano-int4"
+        case .cohereTranscribeMLX: return "cohere-transcribe-2.0-nano-mlx"
         }
     }
 
-    /// 解析配置字符串；未知/空回退默认（旧配置无 model 键时向 SenseVoice 兼容）。
+    /// 是否已纳入分发清单（`ModelManifest.entries`）。MLX 权重条目在 P3c 落地前为
+    /// false——下载向导暂不提供该类条目，目录由用户手动放置。
+    /// 见 Doc/Plan/macos-local-asr-mlx-evaluation-and-plan-2026-12-10.md §6。
+    public var isManifestDistributed: Bool {
+        switch self {
+        case .senseVoice, .cohereTranscribe: return true
+        case .cohereTranscribeMLX: return false
+        }
+    }
+
+    /// 解析配置字符串；未知/空/当前架构不可用一律回退默认（旧配置无 model 键时向
+    /// SenseVoice 兼容；Intel 上写了 mlx 也安全回退）。
     public static func fromConfig(_ raw: String?) -> LocalAsrModel {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty else { return .default }
-        return LocalAsrModel(rawValue: trimmed) ?? .default
+              !trimmed.isEmpty,
+              let model = LocalAsrModel(rawValue: trimmed),
+              availableCases.contains(model) else { return .default }
+        return model
     }
 }
 

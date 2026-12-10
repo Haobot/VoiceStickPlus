@@ -203,6 +203,10 @@ public final class SherpaOfflineAsrEngine: OfflineAsrEngine {
                 config.decoding_method = decodeBuf.baseAddress
                 recognizer = createRecognizer(&config)
             }}}}}}
+        case .cohereTranscribeMLX:
+            // MLX 权重不经 sherpa-onnx；由 `LocalAsrClient` 路由到 MLXOfflineAsrEngine，
+            // 不会构造本引擎。防御性拒绝（而非静默建错识别器）。
+            throw EngineError.recognizerCreateFailed
         }
         guard recognizer != nil else {
             throw EngineError.recognizerCreateFailed

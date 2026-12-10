@@ -197,7 +197,7 @@ final class SettingsWindowController: NSWindowController {
         // 本地语音识别（离线）条件行（显隐见 updateVisibility；顺序对齐 Windows：
         // provider → 密钥/资源 → 模型 → 模型目录 → 状态+下载 → 热词）。
         localModelPopup.removeAllItems()
-        localModelPopup.addItems(withTitles: LocalAsrModel.allCases.map {
+        localModelPopup.addItems(withTitles: LocalAsrModel.availableCases.map {
             Self.localModelDisplayName($0)
         })
         localModelPopup.target = self
@@ -508,7 +508,7 @@ final class SettingsWindowController: NSWindowController {
             providerPopup.selectItem(at: providerPopup.numberOfItems - 1)
         }
         apiKeyField.stringValue = apiKey(for: config.asrProvider)
-        if let modelIndex = LocalAsrModel.allCases.firstIndex(of: config.localAsr.model) {
+        if let modelIndex = LocalAsrModel.availableCases.firstIndex(of: config.localAsr.model) {
             localModelPopup.selectItem(at: modelIndex)
         }
         localModelsDirField.stringValue = config.localAsr.modelsDir
@@ -697,13 +697,14 @@ final class SettingsWindowController: NSWindowController {
         switch model {
         case .senseVoice: return tr(.settingsLocalModelSenseVoice)
         case .cohereTranscribe: return tr(.settingsLocalModelCohere)
+        case .cohereTranscribeMLX: return tr(.settingsLocalModelCohereMLX)
         }
     }
 
     /// 当前下拉选中的模型族（越界回退默认）。
     private func selectedLocalModel() -> LocalAsrModel {
         let index = localModelPopup.indexOfSelectedItem
-        let all = LocalAsrModel.allCases
+        let all = LocalAsrModel.availableCases
         return all.indices.contains(index) ? all[index] : .default
     }
 
@@ -730,7 +731,8 @@ final class SettingsWindowController: NSWindowController {
         let resolved = settings.resolvedModelsDir(configDirectory: AppConfig.configDirectory)
         localModelsDirField.placeholderString = resolved
         if LocalAsrClient.validateModelsDir(resolved, model: model) == nil {
-            if SherpaOfflineAsrEngine.runtimeDylibAvailable() {
+            // MLX 运行时随 app 链接（MLX Swift），不依赖 sherpa-onnx dylib——仅 sherpa 路径查。
+            if model == .cohereTranscribeMLX || SherpaOfflineAsrEngine.runtimeDylibAvailable() {
                 localStatusField.stringValue = tr(.settingsLocalStatusReady)
                 localStatusField.textColor = .systemGreen
             } else {

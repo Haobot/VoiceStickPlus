@@ -11,6 +11,7 @@ func runModelSettingsTests() {
     testProviderPopupMapping()
     testManifestWellFormedAndBucketGuard()
     testManifestSyncWithPythonPack()
+    testLocalAsrModelPlatformGating()
     testDownloaderHelpers()
     testDownloaderDirectFileMultiSourceFallback()
     testDownloaderChecksumMismatchCleansPart()
@@ -87,13 +88,16 @@ private func testManifestWellFormedAndBucketGuard() {
     check(ModelManifest.entries.filter { !$0.kind.isAsr && $0.kind != .runtime }
         .allSatisfy { !$0.required }, "Manifest.llmOptional")
 
-    // 两个 ASR 模型族都在清单内，且 entries(for:) 只留所选模型族（runtime/LLM 恒在）。
+    // 已纳入分发的 ASR 模型族都在清单内（MLX 条目 P3c 落地前 isManifestDistributed=false，
+    // 不进本清单），且 entries(for:) 只留所选模型族（runtime/LLM 恒在）。
+    let distributedAsrModels = LocalAsrModel.allCases.filter { $0.isManifestDistributed }
     let asrModels = ModelManifest.entries.compactMap { entry -> LocalAsrModel? in
         if case .asr(let model) = entry.kind { return model }
         return nil
     }
-    check(Set(asrModels) == Set(LocalAsrModel.allCases), "Manifest.bothAsrModelsPresent")
-    for model in LocalAsrModel.allCases {
+    check(Set(asrModels) == Set(distributedAsrModels), "Manifest.distributedAsrModelsPresent")
+    check(!distributedAsrModels.isEmpty, "Manifest.distributedAsrModelsNonEmpty")
+    for model in distributedAsrModels {
         let filtered = ModelManifest.entries(for: model)
         let filteredAsr = filtered.compactMap { entry -> LocalAsrModel? in
             if case .asr(let m) = entry.kind { return m }
@@ -191,6 +195,53 @@ private func testManifestSyncWithPythonPack() {
             check(false, "Manifest.pyPackHasCohereEntry.\(name)")
         }
     }
+}
+
+// MARK: - 本地模型族 / 平台门控（P3b）
+
+/// 校验 `LocalAsrModel` 枚举的平台门控与解析回退：
+/// - arm64 上 `availableCases` 含 MLX，Intel 上不含（MLX 需 Apple Silicon GPU）；
+/// - `fromConfig` 对未知 / 架构不可用值回退默认（Intel 写 mlx 安全回退）；
+/// - MLX 安装目录名 / 分发标记；
+/// - `validateModelsDir` MLX 分支（config.json + 至少一个 *.safetensors）。
+private func testLocalAsrModelPlatformGating() {
+    // installDirName / 分发标记。
+    checkEqual(LocalAsrModel.cohereTranscribeMLX.installDirName,
+               "cohere-transcribe-2.0-nano-mlx", "Model.mlxInstallDirName")
+    check(!LocalAsrModel.cohereTranscribeMLX.isManifestDistributed, "Model.mlxNotDistributedYet")
+    check(LocalAsrModel.senseVoice.isManifestDistributed, "Model.senseVoiceDistributed")
+    check(LocalAsrModel.cohereTranscribe.isManifestDistributed, "Model.cohereDistributed")
+
+    // 架构可用集与解析：MLX 仅 arm64 可选。
+    #if arch(arm64)
+    check(LocalAsrModel.availableCases.contains(.cohereTranscribeMLX), "Model.available.mlxOnArm64")
+    checkEqual(LocalAsrModel.fromConfig("cohere-transcribe-mlx"),
+               .cohereTranscribeMLX, "Model.fromConfig.mlxOnArm64")
+    #else
+    check(!LocalAsrModel.availableCases.contains(.cohereTranscribeMLX), "Model.available.noMlxOnIntel")
+    checkEqual(LocalAsrModel.fromConfig("cohere-transcribe-mlx"),
+               .default, "Model.fromConfig.mlxFallsBackOnIntel")
+    #endif
+
+    // 未知 / 空值回退默认。
+    checkEqual(LocalAsrModel.fromConfig("bogus-model"), .default, "Model.fromConfig.unknown")
+    checkEqual(LocalAsrModel.fromConfig(nil), .default, "Model.fromConfig.nil")
+    checkEqual(LocalAsrModel.fromConfig("  "), .default, "Model.fromConfig.blank")
+    checkEqual(LocalAsrModel.fromConfig("sense-voice"), .senseVoice, "Model.fromConfig.senseVoice")
+
+    // validateModelsDir MLX 分支：缺 config.json / 缺 safetensors 报错，齐备放行。
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ms-mlx-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribeMLX) != nil,
+          "Model.validate.mlxEmptyDirFails")
+    try? Data("{}".utf8).write(to: dir.appendingPathComponent("config.json"))
+    check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribeMLX) != nil,
+          "Model.validate.mlxNeedsSafetensors")
+    try? Data("weights".utf8).write(to: dir.appendingPathComponent("model.safetensors"))
+    check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribeMLX) == nil,
+          "Model.validate.mlxReady")
 }
 
 // MARK: - 下载器纯函数

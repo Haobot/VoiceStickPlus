@@ -61,7 +61,7 @@ enum L10nKey: String, CaseIterable {
     // 本地语音识别（provider 下拉本地虚项 + 条件行，对齐 Windows D1/D2）
     case settingsProviderLocal
     case settingsLocalModel
-    case settingsLocalModelSenseVoice, settingsLocalModelCohere
+    case settingsLocalModelSenseVoice, settingsLocalModelCohere, settingsLocalModelCohereMLX
     case settingsLocalModelsDir, settingsLocalModelsDirHint
     case settingsLocalStatusReady, settingsLocalStatusMissingModel, settingsLocalStatusMissingRuntime
     case settingsDownloadModels
@@ -328,6 +328,7 @@ enum Localization {
         .settingsLocalModel: "Recognition Model",
         .settingsLocalModelSenseVoice: "SenseVoice (auto multi-language)",
         .settingsLocalModelCohere: "Cohere Transcribe 2.0 Nano (auto multi-language)",
+        .settingsLocalModelCohereMLX: "Cohere Transcribe 2.0 Nano (MLX / Apple GPU)",
         .settingsLocalModelsDir: "Models Directory",
         .settingsLocalModelsDirHint: "Leave empty to use the default location under ~/Library/Application Support/VoiceStick/models.",
         .settingsLocalStatusReady: "✓ Models ready",
@@ -672,6 +673,7 @@ enum Localization {
         .settingsLocalModel: "识别模型",
         .settingsLocalModelSenseVoice: "SenseVoice（多语种自动）",
         .settingsLocalModelCohere: "Cohere Transcribe 2.0 Nano（多语种自动）",
+        .settingsLocalModelCohereMLX: "Cohere Transcribe 2.0 Nano（MLX / Apple 显卡）",
         .settingsLocalModelsDir: "模型目录",
         .settingsLocalModelsDirHint: "留空使用默认位置（~/Library/Application Support/VoiceStick/models/<所选模型的安装目录>）。",
         .settingsLocalStatusReady: "✓ 模型就绪",
