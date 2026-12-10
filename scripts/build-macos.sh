@@ -259,6 +259,24 @@ else
     echo "WARNING: Sparkle.framework was not found in SwiftPM artifacts."
 fi
 
+# SwiftPM 资源 bundle（mlx-swift_Cmlx 含 default.metallib、swift-crypto_Crypto、
+# swift-transformers_Hub、VoiceStick_VoiceStickApp 等）：SwiftPM 只把它们铺在产物
+# 目录，不会自动进 .app。缺失时 MLX 在加载默认 metallib 处抛致命异常，本地识别
+# 一执行即闪退。统一拷入 Contents/Resources——与 mlx 的查找路径一致
+# （Bundle.main.resourceURL + "/<name>.bundle"，及二进制旁 ../Resources/<name>.bundle）。
+shopt -s nullglob
+SWIFTPM_BUNDLES=("${BIN_DIRS[0]}"/*.bundle)
+shopt -u nullglob
+if [ "${#SWIFTPM_BUNDLES[@]}" -gt 0 ]; then
+    echo "Copying SwiftPM resource bundles..."
+    for bundle in "${SWIFTPM_BUNDLES[@]}"; do
+        cp -R "$bundle" "$APP_DIR/Contents/Resources/"
+        echo "  - $(basename "$bundle")"
+    done
+else
+    echo "WARNING: 未找到 SwiftPM 资源 bundle（${BIN_DIRS[0]}/*.bundle）；MLX 本地识别将不可用。"
+fi
+
 # 签名身份优先级：Developer ID（发布）> 本地自签证书（开发）> ad-hoc。
 # TCC 权限（蓝牙/输入监控/辅助功能）按签名身份记账：ad-hoc 的 designated
 # requirement 锚定二进制 cdhash，每次重编译即失效，权限反复弹窗；用固定证书
