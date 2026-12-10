@@ -6,21 +6,30 @@
 - 自动读取 config.toml 的 debug_audio_dir（Windows %APPDATA%\\VoiceStick，macOS ~/Library/Application Support/VoiceStick；--dir 可覆盖）
 - 浏览器打开 http://127.0.0.1:8765 ，左侧选会话，右侧频谱图 + 波形图联动
 - 交互：滚轮缩放时间轴、拖动平移、悬停读数（时间/频率/dB）、点击或空格播放
+- 「对比模式」：把设备录音（A）与电脑麦克风（B）上下双轨同框对比，共享时间轴/缩放/播放游标；
+  「录制电脑麦克风」现场抓主机麦（服务端 ffmpeg avfoundation / dshow）落盘为对比 B 路；
+  页面并排给出客观指标（RMS/语音 RMS/峰值/起始静音；.ogg 另给 Opus 帧比例），
+  用于把「编码/丢帧」与「拾音前端」两类差异分开——与 scripts/e2e_test/compare_mic_ab.py 同一方法论。
 
-纯标准库实现，无第三方依赖。页面（HTML/JS）内嵌在本文件中，单文件可分
-发。音频解码与 STFT 全部在浏览器内完成（Web Audio + JS FFT）。
+纯标准库实现，无第三方依赖（现场录主机麦需系统已装 ffmpeg，缺失时该按钮报错、其余功能不受影响）。
+页面（HTML/JS）内嵌在本文件中，单文件可分 发。音频解码与 STFT 全部在浏览器内完成（Web Audio + JS FFT）。
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import http.server
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
+import wave
 import webbrowser
 from pathlib import Path
+from shutil import which
 
 PAGE = r"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -30,6 +39,7 @@ PAGE = r"""<!DOCTYPE html>
 <style>
   :root { --bg:#14161a; --panel:#1d2026; --fg:#cfd3da; --dim:#7d838d; --accent:#4da3ff; }
   * { box-sizing: border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.4 "Segoe UI",sans-serif; height:100vh; display:flex; flex-direction:column; }
   #app { display:flex; flex:1; min-height:0; }
   aside { width:280px; min-width:280px; background:var(--panel); border-right:1px solid #2b2f36; display:flex; flex-direction:column; }
@@ -43,15 +53,29 @@ PAGE = r"""<!DOCTYPE html>
   #sessions li.active { background:#24405e; }
   #sessions .name { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #sessions .meta { color:var(--dim); font-size:11px; }
+  #sessions .badge { margin-left:6px; color:var(--accent); font-weight:700; }
   main { flex:1; display:flex; flex-direction:column; min-width:0; }
-  #toolbar { padding:8px 12px; background:var(--panel); border-bottom:1px solid #2b2f36; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  #toolbar { padding:8px 12px; background:var(--panel); border-bottom:1px solid #2b2f36; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
   #toolbar .fname { font-weight:600; }
   #toolbar label { color:var(--dim); }
-  #toolbar select, #toolbar button { background:#2b3038; color:var(--fg); border:1px solid #3a404a; border-radius:4px; padding:3px 8px; cursor:pointer; }
+  #toolbar select, #toolbar button, #toolbar input[type=number] { background:#2b3038; color:var(--fg); border:1px solid #3a404a; border-radius:4px; padding:3px 8px; cursor:pointer; }
+  #toolbar input[type=number] { cursor:text; }
   #play { min-width:56px; }
+  .grp { display:inline-flex; gap:6px; align-items:center; }
+  .chk { display:inline-flex; gap:5px; align-items:center; color:var(--fg); }
+  #metrics { padding:6px 12px; background:var(--panel); border-bottom:1px solid #2b2f36; overflow-x:auto; }
+  #metrics table { border-collapse:collapse; font:12px/1.3 "Segoe UI",sans-serif; font-variant-numeric:tabular-nums; }
+  #metrics th, #metrics td { padding:2px 16px 2px 0; text-align:right; white-space:nowrap; }
+  #metrics th:first-child, #metrics td:first-child { text-align:left; color:var(--dim); }
+  #metrics .hdr { color:var(--fg); font-weight:600; text-align:right; }
+  #metrics .warn { color:#ffb454; }
   #canvases { flex:1; display:flex; flex-direction:column; min-height:0; position:relative; }
-  #spec { flex:3; width:100%; min-height:0; cursor:crosshair; }
-  #wave { flex:1; width:100%; min-height:0; cursor:crosshair; border-top:1px solid #2b2f36; }
+  .track { flex:1; display:flex; flex-direction:column; min-height:0; }
+  .track + .track { border-top:2px solid #3a404a; }
+  .track .thead { display:none; padding:1px 8px; font-size:11px; color:var(--dim); background:#191c21; }
+  #canvases.compare .thead { display:block; }
+  .track .spec { flex:3; width:100%; min-height:0; cursor:crosshair; }
+  .track .wave { flex:1; width:100%; min-height:0; cursor:crosshair; border-top:1px solid #2b2f36; }
   #status { padding:5px 12px; background:var(--panel); border-top:1px solid #2b2f36; color:var(--dim); font-variant-numeric:tabular-nums; }
   #err { color:#ff7b72; padding:4px 12px; display:none; }
   canvas { display:block; }
@@ -65,6 +89,21 @@ PAGE = r"""<!DOCTYPE html>
   </aside>
   <main>
     <div id="toolbar">
+      <label class="chk"><input type="checkbox" id="compare">对比模式</label>
+      <span class="grp" id="laneTarget" hidden>
+        载入到
+        <label class="chk"><input type="radio" name="lane" value="A" checked>A</label>
+        <label class="chk"><input type="radio" name="lane" value="B">B</label>
+      </span>
+      <span class="grp" id="capBox" hidden>
+        <select id="capDevice" title="主机麦克风设备"></select>
+        <input type="number" id="capSecs" value="5" min="1" max="60" style="width:54px" title="录音秒数">s
+        <button id="capBtn">录制电脑麦</button>
+      </span>
+      <span class="grp" id="alignBox" hidden>
+        <label class="chk"><input type="checkbox" id="align">对齐首语音</label>
+        <label>B 偏移 <input type="number" id="offsetB" value="0" step="10" style="width:70px">ms</label>
+      </span>
       <span class="fname" id="fname">（选择左侧会话）</span>
       <span id="dur"></span>
       <button id="play">播放</button>
@@ -77,33 +116,90 @@ PAGE = r"""<!DOCTYPE html>
       <label>对比度 <input type="range" id="contrast" min="40" max="120" value="90" style="vertical-align:middle"></label>
     </div>
     <div id="err"></div>
+    <div id="metrics" hidden></div>
     <div id="canvases">
-      <canvas id="spec"></canvas>
-      <canvas id="wave"></canvas>
+      <div class="track" id="trackA">
+        <div class="thead">A<span class="tname"></span></div>
+        <canvas class="spec" data-lane="A"></canvas>
+        <canvas class="wave" data-lane="A"></canvas>
+      </div>
+      <div class="track" id="trackB" hidden>
+        <div class="thead">B<span class="tname"></span></div>
+        <canvas class="spec" data-lane="B"></canvas>
+        <canvas class="wave" data-lane="B"></canvas>
+      </div>
     </div>
     <div id="status">—</div>
   </main>
 </div>
-<audio id="player" preload="auto"></audio>
+<audio id="playerA" preload="auto"></audio>
+<audio id="playerB" preload="auto"></audio>
 <script>
 "use strict";
-// ================= 状态 =================
-const S = {
-  name: null,          // 当前文件名
-  pcm: null,           // Float32Array 单声道
-  sampleRate: 0,
-  duration: 0,
-  spec: null,          // Float32Array frames*bins，dB 值（相对最大值）
-  frames: 0, bins: 0, hop: 512, win: 2048,
-  viewStart: 0, viewLen: 0,   // 视口（帧）
-  fmax: 8000,          // 显示频率上限（0=奈奎斯特）
-  dynRange: 90,        // 动态范围 dB
-  playing: false,
-  hover: null,         // {canvas,x,y}
-};
+// ================= 常量 / 状态 =================
+const WIN = 2048, HOP = 512;              // STFT 窗长 / 步长（帧）
+const FRAME_SECONDS = 0.04;               // 固件 Opus 帧长（audio_pipeline AUDIO_FRAME_MS=40）
 const $ = id => document.getElementById(id);
-const specCv = $("spec"), waveCv = $("wave");
-const player = $("player");
+
+function newLane(key) {
+  return {
+    key,
+    name: null, pcm: null, sampleRate: 16000, duration: 0,
+    spec: null, frames: 0, bins: 0,
+    player: $(key === "A" ? "playerA" : "playerB"),
+    specCv: document.querySelector(`#track${key} .spec`),
+    waveCv: document.querySelector(`#track${key} .wave`),
+    blobUrl: null,
+    offset: 0,          // 显示时间 = 文件时间 - offset（秒），用于对齐 B
+    metrics: null, framesCount: null, frameRatio: null,
+  };
+}
+const S = {
+  lanes: { A: newLane("A"), B: newLane("B") },
+  compare: false, target: "A",
+  viewStart: 0, viewLen: 0,   // 视口（标签栏共用；单位=帧，两轨共用同一帧率）
+  fmax: 8000, dynRange: 90,
+  sampleRate: 16000,
+  playing: false, hover: null,
+};
+const specCv = S.lanes.A.specCv;  // 兼容旧引用（悬停/绘制走 lane 参数）
+
+let audioCtx = null;
+function getCtx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+// 统一重采样到 16k：Opus 每路解码为 48k、主机麦 wav 为 16k，两轨必须同率才能共享时间轴。
+async function decodePcm(buf) {
+  const decoded = await getCtx().decodeAudioData(buf.slice(0));
+  if (Math.abs((decoded.sampleRate || S.sampleRate) - S.sampleRate) < 1) {
+    return { pcm: decoded.getChannelData(0), duration: decoded.duration, sampleRate: S.sampleRate };
+  }
+  const target = Math.max(1, Math.ceil(decoded.duration * S.sampleRate));
+  const off = new OfflineAudioContext(1, target, S.sampleRate);
+  const src = off.createBufferSource();
+  src.buffer = decoded; src.connect(off.destination); src.start();
+  const rendered = await off.startRendering();
+  return { pcm: rendered.getChannelData(0), duration: rendered.duration, sampleRate: S.sampleRate };
+}
+function showErr(msg) {
+  const el = $("err");
+  el.style.display = msg ? "block" : "none";
+  el.textContent = msg || "";
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function loadedLanes() { return ["A", "B"].map(k => S.lanes[k]).filter(l => l.pcm); }
+function primaryLane() { return S.lanes.A.pcm ? S.lanes.A : (S.lanes.B.pcm ? S.lanes.B : null); }
+function maxFrames() {
+  let m = 0;
+  for (const k of ["A", "B"]) if (S.lanes[k].spec) m = Math.max(m, S.lanes[k].frames);
+  return m;
+}
+function offsetFrames(lane) { return lane.offset * S.sampleRate / HOP; }
+function xToTime(x, w) { return (S.viewStart + (x / w) * S.viewLen) * HOP / S.sampleRate; }
+function timeToX(t, w) { return ((t * S.sampleRate / HOP) - S.viewStart) / S.viewLen * w; }
 
 // ================= FFT（radix-2 迭代） =================
 function makeFFT(n) {
@@ -159,67 +255,89 @@ for (let i = 0; i < 256; i++) {
 }
 
 // ================= 会话列表 =================
-async function loadSessions(keepSelection) {
+async function loadSessions() {
   const res = await fetch("/api/sessions", { cache: "no-store" });
   const list = await res.json();
+  renderList(list);
+}
+function renderList(list) {
   const ul = $("sessions");
   ul.innerHTML = "";
   for (const it of list) {
     const li = document.createElement("li");
     li.dataset.name = it.name;
     const kb = (it.size / 1024).toFixed(1);
-    li.innerHTML = `<span class="name">${it.name}</span><span class="meta">${it.mtime} · ${kb} KB</span>`;
-    li.onclick = () => selectSession(it.name);
-    if (keepSelection && it.name === S.name) li.classList.add("active");
+    li.innerHTML = `<span class="name">${escapeHtml(it.name)}<span class="badge"></span></span>`
+      + `<span class="meta">${escapeHtml(it.mtime)} · ${kb} KB</span>`;
+    li.onclick = () => loadLane(S.compare ? S.target : "A", it.name);
     ul.appendChild(li);
   }
+  markListBadges();
 }
-$("refresh").onclick = () => loadSessions(true);
+function markListBadges() {
+  document.querySelectorAll("#sessions li").forEach(li => {
+    const name = li.dataset.name;
+    const badges = [];
+    if (S.lanes.A.name === name) badges.push("A");
+    if (S.lanes.B.name === name) badges.push("B");
+    const b = li.querySelector(".badge");
+    if (b) { b.textContent = badges.join(""); b.style.display = badges.length ? "" : "none"; }
+    li.classList.toggle("active", badges.length > 0);
+  });
+}
+$("refresh").onclick = () => loadSessions();
 
 // ================= 加载与 STFT =================
-async function selectSession(name) {
-  document.querySelectorAll("#sessions li").forEach(li =>
-    li.classList.toggle("active", li.dataset.name === name));
-  $("err").style.display = "none";
-  $("fname").textContent = name;
-  stopPlayback();
+async function loadLane(key, name) {
+  const lane = S.lanes[key];
+  showErr(null);
   try {
     const buf = await (await fetch("/api/audio?name=" + encodeURIComponent(name))).arrayBuffer();
-    player.src = URL.createObjectURL(new Blob([buf], { type: "audio/ogg" }));
-    const ac = new (window.AudioContext || window.webkitAudioContext)();
-    const audio = await ac.decodeAudioData(buf);
-    ac.close();
-    S.name = name;
-    S.pcm = audio.getChannelData(0);
-    S.sampleRate = audio.sampleRate;
-    S.duration = audio.duration;
-    $("dur").textContent = S.duration.toFixed(2) + " s · " + (S.sampleRate / 1000) + " kHz";
-    await computeSpectrogram();
-    S.viewStart = 0; S.viewLen = S.frames;
+    if (lane.blobUrl) URL.revokeObjectURL(lane.blobUrl);
+    lane.blobUrl = URL.createObjectURL(new Blob([buf], { type: name.toLowerCase().endsWith(".wav") ? "audio/wav" : "audio/ogg" }));
+    lane.player.src = lane.blobUrl;
+    const dec = await decodePcm(buf);
+    lane.name = name;
+    lane.pcm = dec.pcm;
+    lane.sampleRate = dec.sampleRate;
+    lane.duration = dec.duration;
+    await computeSpectrogram(lane);
+    lane.metrics = computeMetrics(lane);
+    lane.framesCount = null; lane.frameRatio = null;
+    if (name.toLowerCase().endsWith(".ogg")) {
+      try {
+        const j = await (await fetch("/api/frames?name=" + encodeURIComponent(name))).json();
+        if (j && j.frames != null) {
+          lane.framesCount = j.frames;
+          lane.frameRatio = lane.duration > 0 ? (j.frames * FRAME_SECONDS) / lane.duration : null;
+        }
+      } catch (_) { /* 帧统计失败不阻断 */ }
+    }
+    if (!S.viewLen) resetView(); else clampView();
+    if ($("align").checked) applyAlign();
+    updateUI();
     drawAll();
   } catch (e) {
-    $("err").textContent = "加载失败: " + e.message;
-    $("err").style.display = "block";
+    showErr((key === "B" ? "B " : "") + "加载失败: " + e.message);
   }
 }
 
-async function computeSpectrogram() {
-  const { win, hop } = S;
-  const pcm = S.pcm;
-  const frames = Math.max(1, Math.floor((pcm.length - win) / hop) + 1);
-  const bins = win / 2;
-  const tbl = makeFFT(win);
-  const hann = new Float32Array(win);
-  for (let i = 0; i < win; i++) hann[i] = 0.5 * (1 - Math.cos(2 * Math.PI * i / win));
-  const re = new Float32Array(win), im = new Float32Array(win);
+async function computeSpectrogram(lane) {
+  const pcm = lane.pcm;
+  const frames = Math.max(1, Math.floor((pcm.length - WIN) / HOP) + 1);
+  const bins = WIN / 2;
+  const tbl = makeFFT(WIN);
+  const hann = new Float32Array(WIN);
+  for (let i = 0; i < WIN; i++) hann[i] = 0.5 * (1 - Math.cos(2 * Math.PI * i / WIN));
+  const re = new Float32Array(WIN), im = new Float32Array(WIN);
   const spec = new Float32Array(frames * bins);
   let maxDb = -Infinity;
   for (let f = 0; f < frames; f++) {
-    const off = f * hop;
-    for (let i = 0; i < win; i++) { re[i] = (off + i < pcm.length ? pcm[off + i] : 0) * hann[i]; im[i] = 0; }
+    const off = f * HOP;
+    for (let i = 0; i < WIN; i++) { re[i] = (off + i < pcm.length ? pcm[off + i] : 0) * hann[i]; im[i] = 0; }
     fftRadix2(tbl, re, im);
     for (let b = 0; b < bins; b++) {
-      const mag = Math.sqrt(re[b] * re[b] + im[b] * im[b]) / win;
+      const mag = Math.sqrt(re[b] * re[b] + im[b] * im[b]) / WIN;
       const db = 20 * Math.log10(mag + 1e-9);
       spec[f * bins + b] = db;
       if (db > maxDb) maxDb = db;
@@ -228,8 +346,61 @@ async function computeSpectrogram() {
   }
   // 归一化：最大值 = 0dB
   for (let i = 0; i < spec.length; i++) spec[i] -= maxDb;
-  S.spec = spec; S.frames = frames; S.bins = bins;
+  lane.spec = spec; lane.frames = frames; lane.bins = bins;
   $("status").textContent = "—";
+}
+
+// ================= 客观指标（口径同 compare_mic_ab.py） =================
+function computeMetrics(lane) {
+  const pcm = lane.pcm, sr = lane.sampleRate, n = pcm.length;
+  if (!n) return null;
+  let sumSq = 0, peak = 0;
+  for (let i = 0; i < n; i++) { const v = pcm[i]; sumSq += v * v; const a = v < 0 ? -v : v; if (a > peak) peak = a; }
+  const rms = Math.sqrt(sumSq / n);
+  const win = Math.max(1, Math.round(sr * 0.02));       // 20ms 窗
+  const TH = Math.pow(10, -45 / 20);                    // -45 dBFS（线性 RMS 门限）
+  let actSum = 0, actN = 0, lead = null;
+  for (let s = 0; s + win <= n; s += win) {
+    let ss = 0;
+    for (let i = s; i < s + win; i++) ss += pcm[i] * pcm[i];
+    const r = Math.sqrt(ss / win);
+    if (r > TH) { actSum += r * r; actN++; if (lead === null) lead = s / sr * 1000; }
+  }
+  return {
+    duration: lane.duration,
+    rmsDb: 20 * Math.log10(rms + 1e-9),
+    activeDb: actN ? 10 * Math.log10(actSum / actN) : null,
+    peakDb: 20 * Math.log10(peak + 1e-9),
+    leadMs: lead,
+  };
+}
+function fmtNum(v, digits, suffix) {
+  return (v == null || !isFinite(v)) ? "—" : v.toFixed(digits) + (suffix || "");
+}
+function ratioCell(lane) {
+  if (lane.frameRatio == null) return "—";
+  const txt = lane.frameRatio.toFixed(3);
+  return lane.frameRatio < 0.97 ? `<span class="warn" title="明显 <1：疑似丢帧/截尾">${txt}</span>` : txt;
+}
+function renderMetrics() {
+  const box = $("metrics");
+  if (!S.compare) { box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
+  const a = S.lanes.A, b = S.lanes.B;
+  const c = (lane, fn) => lane.metrics ? fn(lane.metrics) : "—";
+  const rows = [
+    ["文件", a.name ? escapeHtml(a.name) : "—", b.name ? escapeHtml(b.name) : "—"],
+    ["时长", a.pcm ? fmtNum(a.duration, 2, " s") : "—", b.pcm ? fmtNum(b.duration, 2, " s") : "—"],
+    ["RMS", c(a, m => fmtNum(m.rmsDb, 1, " dBFS")), c(b, m => fmtNum(m.rmsDb, 1, " dBFS"))],
+    ["语音 RMS", c(a, m => fmtNum(m.activeDb, 1, " dBFS")), c(b, m => fmtNum(m.activeDb, 1, " dBFS"))],
+    ["峰值", c(a, m => fmtNum(m.peakDb, 1, " dBFS")), c(b, m => fmtNum(m.peakDb, 1, " dBFS"))],
+    ["起始静音", c(a, m => fmtNum(m.leadMs, 0, " ms")), c(b, m => fmtNum(m.leadMs, 0, " ms"))],
+    ["Opus 帧比例", ratioCell(a), ratioCell(b)],
+  ];
+  let html = '<table><tr><th></th><th class="hdr">A · 设备</th><th class="hdr">B · 电脑</th></tr>';
+  for (const [k, va, vb] of rows) html += `<tr><td>${k}</td><td>${va}</td><td>${vb}</td></tr>`;
+  html += "</table>";
+  box.innerHTML = html;
 }
 
 // ================= 渲染 =================
@@ -242,28 +413,33 @@ function fitCanvas(cv) {
 }
 function fmaxHz() { return S.fmax > 0 ? Math.min(S.fmax, S.sampleRate / 2) : S.sampleRate / 2; }
 
-function drawSpec() {
-  if (!S.spec) { const c = specCv.getContext("2d"); const { w, h } = fitCanvas(specCv); c.clearRect(0, 0, w, h); return; }
-  const { w, h } = fitCanvas(specCv);
-  const ctx = specCv.getContext("2d");
-  const frames = S.frames, bins = S.bins;
-  const hzPerBin = S.sampleRate / 2 / bins;
+function drawSpec(lane) {
+  const cv = lane.specCv;
+  if (!cv) return;
+  const { w, h } = fitCanvas(cv);
+  const ctx = cv.getContext("2d");
+  if (!lane.spec) { ctx.clearRect(0, 0, w, h); return; }
+  const bins = lane.bins;
+  const hzPerBin = lane.sampleRate / 2 / bins;
   const binTop = Math.min(bins, Math.ceil(fmaxHz() / hzPerBin));
-  // 视口参数
   const v0 = Math.floor(S.viewStart), vlen = Math.max(1, Math.ceil(S.viewLen));
-  // 离屏渲染当前视口
+  const offF = offsetFrames(lane);
   const off = document.createElement("canvas");
   off.width = vlen; off.height = binTop;
   const octx = off.getContext("2d");
   const img = octx.createImageData(vlen, binTop);
   const dr = S.dynRange;
   for (let x = 0; x < vlen; x++) {
-    const f = Math.min(frames - 1, v0 + x);
+    const f = Math.round(v0 + x + offF);   // 该显示列对应的文件帧
+    const inRange = f >= 0 && f < lane.frames;
     for (let y = 0; y < binTop; y++) {
       const b = binTop - 1 - y;  // 低频在下
-      const db = S.spec[f * bins + b];
-      let t = (db + dr) / dr;
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      let t = 0;
+      if (inRange) {
+        const db = lane.spec[f * bins + b];
+        t = (db + dr) / dr;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+      }
       const li = (t * 255) | 0, p = (y * vlen + x) * 4;
       img.data[p] = LUT[li * 3]; img.data[p + 1] = LUT[li * 3 + 1]; img.data[p + 2] = LUT[li * 3 + 2]; img.data[p + 3] = 255;
     }
@@ -273,8 +449,8 @@ function drawSpec() {
   ctx.clearRect(0, 0, w, h);
   ctx.drawImage(off, 0, 0, w, h);
   drawScale(ctx, w, h, hzPerBin, binTop);
-  drawPlayCursor(ctx, specCv, w, h);
-  drawHover(ctx, specCv, w, h, hzPerBin, binTop);
+  drawPlayCursor(ctx, cv, w, h);
+  drawHover(ctx, cv, w, h, hzPerBin, binTop, lane);
 }
 
 function drawScale(ctx, w, h, hzPerBin, binTop) {
@@ -291,8 +467,8 @@ function drawScale(ctx, w, h, hzPerBin, binTop) {
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
     ctx.fillText((f / 1000) + "k", 4 * dpr, y - 2 * dpr);
   }
-  // 时间刻度
-  const secPerFrame = S.hop / S.sampleRate;
+  // 时间刻度（显示时间；已被对齐偏移折进去）
+  const secPerFrame = HOP / S.sampleRate;
   const span = S.viewLen * secPerFrame;
   const step = pickStep(span / 6);
   const t0 = S.viewStart * secPerFrame;
@@ -309,15 +485,18 @@ function pickStep(target) {
   return 60;
 }
 
-function drawWave() {
-  const { w, h } = fitCanvas(waveCv);
-  const ctx = waveCv.getContext("2d");
+function drawWave(lane) {
+  const cv = lane.waveCv;
+  if (!cv) return;
+  const { w, h } = fitCanvas(cv);
+  const ctx = cv.getContext("2d");
   ctx.clearRect(0, 0, w, h);
-  if (!S.pcm) return;
-  const secPerFrame = S.hop / S.sampleRate;
-  const t0 = S.viewStart * secPerFrame, span = S.viewLen * secPerFrame;
-  const s0 = Math.max(0, Math.floor(t0 * S.sampleRate));
-  const s1 = Math.min(S.pcm.length, Math.ceil((t0 + span) * S.sampleRate));
+  if (!lane.pcm) return;
+  const secPerFrame = HOP / S.sampleRate;
+  const t0 = S.viewStart * secPerFrame + lane.offset;      // 该轨的文件时间起点
+  const span = S.viewLen * secPerFrame;
+  const s0 = Math.max(0, Math.floor(t0 * lane.sampleRate));
+  const s1 = Math.min(lane.pcm.length, Math.ceil((t0 + span) * lane.sampleRate));
   const mid = h / 2;
   ctx.strokeStyle = "#4da3ff";
   ctx.lineWidth = Math.max(1, (window.devicePixelRatio || 1));
@@ -326,7 +505,8 @@ function drawWave() {
   for (let x = 0; x < w; x++) {
     const a = Math.floor(s0 + x * per), b = Math.min(s1, Math.floor(a + per) + 1);
     let mn = 1, mx = -1;
-    for (let i = a; i < b; i++) { const v = S.pcm[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    for (let i = a; i < b; i++) { const v = lane.pcm[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+    if (b <= a) { mn = 0; mx = 0; }
     ctx.moveTo(x + 0.5, mid - mx * mid * 0.92);
     ctx.lineTo(x + 0.5, mid - mn * mid * 0.92 + 1);
   }
@@ -334,21 +514,12 @@ function drawWave() {
   // 0 线
   ctx.strokeStyle = "rgba(255,255,255,0.18)";
   ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(w, mid); ctx.stroke();
-  drawPlayCursor(ctx, waveCv, w, h);
-}
-
-function xToTime(x, w) {
-  const secPerFrame = S.hop / S.sampleRate;
-  return (S.viewStart + (x / w) * S.viewLen) * secPerFrame;
-}
-function timeToX(t, w) {
-  const secPerFrame = S.hop / S.sampleRate;
-  return ((t / secPerFrame) - S.viewStart) / S.viewLen * w;
+  drawPlayCursor(ctx, cv, w, h);
 }
 
 function drawPlayCursor(ctx, cv, w, h) {
-  if (!S.playing && player.paused) return;
-  const x = timeToX(player.currentTime, w);
+  if (!S.playing) return;
+  const x = timeToX(displayTime(), w);
   if (x < 0 || x > w) return;
   ctx.save();
   ctx.strokeStyle = "rgba(255,80,80,0.9)";
@@ -357,99 +528,201 @@ function drawPlayCursor(ctx, cv, w, h) {
   ctx.restore();
 }
 
-function drawHover(ctx, cv, w, h, hzPerBin, binTop) {
-  if (!S.hover || S.hover.canvas !== cv || !S.spec) return;
+function drawHover(ctx, cv, w, h, hzPerBin, binTop, lane) {
+  if (!S.hover || S.hover.canvas !== cv || !lane.spec) return;
   const { x, y } = S.hover;
   ctx.save();
   ctx.strokeStyle = "rgba(255,255,255,0.35)";
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
   ctx.restore();
-  // 读数
   const t = xToTime(x, w);
   const fTop = binTop * hzPerBin;
   const freq = (1 - y / h) * fTop;
-  const frame = Math.min(S.frames - 1, Math.floor(S.viewStart + (x / w) * S.viewLen));
-  const bin = Math.min(S.bins - 1, Math.max(0, Math.floor((1 - y / h) * binTop)));
-  const db = S.spec[frame * S.bins + bin];
-  $("status").textContent = `t = ${t.toFixed(3)} s   f = ${freq.toFixed(0)} Hz   电平 = ${db.toFixed(1)} dB(相对)`;
+  const f = Math.round(S.viewStart + (x / w) * S.viewLen + offsetFrames(lane));
+  const bin = Math.min(lane.bins - 1, Math.max(0, Math.floor((1 - y / h) * binTop)));
+  const db = (f >= 0 && f < lane.frames) ? lane.spec[f * lane.bins + bin] : null;
+  $("status").textContent = `${lane.key}  t = ${t.toFixed(3)} s   f = ${freq.toFixed(0)} Hz   `
+    + (db == null ? "（区外）" : `电平 = ${db.toFixed(1)} dB(相对)`);
 }
 
-function drawAll() { drawSpec(); drawWave(); }
+function drawAll() {
+  drawSpec(S.lanes.A); drawWave(S.lanes.A);
+  if (S.compare) { drawSpec(S.lanes.B); drawWave(S.lanes.B); }
+}
 
 // ================= 交互：缩放/平移/悬停 =================
 function clampView() {
-  S.viewLen = Math.min(S.frames, Math.max(8, S.viewLen));
-  S.viewStart = Math.min(S.frames - S.viewLen, Math.max(0, S.viewStart));
+  const mf = Math.max(8, maxFrames());
+  S.viewLen = Math.min(mf, Math.max(8, S.viewLen));
+  S.viewStart = Math.min(mf - S.viewLen, Math.max(0, S.viewStart));
+  if (S.viewStart < 0) S.viewStart = 0;
 }
-function bindCanvas(cv) {
+function resetView() { S.viewStart = 0; S.viewLen = Math.max(1, maxFrames()); clampView(); }
+
+const canvasList = [
+  { cv: S.lanes.A.specCv, lane: S.lanes.A }, { cv: S.lanes.A.waveCv, lane: S.lanes.A },
+  { cv: S.lanes.B.specCv, lane: S.lanes.B }, { cv: S.lanes.B.waveCv, lane: S.lanes.B },
+];
+let drag = null;
+canvasList.forEach(({ cv }) => {
+  if (!cv) return;
   cv.addEventListener("wheel", e => {
-    if (!S.spec) return;
+    if (!maxFrames()) return;
     e.preventDefault();
     const r = cv.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     const mx = (e.clientX - r.left) * dpr, w = cv.width;
     const anchor = S.viewStart + (mx / w) * S.viewLen;
-    const factor = e.deltaY > 0 ? 1.25 : 0.8;
-    S.viewLen *= factor;
+    S.viewLen *= (e.deltaY > 0 ? 1.25 : 0.8);
     S.viewStart = anchor - (mx / w) * S.viewLen;
-    clampView();
-    drawAll();
+    clampView(); drawAll();
   }, { passive: false });
-  let drag = null;
-  cv.addEventListener("mousedown", e => {
-    drag = { x: e.clientX, vs: S.viewStart, moved: false };
-  });
-  window.addEventListener("mousemove", e => {
-    if (drag && S.spec) {
-      const dx = e.clientX - drag.x;
-      if (Math.abs(dx) > 3) drag.moved = true;
-      const dpr = window.devicePixelRatio || 1;
-      S.viewStart = drag.vs - dx * dpr / cv.width * S.viewLen;
-      clampView();
-      drawAll();
-    }
-    const r = cv.getBoundingClientRect();
+  cv.addEventListener("mousedown", e => { drag = { cv, x0: e.clientX, vs0: S.viewStart, moved: false }; });
+  cv.addEventListener("mouseleave", () => { S.hover = null; $("status").textContent = "—"; drawAll(); });
+});
+window.addEventListener("mousemove", e => {
+  if (drag) {
+    const dx = e.clientX - drag.x0;
+    if (Math.abs(dx) > 3) drag.moved = true;
     const dpr = window.devicePixelRatio || 1;
+    S.viewStart = drag.vs0 - dx * dpr / drag.cv.width * S.viewLen;
+    clampView(); drawAll();
+  }
+  let found = null;
+  const dpr = window.devicePixelRatio || 1;
+  for (const { cv, lane } of canvasList) {
+    if (!cv || cv.offsetParent === null) continue;
+    const r = cv.getBoundingClientRect();
     if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
-      S.hover = { canvas: cv, x: (e.clientX - r.left) * dpr, y: (e.clientY - r.top) * dpr };
-      drawSpec();
+      found = { canvas: cv, lane, x: (e.clientX - r.left) * dpr, y: (e.clientY - r.top) * dpr };
+      break;
     }
-  });
-  window.addEventListener("mouseup", e => {
-    if (drag && !drag.moved && S.pcm) {
-      // 点击定位播放
-      const r = cv.getBoundingClientRect();
-      const t = xToTime((e.clientX - r.left) * (window.devicePixelRatio || 1), cv.width);
-      player.currentTime = Math.min(S.duration, Math.max(0, t));
-      drawAll();
-    }
-    drag = null;
-  });
-  cv.addEventListener("mouseleave", () => { S.hover = null; $("status").textContent = "—"; drawSpec(); });
-}
-bindCanvas(specCv);
-bindCanvas(waveCv);
+  }
+  S.hover = found;
+  drawAll();
+});
+window.addEventListener("mouseup", e => {
+  if (drag && !drag.moved && maxFrames()) {
+    const r = drag.cv.getBoundingClientRect();
+    const t = xToTime((e.clientX - r.left) * (window.devicePixelRatio || 1), drag.cv.width);
+    seekDisplay(Math.max(0, t));
+    drawAll();
+  }
+  drag = null;
+});
 
-$("frange").onchange = e => { S.fmax = parseInt(e.target.value, 10); drawSpec(); };
-$("contrast").oninput = e => { S.dynRange = parseInt(e.target.value, 10); drawSpec(); };
-$("zoomreset").onclick = () => { S.viewStart = 0; S.viewLen = S.frames; drawAll(); };
+$("frange").onchange = e => { S.fmax = parseInt(e.target.value, 10); drawSpec(S.lanes.A); if (S.compare) drawSpec(S.lanes.B); };
+$("contrast").oninput = e => { S.dynRange = parseInt(e.target.value, 10); drawSpec(S.lanes.A); if (S.compare) drawSpec(S.lanes.B); };
+$("zoomreset").onclick = () => { resetView(); drawAll(); };
 
-// ================= 播放 =================
-function stopPlayback() { player.pause(); S.playing = false; $("play").textContent = "播放"; }
-$("play").onclick = () => {
-  if (!S.pcm) return;
-  if (player.paused) { player.play(); } else { stopPlayback(); }
+// ================= 对比模式 =================
+$("compare").onchange = e => {
+  S.compare = e.target.checked;
+  $("trackB").hidden = !S.compare;
+  $("canvases").classList.toggle("compare", S.compare);
+  $("laneTarget").hidden = !S.compare;
+  $("capBox").hidden = !S.compare;
+  $("alignBox").hidden = !S.compare;
+  if (!S.compare) S.target = "A";
+  updateUI();
+  drawAll();
 };
-player.addEventListener("play", () => { S.playing = true; $("play").textContent = "暂停"; });
-player.addEventListener("pause", () => { S.playing = false; $("play").textContent = "播放"; });
-player.addEventListener("ended", () => { S.playing = false; $("play").textContent = "播放"; drawAll(); });
+document.querySelectorAll('input[name="lane"]').forEach(r => r.addEventListener("change", e => {
+  if (e.target.checked) { S.target = e.target.value; markListBadges(); }
+}));
+$("align").onchange = () => { applyAlign(); drawAll(); };
+$("offsetB").oninput = () => { S.lanes.B.offset = (parseFloat($("offsetB").value) || 0) / 1000; drawAll(); };
+function applyAlign() {
+  if (!$("align").checked) return;
+  const a = S.lanes.A.metrics, b = S.lanes.B.metrics;
+  if (a && b && a.leadMs != null && b.leadMs != null) {
+    S.lanes.B.offset = (b.leadMs - a.leadMs) / 1000;
+    $("offsetB").value = Math.round(S.lanes.B.offset * 1000);
+  }
+}
+
+// ================= 录制电脑麦克风 =================
+async function loadHostDevices() {
+  const sel = $("capDevice");
+  try {
+    const j = await (await fetch("/api/host-devices")).json();
+    sel.innerHTML = "";
+    const devs = (j && j.devices) || [];
+    if (!devs.length) {
+      const o = document.createElement("option");
+      o.value = ""; o.textContent = "（默认设备）";
+      sel.appendChild(o);
+    }
+    for (const d of devs) {
+      const o = document.createElement("option");
+      o.value = d.value; o.textContent = `${d.value} · ${d.label}`;
+      sel.appendChild(o);
+    }
+  } catch (_) { /* 枚举失败保留默认 */ }
+}
+$("capBtn").onclick = async () => {
+  const secs = Math.min(60, Math.max(1, parseInt($("capSecs").value, 10) || 5));
+  const dev = $("capDevice").value;
+  const btn = $("capBtn");
+  const label0 = btn.textContent;
+  btn.disabled = true; btn.textContent = "录制中…";
+  $("status").textContent = `录制电脑麦克风 ${secs}s…`;
+  showErr(null);
+  try {
+    const r = await fetch(`/api/capture-host?seconds=${secs}&device=${encodeURIComponent(dev)}`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(j.error || ("HTTP " + r.status));
+    await loadSessions();
+    S.target = "B";
+    const rb = document.querySelector('input[name="lane"][value="B"]');
+    if (rb) rb.checked = true;
+    await loadLane("B", j.name);
+  } catch (e) {
+    showErr("录制失败: " + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = label0;
+    $("status").textContent = "—";
+  }
+};
+
+// ================= 播放（A/B 同步） =================
+function anyPlaying() { return loadedLanes().some(l => !l.player.paused); }
+function displayTime() {
+  const p = primaryLane();
+  if (!p) return 0;
+  return Math.max(0, p.player.currentTime - p.offset);
+}
+function totalDur() { return loadedLanes().reduce((m, l) => Math.max(m, l.duration), 0); }
+function seekDisplay(t) {
+  for (const l of loadedLanes()) {
+    try { l.player.currentTime = Math.max(0, Math.min(l.duration, t + l.offset)); } catch (_) { /* metadata 未就绪 */ }
+  }
+}
+function stopPlayback() { loadedLanes().forEach(l => l.player.pause()); S.playing = false; $("play").textContent = "播放"; }
+$("play").onclick = () => {
+  const lanes = loadedLanes();
+  if (!lanes.length) return;
+  if (anyPlaying()) { lanes.forEach(l => l.player.pause()); return; }
+  const t = displayTime();
+  seekDisplay(t);
+  lanes.forEach(l => l.player.play());
+};
+["A", "B"].forEach(k => {
+  const l = S.lanes[k];
+  l.player.addEventListener("play", updatePlaying);
+  l.player.addEventListener("pause", updatePlaying);
+  l.player.addEventListener("ended", () => { updatePlaying(); drawAll(); });
+});
+function updatePlaying() {
+  S.playing = anyPlaying();
+  $("play").textContent = S.playing ? "暂停" : "播放";
+}
 (function raf() {
   if (S.playing) {
-    // 播放位置跑出视口时跟随
-    if (S.spec) {
-      const secPerFrame = S.hop / S.sampleRate;
-      const f = player.currentTime / secPerFrame;
+    const t = displayTime();
+    if (maxFrames()) {
+      const f = t * S.sampleRate / HOP;
       if (f < S.viewStart || f > S.viewStart + S.viewLen) {
         S.viewStart = Math.max(0, f - S.viewLen * 0.1);
         clampView();
@@ -460,14 +733,28 @@ player.addEventListener("ended", () => { S.playing = false; $("play").textConten
   requestAnimationFrame(raf);
 })();
 window.addEventListener("keydown", e => {
-  if (e.code === "Space" && S.pcm && document.activeElement.tagName !== "INPUT") {
+  if (e.code === "Space" && loadedLanes().length && document.activeElement.tagName !== "INPUT") {
     e.preventDefault();
     $("play").click();
   }
 });
 window.addEventListener("resize", drawAll);
 
-loadSessions(false);
+// ================= UI 汇总 =================
+function updateUI() {
+  document.querySelector("#trackA .tname").textContent = S.lanes.A.name ? " · " + S.lanes.A.name : "（空）";
+  document.querySelector("#trackB .tname").textContent = S.lanes.B.name ? " · " + S.lanes.B.name : "（空）";
+  const p = primaryLane();
+  $("fname").textContent = p ? p.name : "（选择左侧会话）";
+  $("dur").textContent = p ? `${p.duration.toFixed(2)} s · ${(p.sampleRate / 1000)} kHz` : "";
+  $("offsetB").value = Math.round(S.lanes.B.offset * 1000);
+  renderMetrics();
+  markListBadges();
+  updatePlaying();
+}
+
+loadSessions();
+loadHostDevices();
 </script>
 </body>
 </html>
@@ -498,6 +785,131 @@ def find_debug_dir(cli_dir: str | None) -> Path:
     return roots[0]
 
 
+# ---------------------------------------------------------------- 客观指标 / 主机麦
+
+def ogg_opus_packet_count(path: Path) -> int | None:
+    """按 Ogg 段表（lacing）数 Opus 包个数，跳过 OpusHead/OpusTags。
+
+    与 asr_bench.wsproto.demux_ogg_packets 同口径（此处为保持本文件零依赖而内联）。
+    设备 DebugAudio 是「一页一帧」的 40ms 帧，帧数×0.04s / 时长即丢帧判据；
+    ffmpeg 产出的 20ms 帧 ogg 该比例约 2，不适用于丢帧判读。
+    """
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    count = 0
+    pos = 0
+    current = bytearray()
+    while pos + 27 <= len(data):
+        if data[pos:pos + 4] != b"OggS":
+            break
+        nseg = data[pos + 26]
+        header_size = 27 + nseg
+        if pos + header_size > len(data):
+            break
+        lacing = data[pos + 27:pos + header_size]
+        seg_pos = pos + header_size
+        for lace in lacing:
+            current += data[seg_pos:seg_pos + lace]
+            seg_pos += lace
+            if lace < 255:  # 包结束
+                if current and not bytes(current).startswith(b"Opus"):
+                    count += 1
+                current = bytearray()
+        pos = seg_pos
+    if current and not bytes(current).startswith(b"Opus"):
+        count += 1
+    return count
+
+
+def list_host_devices() -> tuple[list[dict], str | None]:
+    """枚举主机音频输入设备（macOS avfoundation / Windows dshow）。
+
+    返回 (devices, error)；devices 元素 {value,label}：macOS value 为数字索引，
+    Windows value 为设备名（dshow 需按名打开）。枚举失败时 error 非空、devices 为空。
+    """
+    ffmpeg = which("ffmpeg")
+    if not ffmpeg:
+        return [], "未找到 ffmpeg（brew install ffmpeg）"
+    if sys.platform == "darwin":
+        fmt, inp, marker, pat = "avfoundation", "", "audio devices:", r"\]\s*\[(\d+)\]\s+(.+?)\s*$"
+    elif os.name == "nt":
+        fmt, inp, marker, pat = "dshow", "dummy", None, r'\]\s+"([^"]+)"\s+\(audio\)'
+    else:
+        return [], "录制主机麦仅支持 macOS（avfoundation）/ Windows（dshow）"
+    try:
+        proc = subprocess.run([ffmpeg, "-f", fmt, "-list_devices", "true", "-i", inp],
+                              capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        return [], f"枚举设备失败: {e}"
+    out = proc.stderr or ""
+    devices: list[dict] = []
+    if marker:  # macOS：先定位「audio devices:」小节，再逐行取 [索引] 名称
+        in_audio = False
+        for line in out.splitlines():
+            if marker in line:
+                in_audio = True
+                continue
+            if "video devices:" in line:
+                in_audio = False
+                continue
+            if in_audio:
+                m = re.search(pat, line)
+                if m:
+                    devices.append({"value": m.group(1), "label": m.group(2).strip()})
+    else:       # Windows：dshow 直接用设备名
+        for line in out.splitlines():
+            m = re.search(pat, line)
+            if m:
+                devices.append({"value": m.group(1), "label": m.group(1)})
+    if not devices:
+        return [], "未枚举到音频输入设备"
+    return devices, None
+
+
+def capture_host_audio(audio_dir: Path, seconds: float, device: str) -> tuple[Path | None, str | None]:
+    """现场抓主机麦 N 秒，落盘为 16kHz 单声道 wav。返回 (path, error)。"""
+    ffmpeg = which("ffmpeg")
+    if not ffmpeg:
+        return None, "未找到 ffmpeg（brew install ffmpeg）"
+    seconds = max(1.0, min(60.0, seconds))
+    if sys.platform == "darwin":
+        cmd = [ffmpeg, "-v", "error", "-y", "-f", "avfoundation", "-i", f":{device or 0}",
+               "-ac", "1", "-ar", "16000", "-t", str(seconds)]
+    elif os.name == "nt":
+        dev = device
+        if not dev:
+            devs, err = list_host_devices()
+            if err or not devs:
+                return None, err or "未找到音频输入设备"
+            dev = devs[0]["value"]
+        cmd = [ffmpeg, "-v", "error", "-y", "-f", "dshow", "-i", f"audio={dev}",
+               "-ac", "1", "-ar", "16000", "-t", str(seconds)]
+    else:
+        return None, "录制主机麦仅支持 macOS（avfoundation）/ Windows（dshow）"
+    out = audio_dir / f"host_{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}.wav"
+    cmd.append(str(out))
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds + 20)
+    except subprocess.TimeoutExpired:
+        return None, f"录音超时（{seconds:g}s）"
+    except OSError as e:
+        return None, f"启动 ffmpeg 失败: {e}"
+    if proc.returncode != 0 or not out.is_file() or out.stat().st_size <= 44:
+        tail = (proc.stderr or "").strip().splitlines()
+        return None, "录音失败: " + (tail[-1] if tail else f"ffmpeg 退出码 {proc.returncode}")
+    return out, None
+
+
+def wav_duration(path: Path) -> float | None:
+    try:
+        with wave.open(str(path), "rb") as w:
+            return w.getnframes() / float(w.getframerate())
+    except (OSError, wave.Error, ZeroDivisionError):
+        return None
+
+
 def make_handler(audio_dir: Path):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # 静音常规访问日志
@@ -515,6 +927,7 @@ def make_handler(audio_dir: Path):
         def do_GET(self):
             from urllib.parse import urlparse, parse_qs
             u = urlparse(self.path)
+            q = parse_qs(u.query)
             if u.path == "/" or u.path == "/index.html":
                 body = PAGE.encode("utf-8")
                 self.send_response(200)
@@ -526,8 +939,18 @@ def make_handler(audio_dir: Path):
             elif u.path == "/api/sessions":
                 self._handle_sessions()
             elif u.path == "/api/audio":
-                name = parse_qs(u.query).get("name", [""])[0]
-                self._handle_audio(name)
+                self._handle_audio(q.get("name", [""])[0])
+            elif u.path == "/api/frames":
+                self._handle_frames(q.get("name", [""])[0])
+            elif u.path == "/api/host-devices":
+                devices, err = list_host_devices()
+                self._send_json({"platform": sys.platform, "devices": devices, "error": err})
+            elif u.path == "/api/capture-host":
+                try:
+                    seconds = float(q.get("seconds", ["5"])[0])
+                except ValueError:
+                    seconds = 5.0
+                self._handle_capture(seconds, q.get("device", [""])[0])
             else:
                 self.send_error(404)
 
@@ -535,7 +958,7 @@ def make_handler(audio_dir: Path):
             items = []
             try:
                 # .ogg 为桌面端调试音频缓存；.wav 为 atvv_capture 的小米遥控器
-                # 采集产物（session_N.wav 后处理版 / session_N.raw.wav 纯解码版）
+                # 采集产物与本服务「录制电脑麦克风」产出的宿主录音（host_*.wav）。
                 files = sorted(audio_dir.glob("*.ogg")) + sorted(audio_dir.glob("*.wav"))
                 for p in files:
                     st = p.stat()
@@ -543,7 +966,7 @@ def make_handler(audio_dir: Path):
                     items.append({
                         "name": p.name,
                         "size": st.st_size,
-                        "mtime": __import__("datetime").datetime.fromtimestamp(
+                        "mtime": datetime.datetime.fromtimestamp(
                             st.st_mtime).strftime("%m-%d %H:%M:%S"),
                         "session": int(m.group(1)) if m else 0,
                     })
@@ -552,6 +975,25 @@ def make_handler(audio_dir: Path):
                 return
             items.sort(key=lambda x: x["name"], reverse=True)
             self._send_json(items)
+
+        def _handle_frames(self, name: str):
+            """只对目录内 .ogg 返回 Opus 包数（丢帧判据的分子）；其余一律空对象。"""
+            if (not name or "/" in name or "\\" in name or ".." in name
+                    or not name.endswith(".ogg")):
+                self._send_json({})
+                return
+            path = audio_dir / name
+            if not path.is_file():
+                self._send_json({})
+                return
+            self._send_json({"frames": ogg_opus_packet_count(path)})
+
+        def _handle_capture(self, seconds: float, device: str):
+            out, err = capture_host_audio(audio_dir, seconds, device)
+            if err:
+                self._send_json({"error": err}, 500)
+                return
+            self._send_json({"name": out.name, "duration": wav_duration(out)})
 
         def _handle_audio(self, name: str):
             # 防路径穿越：只允许目录内的 .ogg/.wav 文件
