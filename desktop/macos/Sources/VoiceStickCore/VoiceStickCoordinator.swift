@@ -1639,6 +1639,7 @@ public final class VoiceStickCoordinator {
         }
 
         mainInputState = .recording(sessionID: sessionID, peripheralID: peripheralID, startedAt: Date())
+        LatencyTrace.emit("timeline", "event=keydown sid=\(sessionID)")
         receivedAudioFrames = 0
         firstAudioFrameAt = nil
         lastAudioFrameAt = nil
@@ -1678,6 +1679,7 @@ public final class VoiceStickCoordinator {
             return
         }
         let recordingDuration = currentRecordingDuration
+        LatencyTrace.emit("timeline", "event=keyup rec_s=\(LatencyTrace.f(recordingDuration))")
         let isValidRecording = recordingDuration >= minimumRecordingDuration
         if !isValidRecording {
             cancelShortRecording()
@@ -1702,6 +1704,9 @@ public final class VoiceStickCoordinator {
 
         guard !frame.payload.isEmpty else { return }
         receivedAudioFrames += 1
+        if receivedAudioFrames == 1 {
+            LatencyTrace.emit("timeline", "event=first_audio sid=\(frame.sessionID)")
+        }
         let frameArrivedAt = Date()
         if firstAudioFrameAt == nil { firstAudioFrameAt = frameArrivedAt }
         lastAudioFrameAt = frameArrivedAt
@@ -1832,6 +1837,7 @@ public final class VoiceStickCoordinator {
         configureSubtitleASRCallbacks(for: cycle)
         subtitleCycles[SubtitleCycleKey(peripheralID: peripheralID, sessionID: sessionID)] = cycle
         activeSubtitleSessions[peripheralID] = sessionID
+        LatencyTrace.emit("timeline", "event=keydown_subtitle sid=\(sessionID)")
         cycle.debugAudioRecorder.start(deviceID: deviceID, sessionID: sessionID,
                                        devicePrefix: deviceNamePrefix(for: peripheralID))
         NSLog("Subtitle cycle start dev=VS-\(deviceID ?? "unknown") session=\(sessionID)")
@@ -1989,6 +1995,7 @@ public final class VoiceStickCoordinator {
             return false
         }
         cycle.asrStarted = true
+        LatencyTrace.emit("timeline", "event=asr_start_subtitle buffered=\(cycle.bufferedOggChunks.count)")
         for bufferedChunk in cycle.bufferedOggChunks.dropLast() {
             cycle.asr.sendOggOpusChunk(bufferedChunk, isLast: false)
         }
@@ -2002,7 +2009,6 @@ public final class VoiceStickCoordinator {
     private func sendFinalOggChunkIfNeeded(recordingDuration: TimeInterval) {
         guard !sentFinalAudioChunk else { return }
         sentFinalAudioChunk = true
-        LatencyTrace.emit("timeline", "event=keyup rec_s=\(LatencyTrace.f(recordingDuration))")
         cancelAudioEndTimeout()
         recordingInactivityTimer?.invalidate()
         // 诊断锚点：音频流到达跨度 vs 录音时长。跨度远大于录音时长 = BLE 侧积压拖尾；
@@ -2067,6 +2073,7 @@ public final class VoiceStickCoordinator {
         }
 
         asrStarted = true
+        LatencyTrace.emit("timeline", "event=asr_start buffered=\(bufferedOggChunks.count)")
         for bufferedChunk in bufferedOggChunks.dropLast() {
             asr.sendOggOpusChunk(bufferedChunk, isLast: false)
         }

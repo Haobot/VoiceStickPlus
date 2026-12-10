@@ -16,7 +16,7 @@
     decode  kind=final reused=1 ...        # 无新样本复用，未做推理
     session sid=.. chunks=.. span_ms=.. decodes=.. infer_avg_ms=.. infer_max_ms=..
     ui      stage=partial|subtitle_partial|final|final_paste|subtitle_final .. wait_ms .. total_ms ..
-    timeline event=keyup|keyup_subtitle ..
+    timeline event=keydown|keydown_subtitle|first_audio|asr_start|asr_start_subtitle|keyup|keyup_subtitle ..
 
 指标定义：
     wait_ms = 最新音频块到达 → worker 开始解码（节流压住的时长）
@@ -26,6 +26,12 @@
     since_start_ms = 会话首个音频块到达 → 本次上屏（含 ASR 启动前的音频缓冲/门控）
     gap_ms  = 上次上屏 → 本次上屏（文字流动的间隔）
     ui wait_ms = 回调触发 → 主线程实际执行（主队列排空延迟）
+
+端到端（真机，按 keydown 分会话）：
+    gate_ms      = keydown → asr_start（协调器 0.5s 最小录音门控 + BLE 传输）
+    first_text_ms= keydown → 首个上屏（含门控的完整首字延迟）
+    rec_ms       = keydown → keyup（实际录音时长）
+    final_tail_ms= keyup → final 上屏
 """
 import argparse
 import os
@@ -125,6 +131,64 @@ def buckets(partials):
     return rows
 
 
+def end_to_end_rows(timelines, uis):
+    """按 keydown 分会话，给出端到端节奏（真机 timeline + UI 上屏）。
+    所有 LT 事件共享同一单调时钟 t，故按时间顺序切段即可跨 sid 关联。
+    返回 (表格行, 各列数值列表) —— 数值列表供调用方汇总均值。"""
+    events = []
+    for item in timelines:
+        events.append((to_float(item.get("t")), "timeline", item))
+    for item in uis:
+        events.append((to_float(item.get("t")), "ui", item))
+    events = [e for e in events if e[0] is not None]
+    events.sort(key=lambda e: e[0])
+
+    segments = []
+    current = None
+    for t, kind, item in events:
+        if kind == "timeline" and item.get("event") in ("keydown", "keydown_subtitle"):
+            current = {"subtitle": item.get("event") == "keydown_subtitle"}
+            current["keydown"] = t
+            segments.append(current)
+            continue
+        if current is None:
+            continue
+        if kind == "timeline":
+            name = item.get("event")
+            if name in ("asr_start", "asr_start_subtitle") and current.get("asr_start") is None:
+                current["asr_start"] = t
+            elif name == "first_audio" and current.get("first_audio") is None:
+                current["first_audio"] = t
+            elif name in ("keyup", "keyup_subtitle") and current.get("keyup") is None:
+                current["keyup"] = t
+        elif kind == "ui":
+            stage = item.get("stage")
+            if stage in ("partial", "subtitle_partial") and current.get("first_partial") is None:
+                current["first_partial"] = t
+            elif stage in ("final", "subtitle_final") and current.get("final") is None:
+                current["final"] = t
+
+    def d(seg, a, b):
+        if seg.get(a) is None or seg.get(b) is None:
+            return "-"
+        return f"{seg[a] - seg[b]:.1f}"
+
+    rows = []
+    audio_delays, gates, firsts = [], [], []
+    for i, seg in enumerate(segments, 1):
+        label = "字幕" if seg.get("subtitle") else "注入"
+        rows.append(f"| {i} | {label} | {d(seg,'first_audio','keydown')} | {d(seg,'asr_start','first_audio')} "
+                    f"| {d(seg,'asr_start','keydown')} | {d(seg,'first_partial','keydown')} "
+                    f"| {d(seg,'keyup','keydown')} | {d(seg,'final','keyup')} |")
+        if seg.get("first_audio") is not None:
+            audio_delays.append(seg["first_audio"] - seg["keydown"])
+        if seg.get("asr_start") is not None:
+            gates.append(seg["asr_start"] - seg["keydown"])
+        if seg.get("first_partial") is not None:
+            firsts.append(seg["first_partial"] - seg["keydown"])
+    return rows, {"audio": audio_delays, "gate": gates, "first": firsts}
+
+
 def build_report(decodes, sessions, uis, timelines, source):
     partials = [d for d in decodes if d.get("kind") == "partial"]
     finals = [d for d in decodes if d.get("kind") == "final"]
@@ -177,6 +241,23 @@ def build_report(decodes, sessions, uis, timelines, source):
         wait_max = f"{max(waits):.1f}" if waits else "-"
         total_avg = f"{sum(totals)/len(totals):.1f}" if totals else "-"
         out.append(f"| {stage} | {len(rows)} | {wait_avg} | {wait_p95} | {wait_max} | {total_avg} |")
+
+    if timelines:
+        e2e, stats = end_to_end_rows(timelines, uis)
+        if e2e:
+            out.append("\n## 端到端节奏（真机，按 keydown 分会话，单位 ms）\n")
+            out.append("| # | 路径 | keydown→首音频帧 | 首音频帧→ASR启动 | keydown→ASR启动(门控) "
+                       "| keydown→首个上屏 | keydown→松键(录音) | 松键→final上屏 |")
+            out.append("|---|---|---|---|---|---|---|---|")
+            out.extend(e2e)
+            if stats["audio"]:
+                out.append(f"\n- 音频起点延迟（keydown→首个音频帧，设备/BLE 侧）均值 ≈ "
+                           f"{sum(stats['audio'])/len(stats['audio']):.1f} ms")
+            if stats["gate"]:
+                out.append(f"- 门控（keydown→ASR 启动）均值 ≈ {sum(stats['gate'])/len(stats['gate']):.1f} ms"
+                           f"（0.5s 最小录音门控 + 设备/BLE 音频起点）")
+            if stats["first"]:
+                out.append(f"- 完整首字延迟（keydown→首个上屏）均值 ≈ {sum(stats['first'])/len(stats['first']):.1f} ms")
 
     if partials:
         out.append("\n## 关键指标\n")
