@@ -243,9 +243,12 @@ STT CLI 作外部进程驱动（不链接进仓库），本机 Apple Silicon，�
 
 **构建/复现要点**（P2 踩坑，P3 需固化）：
 
-- `swift build` **不生效**：MLX Metal kernel 必须经 Xcode 应用 `Config/MLX.xcconfig`
-  （`MTL_FAST_MATH=NO` / `MTL_MATH_MODE=SAFE` / `MTL_MATH_FP32_FUNCTIONS=PRECISE`），
-  须 `xcodebuild build -scheme mlx-audio-swift-stt -xcconfig Config/MLX.xcconfig …`。
+- **`swift build` 可用（P3a 实测更正本条）**：SwiftPM 自带的 Metal 构建插件即可编译 MLX Metal
+  kernel 并产出 `default.metallib`，**无需 xcodebuild/xcconfig**——`swift build --arch arm64`
+  冷启 392s、增量 52s 全绿，`VoiceStickApp`/`VoiceStickTests` 等全部产品均链接成功。
+  `Config/MLX.xcconfig`（`MTL_FAST_MATH=NO` / `MTL_MATH_MODE=SAFE` / `MTL_MATH_FP32_FUNCTIONS=PRECISE`）
+  只控制 **Metal 数值精度开关**，不影响能否构建；SwiftPM 构建未应用该 xcconfig，其精度须以对拍
+  确认（P3a 回放与 P2 xcodebuild 口径一致，见 §9.4）。P2 的「不生效」结论按此更正。
 - Xcode 27.2 **缺 Metal Toolchain 组件**，`xcodebuild` 报
   `cannot execute tool 'metal' due to missing Metal Toolchain` → 先
   `xcodebuild -downloadComponent MetalToolchain`（约 839 MB）。
@@ -260,6 +263,34 @@ STT CLI 作外部进程驱动（不链接进仓库），本机 Apple Silicon，�
 **结论：GO。** 精度达标（CER 减半）、延迟增长更缓、内存可控、clean/verbatim 口径一致，
 是有效升级路径。**进入 P3**（`ModelManifest` + COS + 四处同源 + 平台过滤 + 设置项 +
 arm64 / macOS 14 双门控 + 回退 sherpa-onnx），并同步把 app 最低版本抬到 **macOS 14**。
+
+### 9.4 P3a 引擎接线：本地验证（2026-12-10）
+
+`LocalAsrClient.start` 已接 `MLXOfflineAsrEngine`（`#if arch(arm64)` + `VOICESTICK_MLX_MODEL_DIR`
+env 门控；未命中则 sherpa-onnx，Intel/未配置者零感知）。
+
+- **构建**：`swift build --arch arm64` 全绿（冷启 392s / 增量 52s）；MLX Metal kernel 由 SwiftPM
+  自身 Metal 插件编成 `mlx-swift_Cmlx.bundle/…/default.metallib`（见 §9.3 更正）。
+- **单测**：**2223/2223**。**注意**：必须 `env -u VOICESTICK_MLX_MODEL_DIR` 跑——设了该变量会命中
+  MLX 门控、绕过 sherpa 模型目录校验，导致 3 条 sherpa 路径断言失败（fail 文案：
+  「模型未就位 start 返回 false」等）。
+- **引擎回放**（`AsrReplayCli` + `VOICESTICK_MLX_MODEL_DIR` 指向 HF 缓存
+  `nativ-community/cohere-transcribe-2.0-nano-8bit`；日志 `MLX ASR model loaded: …` 证明确走 MLX）：
+
+  | 语料 | MLX 输出 | 参考文本 |
+  |---|---|---|
+  | command_01 | 新建一个文件夹并命名为测试 | 新建一个文件夹并命名为测试。 |
+  | tech_02 | 把ASR的Opus音频流封装成AUG格式再发送。 | 把 ASR 的 Opus 音频流封装成 Ogg 格式再发送。 |
+  | voice_01 | 男生音色下的识别效果也需要单独验证。 | 男声音色下的识别效果也需要单独验证。 |
+  | english_01 | The quick brown fox jumps over the lazy dog. | The quick brown fox jumps over the lazy dog. |
+  | noise_01 | 在嘈杂环境下雨,阴时别的准确率会明显下降。 | 在嘈杂环境下语音识别的准确率会明显下降。 |
+
+  残余错误分布（tech_02 `Ogg→AUG`、voice_01 `男声→男生`、noise 句）与 §9.3 P2（xcodebuild 口径）
+  一致 ⇒ **SwiftPM 构建下精度未观察到劣化**（真机复测为准）。
+
+- **未做（P3b/P3c 与后续）**：设置「识别引擎」项（替代 env 门控）、`ModelManifest`/COS 分发与四处
+  同源（平台过滤）、依赖许可登记（`mlx-audio-swift` MIT / `mlx-swift` MIT）、真机「说话→本地识别→
+  上屏」验收、冷启动 Metal 预热与内嵌 llama.cpp 的 GPU 争用实测。
 
 ## 10. 参考资料
 
