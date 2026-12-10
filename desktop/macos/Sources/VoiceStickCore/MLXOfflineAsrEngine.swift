@@ -28,6 +28,14 @@ public final class MLXOfflineAsrEngine: OfflineAsrEngine {
     /// P2 实测 clean 与 verbatim 在本项目语料上等价（§9.3）。
     private static let transcriptMode: CohereTranscribe2Options.TranscriptMode = .clean
 
+    /// 显式语言提示。Cohere Transcribe 2 在默认 `auto` 下会**逐次解码自行判定语言**：
+    /// 流式 partial 的头几轮窗口极短（首轮仅几十~几百 ms），判定极不稳定，会先吐
+    /// 英文/日语/西语等乱词（实测英文 “Yeah/What/Okay”、西语 “Fantástico/Bueno”、
+    /// 日语 “これは/私の名前”）再随音频增长收敛到中文——即用户反馈的「先出英文/
+    /// 日语词后改中文」。固定为 `zh` 与 sherpa Cohere 路径的占位语言同口径（见
+    /// `SherpaOfflineAsrEngine.coherePlaceholderLanguage`），消除 partial 语言漂移。
+    private static let languageHint = "zh"
+
     private let modelDir: String
     /// 已加载模型（懒加载后缓存；仅 worker 线程读写，无需加锁）。
     private var model: (any STTGenerationModel)?
@@ -54,7 +62,8 @@ public final class MLXOfflineAsrEngine: OfflineAsrEngine {
                 options.inputSampleRate = 16000
                 let output = try cohere.generate(
                     audio: audio,
-                    generationParameters: model.defaultGenerationParameters,
+                    generationParameters: Self.generationParameters(
+                        model, language: Self.languageHint),
                     options: options)
                 return output.text
             }
@@ -66,6 +75,21 @@ public final class MLXOfflineAsrEngine: OfflineAsrEngine {
             NSLog("MLX ASR decode failed: %@", String(describing: error))
             return ""
         }
+    }
+
+    /// 把模型默认生成参数复制一份、仅覆盖语言：`STTGenerateParameters` 字段为 `let`，
+    /// 无法就地改，故显式重建（其余默认值原样保留）。
+    private static func generationParameters(
+        _ model: any STTGenerationModel, language: String
+    ) -> STTGenerateParameters {
+        let d = model.defaultGenerationParameters
+        return STTGenerateParameters(
+            maxTokens: d.maxTokens, temperature: d.temperature, topP: d.topP, topK: d.topK,
+            verbose: d.verbose, language: language,
+            chunkDuration: d.chunkDuration, minChunkDuration: d.minChunkDuration,
+            repetitionPenalty: d.repetitionPenalty, repetitionContextSize: d.repetitionContextSize,
+            kvBits: d.kvBits, kvGroupSize: d.kvGroupSize, quantizedKVStart: d.quantizedKVStart,
+            task: d.task)
     }
 
     // MARK: - 懒加载（worker 线程）
