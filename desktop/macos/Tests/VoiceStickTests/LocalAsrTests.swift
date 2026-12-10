@@ -246,6 +246,42 @@ func runLocalAsrTests() {
               "LAsr: 错误文案含「本地识别失败」")
     }
 
+    // P1c 节流/推理解耦（2026-12-10）：推理耗时 > 节流周期时，下一轮应立即追赶，
+    // 使相邻解码起点间隔 ≈ max(interval, infer)，而非「infer + interval」（后者
+    // 会把长句 gap 二次放大）。用慢引擎（200ms）+ interval(200ms) 断言未叠加整周期。
+    final class TimedSlowEngine: OfflineAsrEngine, @unchecked Sendable {
+        private var starts: [Date] = []
+        private let lock = NSLock()
+        func decode(_ samples: [Int16]) -> String {
+            lock.lock(); starts.append(Date()); lock.unlock()
+            Thread.sleep(forTimeInterval: 0.2)   // 模拟 200ms 全量重解码
+            return "文本"
+        }
+        func startTimes() -> [Date] { lock.lock(); defer { lock.unlock() }; return starts }
+    }
+    do {
+        let engine = TimedSlowEngine()
+        let client = LocalAsrClient(modelsDir: "/unused", numThreads: 2,
+                                    partialIntervalMs: 200, engineOverride: engine)
+        _ = client.start(options: ASRSessionOptions())
+        let (chunks, _) = try makeOggChunks(frames: 30)
+        // 持续喂新音频（每 30ms 一页），使推理阻塞期间 buffer 仍增长 → hasNew 恒真。
+        for c in chunks.dropLast() {
+            client.sendOggOpusChunk(c, isLast: false)
+            Thread.sleep(forTimeInterval: 0.03)
+        }
+        client.cancel()
+        let starts = engine.startTimes()
+        check(starts.count >= 3, "LAsr: P1c 慢推理下持续解码（calls=\(starts.count)）")
+        if starts.count >= 2 {
+            let deltaMs = starts[1].timeIntervalSince(starts[0]) * 1000
+            check(deltaMs < 380,
+                  "LAsr: P1c 相邻解码间隔 \(Int(deltaMs))ms < infer+interval(400ms)")
+        }
+    } catch {
+        check(false, "LAsr: P1c 慢推理流构造失败 \(error)")
+    }
+
     // ============================================================
     // ④ 配置解析与目录解析
     // ============================================================

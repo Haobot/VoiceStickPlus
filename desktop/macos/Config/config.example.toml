@@ -203,4 +203,4 @@ models_dir = ""
 
 refine_model = ""                      # 本地 editform 精修 GGUF 路径覆盖，空 = 默认 3B 档
 refine_num_threads = 4                   # CPU 推理线程（1~32，M 系默认 4）
-partial_interval_ms = 300                # 流式 partial 节流周期（50~2000ms；越小文字流动越顺，CPU 占用越高）
+partial_interval_ms = 300                # 流式 partial 节流周期（50~2000ms）：相邻两轮解码起点的最小间隔，实际间隔=max(该值,单次推理耗时)；越小文字流动越顺，CPU 占用越高

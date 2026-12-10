@@ -1,5 +1,5 @@
 # 本地语音识别流式显示延迟评估与优化方案
-> 状态：**头号根因（每会话重建引擎）已修复并真机验证；P0（节流 600→300ms）已实现并真机 A/B 验证（§4.7）；§6 其余优化项（P1b/P1a/P2）待评审排期**（2026-12-10；数据来源=真机录音回放埋点 + 真机端到端 timeline，见 §4/§5）
+> 状态：**头号根因（每会话重建引擎）已修复并真机验证；P0（节流 600→300ms）已实现并真机 A/B 验证（§4.7）；P1c（节流/推理解耦）已实现（双端代码/测试/文档，待真机 A/B）；§6 其余优化项（P1b/P1a/P2）待评审排期**（2026-12-10；数据来源=真机录音回放埋点 + 真机端到端 timeline，见 §4/§5）
 
 - 日期：2026-12-10
 - 触发：用户反馈「可以识别，但流式显示过程中文字流动延迟大、整句出齐等待久」
@@ -57,7 +57,8 @@ BLE 音频 chunk ──► Coordinator.handleAudioFrame
                   LocalAsrClient.sendOggOpusChunk  ── 首块即刻唤醒 worker
                      ▼
                   worker（LocalAsrClient.runWorker）
-                     ├─ 等节流周期 nextDecodeTime = 上次推理完成 + 600ms   ← wait_ms
+                     ├─ 等节流周期 nextDecodeTime = 本轮解码起点 + interval  ← wait_ms
+                     │    （P1c：原为「上次推理完成 + 600ms」，周期 = infer + interval；现 period = max(interval, infer)）
                      ├─ Ogg demux + 增量 Opus 解码                         ← opus_ms
                      └─ engine.decode(全量 PCM) 滚动重解码                 ← infer_ms（随音频增长）
                      ▼
@@ -167,6 +168,17 @@ BLE 音频 chunk ──► Coordinator.handleAudioFrame
 - `infer` 仍随音频长度线性增长（≥10s 单次 0.6–1.0s）——P0 只等量平移 gap，**长句绝对延迟仍受 P1 制约**（见 §6 P1）。
 - 结论：**P0 达成预期，文字流动间隔整体缩短约 300ms**；用户主观反馈「流动更顺」待确认。
 
+### 4.8 P1c 节流/推理解耦 —— 验证口径（真机 A/B 待补测，2026-12-10）
+
+P1c 把节流基准从「上次推理完成」改为「本轮解码起点」，**周期由 `infer + interval` 变为 `max(interval, infer)`**。故本轮 A/B 的判据与 P0 不同：
+
+- **短句桶（infer < interval）**：`gap ≈ interval`（默认 300ms），与 P0 后一致，不应变差。
+- **长句桶（infer ≥ interval，如 ≥10s）**：原 `gap ≈ infer + interval`（607+300≈910ms）→ 现 `gap ≈ infer`（≈607ms），**每轮省下约 interval（300ms）**。
+- **`gap − infer` 不再恒为 interval**：短句桶 ≈ interval，长句桶 ≈ 0（甚至因追赶出现 gap < infer 的单桶，属正常背压行为）。
+- 预期整体 `gap` 均值较 P0 后（586ms）进一步下降，且**随音频增长不再二次加速恶化**（长句 gap 增速放缓）。
+
+> 待办：真机同模型 A/B（`VOICESTICK_LATENCY_TRACE=1 open`），按音频长度分桶核对上述口径，回填本表。
+
 ## 5. 根因判定
 
 0. **【头号根因，已修复】macOS 每会话重建 ASR 引擎、重载整份模型（~1.4s），直接计入每次会话的首字延迟。**
@@ -209,7 +221,14 @@ BLE 音频 chunk ──► Coordinator.handleAudioFrame
 ### P1 — 降低单次推理成本（根治 infer 线性增长，中风险）
 - **P1a 前缀封存 + 尾窗重解码（推荐）**：按静音/标点把「已定稿前缀」封存，只对「当前活跃尾窗」重解码后与定稿前缀拼接——单次推理时长从 ∝ 总长 降为 ∝ 尾窗长（目标 <3s）。需引入轻量 VAD 或利用标点切句；跨段文本连贯性需实测。
 - **P1b 提高推理线程数**：`numThreads` 2 → 4/6，实测 infer 变化。成本极低，可先做对照实验。
-- **P1c 节流与推理解耦**：现在 `nextDecodeTime = 上次推理完成 + 600ms`，使**周期 = infer + 600**（长句被推理二次拖长）。可改为「推理**开始** + interval」并设定推理超过 interval 时按背压退避，避免长句 gap 被双重放大。
+- **P1c 节流与推理解耦** ✅ 已实现（2026-12-10，双端）
+  - **问题**：原调度 `nextDecodeTime = 上次推理完成 + interval`，使**周期 = infer + interval**——长句（infer 607ms > interval 300ms）时每轮都被推理二次拖长，且调小 interval 完全被长句推理吃掉、几乎无效（长句 gap 仍 ≈600+infer）。
+  - **做法（零额外计算，仅改基准）**：`nextDecodeTime = 本轮解码起点 + interval`。推理超过 interval 时下轮立即追赶（背压退避），得到 **period = max(interval, infer)**，长句 gap 不再被推理二次放大；短句仍受 interval 约束。
+  - **实现**：macOS `LocalAsrClient.swift`（`ctx.unlock()` 后取 `roundStartDate = Date()`，两处 `nextDecodeTime` 由 `jobStart` 改为 `roundStartDate`；`defaultPartialIntervalMs` 与类注释补「实际周期 = max(该值, 单次推理耗时)」）。Windows `local_asr_client_win.cc`（新增 `const auto round_start = std::chrono::steady_clock::now()`，两处 `next_decode_time` 同改）、`local_asr_client_win.h` 文件头注释。文档 `desktop-config.md`、`config.example.toml`、`app_config.h` 注释同步。
+  - **验证**：macOS `swift build` 通过、`swift run VoiceStickTests` 全绿（**2223/2223**，新增 2 条 P1c 回归：`TimedSlowEngine` 模拟 200ms 慢推理 + interval 200ms，断言相邻解码间隔 < 380ms（=infer+interval 的 400ms 之下））。真机 A/B 待做（§4.8）。
+  - **预期收益**（按 period = max(interval, infer) 推演）：短句（infer<interval）不变（≈300ms）；长句 gap 由 `infer+interval` 降为 `infer`——0-2s 421→~300ms、2-4s 484→~300ms、≥10s 910→~607ms，**长句每轮省下约 300ms，且长句越说越顺**。
+  - **代价/风险**：低频长句下占空比升至 ~100%（本就接近），无额外计算量；短句行为不变。属纯调度基准调整，回归面小。
+  - **验证口径**：改后 `gap − infer` 不再恒为 interval，而是 `gap ≈ max(interval, infer) + 少量开销`；需按音频长度分桶核对——短句桶 gap≈interval、长句桶 gap≈infer。
 
 ### P2 — 首字与收尾等待
 - **引擎预建（消除进程首会话冷建）**：§5-0 修复后引擎已跨会话复用，但**进程首个会话仍付一次 ~1.8s 模型加载**。可在 app 启动时或用户启用「本地 ASR」/下载模型完成后**后台预建引擎**（不阻塞 UI），使首个真实会话直接命中。
@@ -218,11 +237,11 @@ BLE 音频 chunk ──► Coordinator.handleAudioFrame
 - **UI**：真机 `ui wait_ms` 已实测 ≈0（非瓶颈），无需处理。
 
 ### 建议优先级
-**§5-0 引擎复用（已完成并真机验证）→ P0（✅ 已实现，双端配置项 `partial_interval_ms`）→ P1b（对照实验，近乎零成本）→ P1a（架构改造，收益最大）→ P2**。P0+P1b 可在不引入架构风险的前提下先拿到可观体感提升。
+**§5-0 引擎复用（已完成并真机验证）→ P0（✅ 已实现并真机验证）→ P1c（✅ 已实现，零额外计算，待真机 A/B）→ P1b（对照实验，近乎零成本）→ P1a（架构改造，收益最大）→ P2**。P0+P1c+P1b 可在不引入架构风险的前提下先拿到可观体感提升。
 
 ## 7. 待补测项（工具已就绪）
 
 - [x] 真机 `open` 启动 app，取 **UI 侧 ui wait_ms** —— 已取，≈0（非瓶颈，见 §5-5）。
 - [x] 真机取 **协调器 0.5s 门控** 与 BLE 传输对首字的实际贡献（keydown→首 partial 明细）—— 已取（§4.6，新增 `first_audio` 锚点区分设备音频起点与门控），并据此定位头号根因（§5-0）。
-- [x] P0/P1b/P1a 各做一轮 A/B，用同一取数命令出报告对比 —— **P0 已完成**（§4.7：gap−infer 604→303ms）；P1b/P1a 待做。
+- [x] P0/P1b/P1a 各做一轮 A/B，用同一取数命令出报告对比 —— **P0 已完成**（§4.7：gap−infer 604→303ms）；**P1c 待做**（§4.8 已给验证口径：短句桶 gap≈interval、长句桶 gap≈infer）；P1b/P1a 待做。
 - [ ] Windows 端 `local_asr_client_win.cc` 同构改造 + 同口径埋点（保持双端行为对拍）——注意 Windows 引擎本就跨会话复用，仅需补 timeline/UI 埋点对齐口径。

@@ -266,9 +266,11 @@ struct LocalAsrConfig {
     // 4B 缺失时回退 1.7B，纠正能力降级为安全弱档）。默认关：改写能力先以
     // 设置开关观察（对齐「守卫保底不劣化」原则）。
     bool refine_cross_turn = false;
-    // partial 流式节流周期（ms）：worker 对「当前全量音频」滚动重解码的两次推理最小
-    // 间隔——0.5s 门控外直接影响流式上屏间隔（gap ≈ 周期 + 单次推理耗时）。默认 300
-    //（2026-12-10 由 600 下调）；见 Doc/Plan/local-asr-streaming-latency-optimization.md §6 P0。
+    // partial 流式节流周期（ms）：worker 对「当前全量音频」滚动重解码时，相邻两轮
+    // **解码起点**的最小间隔——0.5s 门控外直接影响流式上屏间隔。单次推理耗时超过
+    // 该值时下一轮立即追赶（背压退避），故实际上屏间隔 gap ≈ max(该值, 单次推理耗时)，
+    // 长句不被推理二次放大。默认 300（2026-12-10 由 600 下调）；见
+    // Doc/Plan/local-asr-streaming-latency-optimization.md §6 P0/P1c。
     int partial_interval_ms = 300;
 
     bool operator==(const LocalAsrConfig& other) const = default;

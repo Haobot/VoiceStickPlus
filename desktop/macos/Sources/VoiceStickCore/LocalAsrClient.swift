@@ -5,7 +5,8 @@ import Foundation
 /// 与 Windows `local_asr_client_win.cc` 同构（含调度语义），双端行为对拍口径：
 ///
 /// 数据流：`sendOggOpusChunk` 攒 Ogg 字节流（与 BLE 路径同格式），worker 线程
-/// 按节流周期（默认 300ms，见 `defaultPartialIntervalMs`）对「当前全量音频」增量
+/// 按节流周期（默认 300ms，见 `defaultPartialIntervalMs`；周期基准=本轮解码起点，
+/// 实际周期 = max(interval, 单次推理)）对「当前全量音频」增量
 /// Opus 解码 + 离线模型滚动重解码，
 /// 录音期间持续触发 onPartial（空文本不上报，录音起始静音阶段保持 Listening
 /// 显示）；isLast 时最终推理触发 onFinal——无新增样本则复用上次推理结果
@@ -22,8 +23,9 @@ import Foundation
 /// 已释放 self 的窗口（Swift 无 Thread.join，此为无 UAF 的等价形态）。
 public final class LocalAsrClient: ASRClient {
 
-    /// partial 推理节流周期默认值（ms）：两次推理至少间隔该值——首块立即解码尽快出
-    /// 首个 partial，其后按周期轮转；单次推理超过周期时完成后立即追赶下一轮。
+    /// partial 推理节流周期默认值（ms）：**相邻两轮解码起点**的最小间隔——首块立即
+    /// 解码尽快出首个 partial，其后每轮以此为基准；单次推理耗时超过该值时下一轮立即
+    /// 追赶（背压退避），故实际周期 = max(该值, 单次推理耗时)，长句不会被推理二次放大。
     /// 2026-12-10 由 600 下调为 300（缩短文字流动间隔，见
     /// Doc/Plan/local-asr-streaming-latency-optimization.md §6 P0）；可经
     /// `[local_asr].partial_interval_ms` 覆盖（与 Windows 同名键）。
@@ -314,6 +316,10 @@ public final class LocalAsrClient: ASRClient {
             ctx.unlock()
             // 出锁即「解码开始」：与 arrival 的差 = 新音频被节流压了多久（wait_ms）。
             let jobStart = LatencyTrace.now()
+            // 本轮解码起点（Date 版）：下轮节流以此为基准（P1c）——使周期
+            // = max(interval, 本轮推理耗时)，而非「推理耗时 + interval」。
+            // 长句推理 > interval 时下轮立即追赶（背压退避），gap 不被二次放大。
+            let roundStartDate = Date()
 
             if session != mySession {   // 新会话：丢弃上轮增量状态
                 mySession = session
@@ -359,7 +365,7 @@ public final class LocalAsrClient: ASRClient {
                     sessionFinalDone = true
                 } else if !throttleArmed {   // 首块即失败：武装节流防高频重试
                     throttleArmed = true
-                    nextDecodeTime = Date().addingTimeInterval(partialInterval)
+                    nextDecodeTime = roundStartDate.addingTimeInterval(partialInterval)
                 }
                 continue
             }
@@ -394,7 +400,9 @@ public final class LocalAsrClient: ASRClient {
             if ctx.snapshotCancelled() { continue }
             lastText = text
             lastDecodedSamples = pcm.count
-            nextDecodeTime = Date().addingTimeInterval(partialInterval)
+            // P1c：下一轮节流基准 = 本轮解码起点（而非推理结束）——周期
+            // = max(interval, 本轮推理)，长句推理超 interval 时立即追赶（见上）。
+            nextDecodeTime = roundStartDate.addingTimeInterval(partialInterval)
             throttleArmed = true
             decodeCount += 1
             inferSumMs += inferMs

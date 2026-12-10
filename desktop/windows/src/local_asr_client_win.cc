@@ -249,6 +249,10 @@ struct LocalAsrClient::Impl {
                 ogg.assign(ogg_buffer.begin(), ogg_buffer.end());
                 my_version = ogg_version;
             }
+            // P1c：本轮解码起点——下轮节流以此为基准，使周期
+            // = max(interval, 本轮推理耗时)，而非「推理耗时 + interval」。
+            // 长句推理 > interval 时下轮立即追赶（背压退避），gap 不被二次放大。
+            const auto round_start = std::chrono::steady_clock::now();
 
             if (session != my_session) {   // 新会话：丢弃上轮增量状态
                 my_session = session;
@@ -269,7 +273,7 @@ struct LocalAsrClient::Impl {
                     session_final_done = true;
                 } else if (!throttle_armed) {   // 首块即失败：武装节流防高频重试
                     throttle_armed = true;
-                    next_decode_time = std::chrono::steady_clock::now() +
+                    next_decode_time = round_start +
                                        std::chrono::milliseconds(partial_interval_ms);
                 }
                 continue;
@@ -293,7 +297,9 @@ struct LocalAsrClient::Impl {
             if (cancelled.load()) continue;
             last_text = text;
             last_decoded_samples = pcm.size();
-            next_decode_time = std::chrono::steady_clock::now() +
+            // P1c：下一轮节流基准 = 本轮解码起点（而非推理结束）——周期
+            // = max(interval, 本轮推理)，长句推理超 interval 时立即追赶（见上）。
+            next_decode_time = round_start +
                                std::chrono::milliseconds(partial_interval_ms);
             throttle_armed = true;
             if (final_job) {

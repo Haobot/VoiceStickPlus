@@ -5,10 +5,12 @@
 // 实现标准 AsrClient 接口——协调器经 asr_factory 切换本地/云端，音频管线零改动。
 //
 // 数据流：SendOggOpusChunk 攒 Ogg 字节流（与 BLE 路径同格式），worker 线程按
-// partial_interval_ms 节流周期（默认 300ms，见 LocalAsrClient 构造参数）对"当前
-// 全量音频"增量 Opus 解码 + 滚动重解码，录音期间持续触发 on_partial（空文本不上报）；
-// is_last 时最终推理触发 on_final——无新增样本则复用上次推理结果。回调在 worker
-// 线程触发（与 AsrClientWin 的网络线程语义一致，协调器侧回调已按异步设计）。
+// partial_interval_ms 节流周期（默认 300ms，见 LocalAsrClient 构造参数；周期基准=
+// 本轮解码起点，实际周期 = max(interval, 单次推理耗时)，长句推理超 interval 时
+// 立即追赶、不被二次放大）对"当前全量音频"增量 Opus 解码 + 滚动重解码，录音
+// 期间持续触发 on_partial（空文本不上报）；is_last 时最终推理触发 on_final——
+// 无新增样本则复用上次推理结果。回调在 worker 线程触发（与 AsrClientWin 的
+// 网络线程语义一致，协调器侧回调已按异步设计）。
 
 #ifndef VOICESTICK_LOCAL_ASR_CLIENT_WIN_H_
 #define VOICESTICK_LOCAL_ASR_CLIENT_WIN_H_
