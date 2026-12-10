@@ -597,12 +597,18 @@ public final class VoiceStickCoordinator {
 
     private func configureASRCallbacks() {
         asr.onPartial = { [weak self] text in
+            let queued = LatencyTrace.now()
             DispatchQueue.main.async {
                 guard let self else { return }
+                let ran = LatencyTrace.now()
                 self.statusController.showPartial(text, deviceID: self.activeDeviceID)
                 if self.shouldSendPartialToDevice() {
                     self.sendUIStateForActiveDevice("thinking", text: text)
                 }
+                LatencyTrace.emit("ui",
+                                  "stage=partial sid=\(LatencyTrace.currentSession) "
+                                  + "wait_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: ran))) "
+                                  + "total_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: LatencyTrace.now())))")
             }
         }
 
@@ -613,8 +619,16 @@ public final class VoiceStickCoordinator {
         }
 
         asr.onFinal = { [weak self] text in
+            let queued = LatencyTrace.now()
             DispatchQueue.main.async {
+                let ran = LatencyTrace.now()
+                LatencyTrace.emit("ui",
+                                  "stage=final sid=\(LatencyTrace.currentSession) "
+                                  + "wait_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: ran)))")
                 self?.finishWithFinalText(text)
+                LatencyTrace.emit("ui",
+                                  "stage=final_paste sid=\(LatencyTrace.currentSession) "
+                                  + "total_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: LatencyTrace.now())))")
             }
         }
 
@@ -635,16 +649,22 @@ public final class VoiceStickCoordinator {
         let peripheralID = cycle.peripheralID
         let sessionID = cycle.sessionID
         cycle.asr.onPartial = { [weak self] text in
+            let queued = LatencyTrace.now()
             DispatchQueue.main.async {
                 guard
                     let self,
                     let cycle = self.subtitleCycle(peripheralID: peripheralID, sessionID: sessionID),
                     self.canUpdateOverlayForSubtitleCycle(peripheralID: peripheralID, sessionID: sessionID)
                 else { return }
+                let ran = LatencyTrace.now()
                 self.statusController.showPartial(text, deviceID: cycle.deviceID)
                 if self.shouldSendSubtitlePartialToDevice(cycle) {
                     self.ble.sendUIState("thinking", text: text, to: peripheralID)
                 }
+                LatencyTrace.emit("ui",
+                                  "stage=subtitle_partial sid=\(LatencyTrace.currentSession) "
+                                  + "wait_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: ran))) "
+                                  + "total_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: LatencyTrace.now())))")
             }
         }
         cycle.asr.onSegment = { [weak self] segment in
@@ -656,7 +676,12 @@ public final class VoiceStickCoordinator {
             }
         }
         cycle.asr.onFinal = { [weak self] text in
+            let queued = LatencyTrace.now()
             DispatchQueue.main.async {
+                let ran = LatencyTrace.now()
+                LatencyTrace.emit("ui",
+                                  "stage=subtitle_final sid=\(LatencyTrace.currentSession) "
+                                  + "wait_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: ran)))")
                 self?.finishSubtitleCycleWithFinalText(
                     peripheralID: peripheralID,
                     sessionID: sessionID,
@@ -1911,6 +1936,7 @@ public final class VoiceStickCoordinator {
               !cycle.sentFinalAudioChunk
         else { return }
         cycle.sentFinalAudioChunk = true
+        LatencyTrace.emit("timeline", "event=keyup_subtitle sid=\(sessionID)")
         NSLog("Subtitle audio final dev=VS-\(cycle.deviceID ?? "unknown") session=\(sessionID) frames=\(cycle.receivedAudioFrames) asr_started=\(cycle.asrStarted)")
         cancelSubtitleAudioEndTimeout(cycle)
         if !cycle.asrStarted && cycle.duration < minimumRecordingDuration {
@@ -1976,6 +2002,7 @@ public final class VoiceStickCoordinator {
     private func sendFinalOggChunkIfNeeded(recordingDuration: TimeInterval) {
         guard !sentFinalAudioChunk else { return }
         sentFinalAudioChunk = true
+        LatencyTrace.emit("timeline", "event=keyup rec_s=\(LatencyTrace.f(recordingDuration))")
         cancelAudioEndTimeout()
         recordingInactivityTimer?.invalidate()
         // 诊断锚点：音频流到达跨度 vs 录音时长。跨度远大于录音时长 = BLE 侧积压拖尾；

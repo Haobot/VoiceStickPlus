@@ -114,9 +114,13 @@ public final class LocalAsrClient: ASRClient {
 
     public func sendOggOpusChunk(_ data: Data, isLast: Bool) {
         guard engine != nil || ctx.engine != nil else { return }
+        let arrival = LatencyTrace.now()
         ctx.lock()
+        if ctx.oggBuffer.isEmpty { ctx.firstChunkUptime = arrival }
         ctx.oggBuffer.append(data)
         ctx.oggVersion += 1
+        ctx.chunkCount += 1
+        ctx.lastChunkUptime = arrival
         if isLast { ctx.isLastReceived = true }
         ctx.unlock()
         // 逐块唤醒 worker：录音期间即按节流周期滚动推理产出 partial。
@@ -191,6 +195,11 @@ public final class LocalAsrClient: ASRClient {
         var oggVersion: UInt64 = 0    // 每次追加递增：worker 据此判断有新数据
         var isLastReceived = false
         var oggBuffer = Data()
+        // 延迟埋点（VOICESTICK_LATENCY_TRACE=1 时有意义）：chunk 计数与首/末到达时刻，
+        // 供 worker 计算「新音频等了多少毫秒才被解码」（wait_ms / lag_ms）。
+        var chunkCount = 0
+        var firstChunkUptime: UInt64 = 0
+        var lastChunkUptime: UInt64 = 0
         // 强引用：引擎生命周期 = ctx = client（Windows「引擎跨会话复用」语义）。
         // 曾为 weak 且 start 局部变量是唯一强引用——start 返回即释放引擎，
         // sendOggOpusChunk 守卫两引用皆空静默丢音频、worker 永睡（真机 stuck
@@ -211,6 +220,9 @@ public final class LocalAsrClient: ASRClient {
             oggVersion += 1
             oggBuffer.removeAll(keepingCapacity: true)
             isLastReceived = false
+            chunkCount = 0
+            firstChunkUptime = 0
+            lastChunkUptime = 0
         }
 
         func isCancelledLocked() -> Bool { cancelled }
@@ -242,6 +254,11 @@ public final class LocalAsrClient: ASRClient {
         var packetsDecoded = 0
         var lastText = ""                  // 上次推理文本（final 无新样本时复用）
         var lastDecodedSamples = 0
+        // 延迟埋点：本会话解码次数 / 推理耗时累计与峰值 / 上次上屏时刻（算 gap_ms）。
+        var decodeCount = 0
+        var inferSumMs = 0.0
+        var inferMaxMs = 0.0
+        var lastEmitUptime: UInt64 = 0
 
         while true {
             var ogg = Data()
@@ -271,7 +288,13 @@ public final class LocalAsrClient: ASRClient {
             engine = ctx.engine
             ogg.append(ctx.oggBuffer)
             myVersion = ctx.oggVersion
+            // 埋点快照：本会话 chunk 数 / 首末块时刻（算 wait_ms / lag_ms / span）。
+            let chunkCount = ctx.chunkCount
+            let firstChunk = ctx.firstChunkUptime
+            let arrival = ctx.lastChunkUptime
             ctx.unlock()
+            // 出锁即「解码开始」：与 arrival 的差 = 新音频被节流压了多久（wait_ms）。
+            let jobStart = LatencyTrace.now()
 
             if session != mySession {   // 新会话：丢弃上轮增量状态
                 mySession = session
@@ -282,6 +305,11 @@ public final class LocalAsrClient: ASRClient {
                 packetsDecoded = 0
                 lastText = ""
                 lastDecodedSamples = 0
+                decodeCount = 0
+                inferSumMs = 0
+                inferMaxMs = 0
+                lastEmitUptime = 0
+                LatencyTrace.currentSession = session
             }
             if cancelledNow { continue }   // 已取消：丢弃积压，挂起等新会话
 
@@ -303,7 +331,10 @@ public final class LocalAsrClient: ASRClient {
 
             // 增量解析+解码 ogg 快照中尚未解码的 Opus packet，追加 pcm。
             var errorText: String?
-            if !Self.appendNewPackets(ogg, &packetsDecoded, decoder, &pcm, &errorText) {
+            let demuxStart = LatencyTrace.now()
+            let appendOK = Self.appendNewPackets(ogg, &packetsDecoded, decoder, &pcm, &errorText)
+            let opusMs = LatencyTrace.ms(LatencyTrace.now() - demuxStart)
+            if !appendOK {
                 if finalJob {
                     ctx.emitError?("本地识别失败：" + (errorText ?? "音频数据无法解析"))
                     sessionFinalDone = true
@@ -323,27 +354,76 @@ public final class LocalAsrClient: ASRClient {
             if pcm.count == lastDecodedSamples {
                 // 无新音频样本：final 直接复用上次推理结果（松键即出，省一次推理）。
                 if finalJob, !ctx.snapshotCancelled() {
+                    let emitT = LatencyTrace.now()
+                    LatencyTrace.emit("decode",
+                                      "kind=final sid=\(session) reused=1 "
+                                      + "lag_ms=\(LatencyTrace.f(LatencyTrace.delta(from: arrival, to: emitT))) "
+                                      + "gap_ms=\(LatencyTrace.f(LatencyTrace.delta(from: lastEmitUptime, to: emitT))) "
+                                      + "chars=\((lastText as NSString).length)")
                     ctx.emitFinal?(lastText)
                     sessionFinalDone = true
+                    Self.emitSessionSummary(session: session, chunkCount: chunkCount,
+                                            firstChunk: firstChunk, arrival: arrival,
+                                            decodeCount: decodeCount, inferSumMs: inferSumMs,
+                                            inferMaxMs: inferMaxMs)
                 }
                 continue
             }
+            let inferStart = LatencyTrace.now()
             let text = engine.decode(pcm)
+            let inferMs = LatencyTrace.ms(LatencyTrace.now() - inferStart)
             if ctx.snapshotCancelled() { continue }
             lastText = text
             lastDecodedSamples = pcm.count
             nextDecodeTime = Date().addingTimeInterval(partialInterval)
             throttleArmed = true
+            decodeCount += 1
+            inferSumMs += inferMs
+            inferMaxMs = max(inferMaxMs, inferMs)
+
+            let emitT = LatencyTrace.now()
+            let pcmSeconds = Double(pcm.count) / 16000.0
+            LatencyTrace.emit("decode",
+                              "kind=\(finalJob ? "final" : "partial") sid=\(session) "
+                              + "wait_ms=\(LatencyTrace.f(LatencyTrace.delta(from: arrival, to: jobStart))) "
+                              + "opus_ms=\(LatencyTrace.f(opusMs)) "
+                              + "infer_ms=\(LatencyTrace.f(inferMs)) "
+                              + "pcm_s=\(LatencyTrace.f(pcmSeconds)) "
+                              + "since_start_ms=\(LatencyTrace.f(LatencyTrace.delta(from: firstChunk, to: emitT))) "
+                              + "lag_ms=\(LatencyTrace.f(LatencyTrace.delta(from: arrival, to: emitT))) "
+                              + "gap_ms=\(LatencyTrace.f(LatencyTrace.delta(from: lastEmitUptime, to: emitT))) "
+                              + "chars=\((text as NSString).length)")
+
             if finalJob {
-                NSLog("LocalAsr final chars=%d pcm=%.2fs", (text as NSString).length,
-                      Double(pcm.count) / 16000.0)
+                NSLog("LocalAsr final chars=%d pcm=%.2fs", (text as NSString).length, pcmSeconds)
+                lastEmitUptime = emitT
                 ctx.emitFinal?(text)
                 sessionFinalDone = true
+                Self.emitSessionSummary(session: session, chunkCount: chunkCount,
+                                        firstChunk: firstChunk, arrival: arrival,
+                                        decodeCount: decodeCount, inferSumMs: inferSumMs,
+                                        inferMaxMs: inferMaxMs)
             } else if !text.isEmpty {
                 // 空文本 partial 不上报：录音起始静音阶段保持 Listening 显示。
+                lastEmitUptime = emitT
                 ctx.emitPartial?(text)
             }
         }
+    }
+
+    /// 会话收尾摘要：chunk 数 / 音频到达跨度 / 解码次数 / 单次推理耗时统计——
+    /// 用于核对「录音时长 vs 解码次数 vs 单次推理耗时」的关系（推理随音频增长）。
+    private static func emitSessionSummary(
+        session: UInt64, chunkCount: Int, firstChunk: UInt64, arrival: UInt64,
+        decodeCount: Int, inferSumMs: Double, inferMaxMs: Double
+    ) {
+        guard LatencyTrace.enabled else { return }
+        let avgMs = decodeCount > 0 ? inferSumMs / Double(decodeCount) : 0
+        LatencyTrace.emit("session",
+                          "sid=\(session) chunks=\(chunkCount) "
+                          + "span_ms=\(LatencyTrace.f(LatencyTrace.delta(from: firstChunk, to: arrival))) "
+                          + "decodes=\(decodeCount) infer_avg_ms=\(LatencyTrace.f(avgMs)) "
+                          + "infer_max_ms=\(LatencyTrace.f(inferMaxMs))")
     }
 
     /// 增量解析+解码。返回 false = 解析/解码出错（partial 阶段调用方静默跳过；
