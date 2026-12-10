@@ -89,6 +89,22 @@ public final class LocalAsrClient: ASRClient {
 
         var engine = self.engine
         if engine == nil {
+            // P3a：arm64 + macOS 14（部署目标已抬）下，若显式指定 MLX 权重目录则用 MLX 引擎
+            // （Apple Silicon GPU）；其余情况（Intel / 未配置）回退 sherpa-onnx，零感知。
+            // 设置项在 P3b 落地；P3a 用环境变量做本地验证入口。
+            // 见 Doc/Plan/macos-local-asr-mlx-evaluation-and-plan-2026-12-10.md §6/§9.3。
+            #if arch(arm64)
+            if let mlxDir = LocalAsrClient.configuredMLXModelDir {
+                if let error = MLXOfflineAsrEngine.validateModelDir(mlxDir) {
+                    lastStartError = error
+                    return false
+                }
+                engine = MLXOfflineAsrEngine(modelDir: mlxDir)
+                self.engine = engine
+            }
+            #endif
+        }
+        if engine == nil {
             if let error = LocalAsrClient.validateModelsDir(modelsDir, model: model) {
                 lastStartError = error
                 return false
@@ -165,6 +181,16 @@ public final class LocalAsrClient: ASRClient {
     }
 
     // MARK: - 校验（与 Windows Validate*ModelsDir 同口径文案）
+
+    #if arch(arm64)
+    /// P3a：MLX 引擎的权重目录（环境变量 `VOICESTICK_MLX_MODEL_DIR` 显式指定）。
+    /// 为空 ⇒ 用默认 sherpa-onnx 栈（Intel / 未配置 MLX 的门控回退）；进程级恒定。
+    static let configuredMLXModelDir: String? = {
+        guard let dir = ProcessInfo.processInfo.environment["VOICESTICK_MLX_MODEL_DIR"],
+              !dir.isEmpty else { return nil }
+        return dir
+    }()
+    #endif
 
     /// 校验模型目录是否含所选模型族所需文件：有效返回 nil，无效返回中文错误描述
     /// （只查存在性，不哈希——UI 线程也调用，不能冻结）。
