@@ -54,7 +54,7 @@ enum L10nKey: String, CaseIterable {
     case settingsSectionSystem, settingsLaunchAtLogin, settingsShowImuDebug
     case settingsSectionAudioFiles, settingsDebugAudio, settingsDebugDir, settingsChooseDir
     case settingsOpenConfigFolder
-    case settingsAudioDebug, settingsAudioDebugFailedTitle, settingsAudioDebugNotFound
+    case settingsAudioDebug, settingsAudioDebugFailedTitle, settingsAudioDebugNotFound, settingsAudioDebugPortBusy
     case settingsApplyingTrial, settingsTrialApplied, settingsTrialPageOpened
     case settingsTrialOpenFailedTitle, settingsTrialFailedTitle
     case settingsSaved, settingsSaveFailedTitle
@@ -375,6 +375,7 @@ enum Localization {
         .settingsAudioDebug: "Audio Debug",
         .settingsAudioDebugFailedTitle: "Could Not Start Audio Debug",
         .settingsAudioDebugNotFound: "Make sure Python is installed and scripts/e2e_test/spectrogram_server.py exists in the repository.",
+        .settingsAudioDebugPortBusy: "No free local port in 8765-8789; another program is using them all.",
         .settingsApplyingTrial: "Applying trial API key...",
         .settingsTrialApplied: "Trial API key applied.",
         .settingsTrialPageOpened: "Opened trial application page.",
@@ -720,6 +721,7 @@ enum Localization {
         .settingsAudioDebug: "启动音频调试",
         .settingsAudioDebugFailedTitle: "无法启动音频调试",
         .settingsAudioDebugNotFound: "请确认已安装 Python，且仓库中存在 scripts/e2e_test/spectrogram_server.py。",
+        .settingsAudioDebugPortBusy: "本机 8765-8789 端口都被其他程序占用，无法启动调试服务。",
         .settingsApplyingTrial: "正在申请试用 API Key...",
         .settingsTrialApplied: "试用 API Key 已应用。",
         .settingsTrialPageOpened: "已打开试用申请页面。",

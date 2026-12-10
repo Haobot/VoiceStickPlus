@@ -967,16 +967,21 @@ final class SettingsWindowController: NSWindowController {
 
     /// 「启动音频调试」：起 scripts/e2e_test/spectrogram_server.py（浏览器列调试会话并回听
     /// .ogg/.wav，与 Windows 设置「打开频谱查看器」同一入口）。服务首启后进程常驻：
-    /// 再次点击先探测 8765 已在监听就直接重开页面，避免二次绑端口静默失败。
+    /// 再次点击先在候选端口里找「页面对得上」的既有服务直接重开页面；端口被别的程序
+    /// 占用（本机常见：另有一个 python -m http.server 蹲在 8765）则顺延到下一个空闲端口，
+    /// 既不再把陌生监听当成自己的服务（旧写法会把陌生页面当调试页打开），也不再二次绑
+    /// 端口静默失败。
     @objc private func launchAudioDebug() {
-        if audioDebugServerListening() {
-            if let url = URL(string: "http://127.0.0.1:8765/") {
-                NSWorkspace.shared.open(url)
-            }
+        if let port = audioDebugPortCandidates.first(where: { audioDebugPageServed(on: $0) }) {
+            openAudioDebugPage(port: port)
             return
         }
         guard let script = audioDebugScriptPath() else {
             showErrorAlert(title: tr(.settingsAudioDebugFailedTitle), message: tr(.settingsAudioDebugNotFound))
+            return
+        }
+        guard let port = audioDebugPortCandidates.first(where: { !audioDebugPortListening($0) }) else {
+            showErrorAlert(title: tr(.settingsAudioDebugFailedTitle), message: tr(.settingsAudioDebugPortBusy))
             return
         }
         let process = Process()
@@ -984,10 +989,10 @@ final class SettingsWindowController: NSWindowController {
             .first { FileManager.default.isExecutableFile(atPath: $0) }
         if let python {
             process.executableURL = URL(fileURLWithPath: python)
-            process.arguments = [script]
+            process.arguments = [script, "--port", String(port)]
         } else {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["python3", script]
+            process.arguments = ["python3", script, "--port", String(port)]
         }
         // 传当前编辑框内容：未保存的目录修改也对本次调试生效；为空则由脚本读 config.toml。
         let dir = debugAudioDirectoryField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1000,6 +1005,12 @@ final class SettingsWindowController: NSWindowController {
             try process.run()
         } catch {
             showErrorAlert(title: tr(.settingsAudioDebugFailedTitle), message: tr(.settingsAudioDebugNotFound))
+        }
+    }
+
+    private func openAudioDebugPage(port: Int) {
+        if let url = URL(string: "http://127.0.0.1:\(port)/") {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -1131,20 +1142,66 @@ private final class FlippedDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// 8765 有监听即认为调试回放服务已起（loopback connect 收/拒均为即时返回）。
+/// 频谱调试服务的端口候选：8765 起顺延（本机 8765 常被别的本地预览服务占着）。
+private let audioDebugPortCandidates = Array(8765..<8790)
+
+/// 频谱调试页独有的标记（页面 <title>）：用来把「我们的服务」
+/// 与「恰好占用同一端口的陌生本地服务」区分开。改 spectrogram_server.py 标题须同步这里。
+private let audioDebugPageMarker = "<title>VoiceStick 频谱调试</title>"
+
+/// 端口有监听（loopback connect 收/拒均为即时返回）。
 /// 文件作用域函数：类内裸调 `close` 会被 NSWindowController 的实例方法遮蔽。
-private func audioDebugServerListening() -> Bool {
+private func audioDebugPortListening(_ port: Int) -> Bool {
     let fd = socket(AF_INET, SOCK_STREAM, 0)
     guard fd >= 0 else { return false }
     defer { close(fd) }
     var addr = sockaddr_in()
     addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
     addr.sin_family = sa_family_t(AF_INET)
-    addr.sin_port = in_port_t(8765).bigEndian
+    addr.sin_port = in_port_t(port).bigEndian
     addr.sin_addr.s_addr = inet_addr("127.0.0.1")
     return withUnsafePointer(to: &addr) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
             connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
         }
     }
+}
+
+/// 该端口的监听者是不是「我们自己的」频谱调试页：发一条 HTTP/1.0 GET，看响应首段
+/// 是否带页面标题。任何异常（连不上/超时/非 UTF-8）一律当「不是我们」，
+/// 调用方据此顺延端口，而不是把一个陌生页面当调试页打开。
+private func audioDebugPageServed(on port: Int) -> Bool {
+    guard audioDebugPortListening(port) else { return false }
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return false }
+    defer { close(fd) }
+    var timeout = timeval(tv_sec: 1, tv_usec: 0)
+    _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = in_port_t(port).bigEndian
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let connected = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+        }
+    }
+    guard connected else { return false }
+    let request = Array("GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n".utf8)
+    let sent = request.withUnsafeBufferPointer { buf -> Int in
+        guard let base = buf.baseAddress else { return -1 }
+        return send(fd, UnsafeRawPointer(base), buf.count, 0)
+    }
+    guard sent == request.count else { return false }
+    var body = Data()
+    var buffer = [UInt8](repeating: 0, count: 2048)
+    while body.count < 8192 {
+        let n = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
+        guard n > 0 else { break }
+        body.append(contentsOf: buffer[0..<n])
+    }
+    guard let text = String(data: body, encoding: .utf8) else { return false }
+    return text.contains(audioDebugPageMarker)
 }
