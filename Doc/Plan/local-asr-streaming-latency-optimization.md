@@ -1,5 +1,5 @@
 # 本地语音识别流式显示延迟评估与优化方案
-> 状态：**头号根因（每会话重建引擎）已修复并真机验证；§6 其余优化项待评审排期**（2026-12-10；数据来源=真机录音回放埋点 + 真机端到端 timeline，见 §4/§5）
+> 状态：**头号根因（每会话重建引擎）已修复并真机验证；P0（节流 600→300ms）已实现并真机 A/B 验证（§4.7）；§6 其余优化项（P1b/P1a/P2）待评审排期**（2026-12-10；数据来源=真机录音回放埋点 + 真机端到端 timeline，见 §4/§5）
 
 - 日期：2026-12-10
 - 触发：用户反馈「可以识别，但流式显示过程中文字流动延迟大、整句出齐等待久」
@@ -144,6 +144,29 @@ BLE 音频 chunk ──► Coordinator.handleAudioFrame
 - `LocalAsr engine ready` 本轮**仅出现 1 次**（进程内引擎只建一次）——确认修复生效。
 - 流式段（`infer` 110ms→531ms、`gap` 均值 777ms）**未变**：引擎复用只消除会话启动成本，不改变每轮全量重解码耗时，故 §6 P0/P1 仍适用。
 
+### 4.7 P0 节流 600→300ms 真机 A/B（2026-12-10）
+
+同一模型（Cohere Transcribe 2.0 Nano int4，`threads=2`）两次真机实跑，唯一变量为节流周期（`[local_asr].partial_interval_ms` 默认值 600 → 300）：
+
+- **P0 前**：pid 23141，9 会话 / 168 partial（节流 600ms）
+- **P0 后**：pid 38333，2 会话 / 69 partial（节流 300ms）
+
+| 音频长度 | 节流600 infer / gap (ms) | 节流300 infer / gap (ms) | gap 降幅 |
+|---|---|---|---|
+| 0-2s | 98.1 / 720.9 | 115.7 / 421.3 | −299.6 |
+| 2-4s | 184.0 / 787.6 | 180.8 / 484.1 | −303.5 |
+| 4-6s | 275.1 / 879.5 | 281.2 / 583.9 | −295.6 |
+| 6-8s | 365.4 / 969.4 | 373.6 / 676.9 | −292.5 |
+| 8-10s | 448.2 / 1052.9 | 467.0 / 770.6 | −282.3 |
+| ≥10s | 713.9 / 1318.1 | 606.6 / 910.5 | −407.6 |
+| **整体** | 355.8 / **861.2** | 325.2 / **586.1** | **−275.1** |
+
+**决定性证据**：`gap − infer`（节流周期的不变量）逐桶由 **≈604ms 降为 ≈303ms**（−301ms，与设计的 600→300 等量），说明节流已精确生效。绝对 gap 降幅（−275ms 整体）略小于 300 是因本轮 infer 恰略低（325 vs 356）；同音频长度下 gap 降幅即 −300ms 量级。
+
+- 节流等待 `wait_ms` 两次均为 ≈34ms（该指标口径是「最新音频块到达→worker 开始解码」，稳定不变），节流贡献体现在 `gap` 而非 `wait`。
+- `infer` 仍随音频长度线性增长（≥10s 单次 0.6–1.0s）——P0 只等量平移 gap，**长句绝对延迟仍受 P1 制约**（见 §6 P1）。
+- 结论：**P0 达成预期，文字流动间隔整体缩短约 300ms**；用户主观反馈「流动更顺」待确认。
+
 ## 5. 根因判定
 
 0. **【头号根因，已修复】macOS 每会话重建 ASR 引擎、重载整份模型（~1.4s），直接计入每次会话的首字延迟。**
@@ -178,7 +201,7 @@ BLE 音频 chunk ──► Coordinator.handleAudioFrame
 - **实现**：
   - macOS：`LocalAsrClient.defaultPartialIntervalMs = 300`，构造参数 `partialIntervalMs`（来自 `config.localAsr.partialIntervalMs`）；`ConfigFileModels`/`ConfigDomain`（`LocalAsrSettings.partialIntervalMs`，钳位 `50...2000`）/`AppConfig` 双写、`TencentASRClient` 工厂接线、`config.example.toml` 注释、`LocalAsrTests` 断言（默认值 + 序列化）。
   - Windows：`app_config.h` 新增 `LocalAsrConfig.partial_interval_ms = 300`，`app_config.cc` 解析（钳位 50~2000）与序列化；`local_asr_client_win.cc` `kDefaultPartialIntervalMs = 300` + `Impl::partial_interval_ms` + 构造参数；`local_asr_client_win.h` 构造声明新增 `partial_interval_ms = 300`；`win32_app.cc` 调用点传 `config_.local_asr.partial_interval_ms` 并把该值并入本地 mic runtime 幂等键（改配置即重建运行件）。
-- **验证**：macOS 编译通过、`swift run VoiceStickTests` 全绿（2221/2221）；真机 A/B 待用户复测（确认 `gap avg ≈ 300 + infer_ms`，较修复前整体 −300ms）。
+- **验证**：macOS 编译通过、`swift run VoiceStickTests` 全绿（2221/2221）；真机同模型 A/B 已完成（§4.7）：`gap − infer` 由 ≈604ms 降为 ≈303ms，整体 `gap` 861→586ms（−275ms），达成「整体 −300ms」预期。
 - **预期收益**：gap **整体 −300ms**（等量）。短句(0-4s) 从 ~660ms → **~350ms**；长句(≥10s) 从 ~905ms → **~600ms**。文字流动节奏约快一倍。
 - **代价/风险**：单位时间推理次数翻倍（短句 44–83ms、长句 ~300ms 单次）。占空比：长句 300/300≈100% 需关注 CPU/发热与耗电；短句占空比 <30% 无压力。
 - **验证口径**：改后重跑 §2 取数命令，确认 `gap avg ≈ 300 + infer`；真机主观确认流动更顺、无卡顿。
@@ -201,5 +224,5 @@ BLE 音频 chunk ──► Coordinator.handleAudioFrame
 
 - [x] 真机 `open` 启动 app，取 **UI 侧 ui wait_ms** —— 已取，≈0（非瓶颈，见 §5-5）。
 - [x] 真机取 **协调器 0.5s 门控** 与 BLE 传输对首字的实际贡献（keydown→首 partial 明细）—— 已取（§4.6，新增 `first_audio` 锚点区分设备音频起点与门控），并据此定位头号根因（§5-0）。
-- [ ] P0/P1b/P1a 各做一轮 A/B，用同一取数命令出报告对比 —— P0 代码已就位，待真机复测出 A/B。
+- [x] P0/P1b/P1a 各做一轮 A/B，用同一取数命令出报告对比 —— **P0 已完成**（§4.7：gap−infer 604→303ms）；P1b/P1a 待做。
 - [ ] Windows 端 `local_asr_client_win.cc` 同构改造 + 同口径埋点（保持双端行为对拍）——注意 Windows 引擎本就跨会话复用，仅需补 timeline/UI 埋点对齐口径。
