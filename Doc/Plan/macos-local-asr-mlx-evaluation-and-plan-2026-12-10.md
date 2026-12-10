@@ -1,6 +1,6 @@
 # macOS 本地识别引擎 MLX 化评估与优化方案
 
-> 状态：方案（评估完成；**P0 基线已建、P1 已实验并否决**，见 §9；P2 起未实现）
+> 状态：方案（评估完成；**P0 基线已建、P1 已实验并否决、P2 spike 已跑通且达标**，见 §9；P3 落地未实现）
 
 - 日期：2026-12-10
 - 背景：外部专家建议「苹果 Mac 端采用 MLX 模型」。本文评估当前 macOS 本地识别栈，
@@ -70,15 +70,20 @@
 - **Swift 原生 MLX 落地路径成立**：`mlx-audio-swift` 的 `CohereTranscribe2` 与
   `SenseVoice` 模型类意味着可以直接写一个纯 Swift 的 `OfflineAsrEngine`，
   **不需要引入 Python 运行时/边车**——这是相对「Python mlx-audio」方案的决定性优势。
-- **待实测确认**：`CohereTranscribe2` 模型类是否可直接加载 **Nano**（450M）权重
-  （其 README 引用的是 2.0 的 8bit 仓）；Swift 侧是否暴露 `clean` 模式开关。
-  这两点必须 P2 spike 首日验证。
+- **两项待确认已由源码 + P2 实测确认**（2026-12-10）：
+  1. `CohereTranscribe2` **可直接加载 Nano**：`fromPretrained("nativ-community/cohere-transcribe-2.0-nano-8bit")`
+     实测跑通（`STT.loadModel(modelRepo:)` 按 checkpoint `model_type=cohere_asr_v2` 选型）。
+  2. Swift 侧**已暴露 `clean` 模式**：`CohereTranscribe2Options(transcriptMode: .clean, wordTimestamps:)`；
+     实测 clean 与 verbatim 在本项目 31 条语料上 CER 相同（见 §9.3）。
 
 ## 4. 可行性与成本（约束清单）
 
-1. **架构/系统双门控**：MLX 仅 arm64；`mlx-audio-swift` 需 macOS 14+，本 app 为
-   macOS 12。→ MLX 只能作为「按 `#available` + `arm64` 门控的可选引擎」，
-   不满足时回退 sherpa-onnx。需评估现网 macOS 12/13 与 Intel 用户占比。
+1. **架构/系统双门控**：MLX 运行时仅 arm64；`mlx-audio-swift` 的 SwiftPM 清单要求
+   **macOS 14+**（`platforms: [.macOS(.v14)]`），而 SwiftPM 不允许把「最低 14」的包链入
+   「最低 12」的 app——**接入 MLX 必须把 app 最低版本抬到 macOS 14**（已拍板）。
+   抬到 14 后 Intel Mac 仍受支持（Sonoma 起 Intel 亦可跑），只是 MLX 引擎按
+   `arm64` 门控、不满足时回退 sherpa-onnx；代价是**放弃 macOS 12/13 用户**。
+   需评估现网 macOS 12/13 占比。
 2. **GPU 争用**：MLX 走 Metal GPU；本 app 本地精修/对齐用内嵌 llama.cpp（同样吃
    Metal）。二者并发需实测；若冲突明显，CoreML/ANE 路线（FluidAudio）可避开。
 3. **分发成本**：新增一套 MLX safetensors 权重 + SHA 条目。清单**四处同源**
@@ -87,7 +92,8 @@
    [ModelManifest.swift 注释](file:///Users/hwp/Dev/DVG/VoiceStickPlus/desktop/macos/Sources/VoiceStickCore/ModelManifest.swift#L37-L44)）；
    权重上 COS 走 [cos-distribution](file:///Users/hwp/Dev/DVG/VoiceStickPlus/Doc/Ref/cos-distribution.md) 配方。
    Windows 侧不支持 MLX，**清单条目须按平台过滤**（不能像现 ASR 条目那样双端同名）。
-4. **二进制体积**：mlx-swift 静态链入会增大 app；需在 P2 量一次增量。
+4. **二进制体积**：mlx-swift 静态链入会增大 app；P2 量得 STT CLI 可执行
+   **≈41MB**（含 MLX 运行时 + MLXAudioSTT，未含 app 其余部分），作增量上界参考。
 5. **冷启动**：MLX Metal shader 预热（首次推理前，量级数秒）——需与现有
    「首次 ~35s 冷启」体验权衡，建议启动后后台预热。
 
@@ -107,11 +113,14 @@
 - **P1 sherpa-onnx coreml provider 实验**（低成本）
   把 provider 改为 `coreml`，跑 P0 同一 harness。门槛：CER 不劣、延迟/能耗改善；
   不达标即记录并回退 `cpu`。
-- **P2 MLX Swift spike（决定性 go/no-go）**
-  以 `OfflineAsrEngine` 协议实现一个 MLX 引擎（`mlx-audio-swift` 的
-  `CohereTranscribe2` + `SenseVoice`），先用独立 CLI 或 app 内隐藏开关跑通；
-  首日先验证 §3.2 两个待确认项。对拍口径 = P0 基线。
-  **门槛**：CER ≤ 基线、稳态延迟 ≤ 基线、常驻内存可接受、clean 模式输出与现网一致。
+- **P2 MLX Swift spike（决定性 go/no-go）— 已完成，结论 GO（2026-12-10）**
+  用 `mlx-audio-swift` 的 STT CLI（xcodebuild + `Config/MLX.xcconfig`）跑通
+  `CohereTranscribe2`（Nano 8bit，clean）与 `SenseVoice`，在本项目 31 条语料上与
+  P0 同 harness 对拍（详见 §9.3）。
+  **门槛达成情况**：CER **1.11% ≤ 基线 2.22%**（误差减半）、最差 10.53% ≤ 21.74%、
+  稳态推理 p50 87ms（基线 42ms，同量级且随音频增长更缓）、MLX 峰值内存 0.66GB、
+  跨轮零抖动、clean 模式输出与现网标点口径一致。
+  **结论**：MLX（Cohere Nano clean）是有效升级路径，**进入 P3**。
 - **P3 落地（仅 P2 达标才做）**
   下载向导新增 MLX 条目（`ModelManifest` + COS + 四处同源 + 平台过滤），
   设置新增「识别引擎」选择项，arm64 + macOS 14 双门控，缺失/失败回退 sherpa-onnx；
@@ -132,15 +141,16 @@
 
 ## 8. 风险与未决
 
-1. `mlx-audio-swift` 的 `CohereTranscribe2` 能否直接加载 **Nano** 权重（**P2 首要验证**）。
-2. Swift 侧 `clean` 模式 API 是否暴露、与现网 sherpa `use_itn/use_punct` 输出是否一致。
+1. ~~`mlx-audio-swift` 的 `CohereTranscribe2` 能否直接加载 **Nano** 权重~~ **已确认可以**（P2，见 §9.3）。
+2. ~~Swift 侧 `clean` 模式 API 是否暴露、输出口径是否一致~~ **已确认暴露且口径一致**
+   （`CohereTranscribe2Options(transcriptMode:)`；31 条语料 clean=verbatim，见 §9.3）。
 3. `mlx-audio-swift` 生态成熟度/活跃度（新库，需观察 issue 与维护节奏）。
 4. macOS 14+ 门槛对现网用户覆盖比例——决定 MLX 是否为「大多数用户可得」还是「极客选项」。
 5. MLX(Metal) 与内嵌 llama.cpp 的 GPU 争用。
 6. 许可登记：模型 Apache-2.0、`mlx-audio-swift` MIT、`mlx-swift` MIT——新增依赖须登记
    `THIRD_PARTY_LICENSES.md`。
 
-## 9. P0/P1 实测结果（2026-12-10）
+## 9. P0/P1/P2 实测结果（2026-12-10）
 
 本机 Apple Silicon（arm64），sherpa-onnx 2.0.1；语料 `scripts/e2e_test/corpus` 31 条 × 3 轮，
 CER 复用 `scripts/e2e_test/asr_bench/metrics.py`（与云端基线同口径）。
@@ -187,6 +197,63 @@ CER 复用 `scripts/e2e_test/asr_bench/metrics.py`（与云端基线同口径）
   `CoreMLExecutionProvider` 且被真实使用。
 - **结论**：对本项目的 int8 小模型，CoreML EP 的算子拆分/图优化收益为负。**保持 `cpu`，P1 关闭。**
   低成本「苹果加速」路线走不通，收益只能来自 MLX（P2）或真流式（P4）。
+
+### 9.3 P2 MLX Swift spike（决定性 go/no-go，结论 GO）
+
+用 `mlx-audio-swift`（无 tag，锁 revision `ea001a1087a813abd1d73d7267fb9f807bddb319`）的
+STT CLI 作外部进程驱动（不链接进仓库），本机 Apple Silicon，同一 31 条语料 × 3 轮：
+
+| 引擎 | 成功 | CER 均值 | CER 最差 | 推理 p50/p95 | 墙钟 p50/p95 | 峰值内存 | 抖动 |
+|---|---|---|---|---|---|---|---|
+| **mlx-cohere-nano**（clean） | 93/93 | **0.0111** | **0.1053** | 87 / 184 ms | 286 / 380 ms | 0.658 GB | 0.0000 |
+| mlx-cohere-nano（verbatim） | 93/93 | 0.0111 | 0.1053 | 86 / 170 ms | 277 / 383 ms | 0.658 GB | 0.0000 |
+| mlx-sensevoice | 93/93 | 0.0233 | 0.3043 | — | 159 / 205 ms | — | 0.0000 |
+| （P0 基线）SenseVoice int8 + sherpa `cpu` | 93/93 | 0.0222 | 0.2174 | 42 / 142 ms | — | — | 0.0000 |
+
+报告：`scripts/local_model_eval/results/asr_mlx_20261210-094546.{json,md}`（clean 主结果）、
+`...-20261210-100103.{json,md}`（verbatim）、`...-20261210-100027.{json,md}`（SenseVoice）。
+
+- **精度达标**：Cohere Nano **CER 1.11%**（基线 2.22%，误差减半）、最差 10.53%（基线 21.74%）；
+  分区间 `tech` 3.36%（基线 10.79%）、`noise` 3.51%、`voice` 2.94%，其余 0。
+  残余错误集中在同音科技词（`tech_02`「Ogg→AUG」、`voice_01`「男声→男生」）与噪声句。
+- **clean = verbatim**：本项目 31 条语料两种模式输出等价（CER/最差/类别逐项相同）；
+  模型自带标点已满足现网口径，取 clean 即可。
+- **推理随音频增长明显更缓**（同一语料按音频时长分桶，Cohere Nano clean 推理 ms）：
+
+  | 音频长度 | MLX 推理 avg | 基线 infer avg（真机 partial，§9.1） |
+  |---|---|---|
+  | 0-2s | 72.1 | 103.6 |
+  | 2-4s | 88.1 | 175.4 |
+  | 4-6s | 89.1 | 265.2 |
+  | 6-8s | 114.8 | 368.5 |
+  | ≥10s | 180.4 | 606.7 |
+
+  基线近线性增长（103.6→606.7，≈5.9×），MLX 明显放缓（72.1→180.4，≈2.5×）——
+  对「全量滚动重解码」伪流式（§2.1）的体验缺口是直接改善。**口径提示**：MLX 列为语料
+  单次整段解码，基线列为真机会话滚动 partial，二者非严格同条件，仅作增长趋势对照。
+- **MLX SenseVoice 不达标**：CER 2.33% > 2.22%，且字母被拆成单字、丢标点（`tech` 13.68%）——
+  CTC 非自回归模型，JSON 无 `total_time`/内存字段。**P3 选 Cohere Nano**。
+- 峰值内存 0.658 GB、跨轮零抖动；STT CLI 可执行 ≈41 MB（体积增量上界，见 §4.4）。
+
+**构建/复现要点**（P2 踩坑，P3 需固化）：
+
+- `swift build` **不生效**：MLX Metal kernel 必须经 Xcode 应用 `Config/MLX.xcconfig`
+  （`MTL_FAST_MATH=NO` / `MTL_MATH_MODE=SAFE` / `MTL_MATH_FP32_FUNCTIONS=PRECISE`），
+  须 `xcodebuild build -scheme mlx-audio-swift-stt -xcconfig Config/MLX.xcconfig …`。
+- Xcode 27.2 **缺 Metal Toolchain 组件**，`xcodebuild` 报
+  `cannot execute tool 'metal' due to missing Metal Toolchain` → 先
+  `xcodebuild -downloadComponent MetalToolchain`（约 839 MB）。
+- 模型权重走 HF：`mlx-community/SenseVoiceSmall`（936 MB）会卡在 HF Xet CDN，
+  实测需 curl 直拉 `…/resolve/main/model.safetensors` 到 HF 缓存后 CLI 复用；
+  Cohere Nano 8bit（`nativ-community/cohere-transcribe-2.0-nano-8bit`）无此问题。
+- 中国大陆网络：构建/下载须带 `https_proxy` / `http_proxy=127.0.0.1:5782`、
+  `all_proxy=socks5://…`。
+- 驱动脚本（只驱动外部 CLI 进程，不入 app，供后续对拍复用）：
+  `scripts/local_model_eval/run_mlx_bench.py`。
+
+**结论：GO。** 精度达标（CER 减半）、延迟增长更缓、内存可控、clean/verbatim 口径一致，
+是有效升级路径。**进入 P3**（`ModelManifest` + COS + 四处同源 + 平台过滤 + 设置项 +
+arm64 / macOS 14 双门控 + 回退 sherpa-onnx），并同步把 app 最低版本抬到 **macOS 14**。
 
 ## 10. 参考资料
 

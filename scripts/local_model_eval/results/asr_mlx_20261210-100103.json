@@ -1,0 +1,118 @@
+{
+ "generated_at": "2026-12-10T02:01:03.822811+00:00",
+ "p0_baseline": {
+  "sensevoice-int8-cpu": {
+   "cer_mean": 0.0222,
+   "cer_worst": 0.2174,
+   "hot_p50_ms": 42,
+   "hot_p95_ms": 142,
+   "load_ms": 380
+  }
+ },
+ "engines": [
+  {
+   "engine": "mlx-cohere-nano-verbatim",
+   "backend": "mlx-audio-swift-stt model=nativ-community/cohere-transcribe-2.0-nano-8bit transcript_mode=verbatim language=auto",
+   "runs": "93/93",
+   "fail_rate": 0.0,
+   "cer_mean": 0.0111,
+   "cer_median": 0.0,
+   "cer_worst": 0.1053,
+   "cer_by_category": {
+    "command": 0.0,
+    "english": 0.0,
+    "fast": 0.0111,
+    "long": 0.0,
+    "mix": 0.0,
+    "noise": 0.0351,
+    "number": 0.0,
+    "punct": 0.0,
+    "short": 0.0,
+    "slow": 0.0,
+    "tech": 0.0336,
+    "verylong": 0.0042,
+    "voice": 0.0294
+   },
+   "jitter_mean": 0.0,
+   "jitter_worst": 0.0,
+   "infer_ms_p50": 86.03096008300781,
+   "infer_ms_p95": 170.35698890686035,
+   "wall_ms_p50": 276.6809999999999,
+   "wall_ms_p95": 382.7952089999993,
+   "peak_gb_max": 0.658,
+   "failures": [],
+   "top_worst": [
+    {
+     "item": "noise_01",
+     "round": 1,
+     "cer": 0.1053,
+     "reference": "在嘈杂环境下语音识别的准确率会明显下降。",
+     "hypothesis": "在嘈杂环境下雨因识别的准确率会明显下降。"
+    },
+    {
+     "item": "noise_01",
+     "round": 2,
+     "cer": 0.1053,
+     "reference": "在嘈杂环境下语音识别的准确率会明显下降。",
+     "hypothesis": "在嘈杂环境下雨因识别的准确率会明显下降。"
+    },
+    {
+     "item": "noise_01",
+     "round": 3,
+     "cer": 0.1053,
+     "reference": "在嘈杂环境下语音识别的准确率会明显下降。",
+     "hypothesis": "在嘈杂环境下雨因识别的准确率会明显下降。"
+    },
+    {
+     "item": "tech_02",
+     "round": 1,
+     "cer": 0.087,
+     "reference": "把 ASR 的 Opus 音频流封装成 Ogg 格式再发送。",
+     "hypothesis": "把ASR的Opus音频流封装成AUG格式再发送。"
+    },
+    {
+     "item": "tech_02",
+     "round": 2,
+     "cer": 0.087,
+     "reference": "把 ASR 的 Opus 音频流封装成 Ogg 格式再发送。",
+     "hypothesis": "把ASR的Opus音频流封装成AUG格式再发送。"
+    },
+    {
+     "item": "tech_02",
+     "round": 3,
+     "cer": 0.087,
+     "reference": "把 ASR 的 Opus 音频流封装成 Ogg 格式再发送。",
+     "hypothesis": "把ASR的Opus音频流封装成AUG格式再发送。"
+    },
+    {
+     "item": "voice_01",
+     "round": 1,
+     "cer": 0.0588,
+     "reference": "男声音色下的识别效果也需要单独验证。",
+     "hypothesis": "男生音色下的识别效果也需要单独验证。"
+    },
+    {
+     "item": "voice_01",
+     "round": 2,
+     "cer": 0.0588,
+     "reference": "男声音色下的识别效果也需要单独验证。",
+     "hypothesis": "男生音色下的识别效果也需要单独验证。"
+    },
+    {
+     "item": "voice_01",
+     "round": 3,
+     "cer": 0.0588,
+     "reference": "男声音色下的识别效果也需要单独验证。",
+     "hypothesis": "男生音色下的识别效果也需要单独验证。"
+    },
+    {
+     "item": "tech_03",
+     "round": 1,
+     "cer": 0.0476,
+     "reference": "ESP32 通过 BLE 把音频数据发送到桌面端。",
+     "hypothesis": "ESP32通过Blee把音频数据发送到桌面端。"
+    }
+   ]
+  }
+ ]
+}
