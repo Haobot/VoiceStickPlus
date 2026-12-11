@@ -10,8 +10,9 @@
   「录制电脑麦克风」现场抓主机麦（服务端 ffmpeg avfoundation / dshow）落盘为对比 B 路；
   页面并排给出客观指标（RMS/语音 RMS/峰值/起始静音；.ogg 另给 Opus 帧比例），
   用于把「编码/丢帧」与「拾音前端」两类差异分开——与 scripts/e2e_test/compare_mic_ab.py 同一方法论。
-  对齐：勾「对齐首语音」按两轨语音起点自动平移；「B 延迟」为该平移量的毫秒数（正=B 向右/延后，
-  负=向左/提前），显示轴恒等于 A 的文件时间，可手动微调（自动对齐值 = A 首语音 − B 首语音）。
+  对齐：勾「自动对齐」按两轨内容的对数能量包络互相关估计时延并填入「B 延迟」（正=B 向右/延后，
+  负=向左/提前），显示轴恒等于 A 的文件时间，可手动微调。用互相关而非「首个越阈帧」——虚拟声卡
+  （NDI Audio 等）本底噪声高，绝对门限会被噪声地板提前触发得出虚假的语音起点，导致对齐差 600ms+。
 
 纯标准库实现，无第三方依赖（现场录主机麦需系统已装 ffmpeg，缺失时该按钮报错、其余功能不受影响）。
 页面（HTML/JS）内嵌在本文件中，单文件可分 发。音频解码与 STFT 全部在浏览器内完成（Web Audio + JS FFT）。
@@ -103,7 +104,7 @@ PAGE = r"""<!DOCTYPE html>
         <button id="capBtn">录制电脑麦</button>
       </span>
       <span class="grp" id="alignBox" hidden>
-        <label class="chk"><input type="checkbox" id="align">对齐首语音</label>
+        <label class="chk" title="按两轨内容（对数能量包络互相关）自动估计并填入 B 延迟"><input type="checkbox" id="align">自动对齐</label>
         <label title="B 相对显示时间轴（=A 的文件时间）平移的毫秒数；正=向右/延后，负=向左/提前">B 延迟 <input type="number" id="offsetB" value="0" step="10" style="width:70px">ms</label>
       </span>
       <span class="fname" id="fname">（选择左侧会话）</span>
@@ -643,13 +644,47 @@ document.querySelectorAll('input[name="lane"]').forEach(r => r.addEventListener(
 }));
 $("align").onchange = () => { applyAlign(); drawAll(); };
 $("offsetB").oninput = () => { S.lanes.B.offset = (parseFloat($("offsetB").value) || 0) / 1000; drawAll(); };
+// 用两轨对数能量包络的归一化互相关估计 B 相对 A 的内容时延（ms）：正 = B 内容比 A 靠后。
+// 比「首个越阈帧」稳健得多——虚拟声卡（NDI Audio 等）本底噪声高（~-50dBFS），
+// 固定的 -45dBFS 绝对门限会被噪声地板提前触发，得到假的「起始静音」（曾致自动对齐差 600ms+）。
+function estimateLagMs(x, y, sr, hopMs, maxMs) {
+  hopMs = hopMs || 10; maxMs = maxMs || 2000;
+  const hop = Math.max(1, Math.round(sr * hopMs / 1000));
+  const env = z => {
+    const n = Math.floor(z.length / hop);
+    const e = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      for (let j = i * hop; j < i * hop + hop; j++) s += z[j] * z[j];
+      e[i] = Math.log10(s / hop + 1e-12);
+    }
+    return e;
+  };
+  const mean = e => { let s = 0; for (let i = 0; i < e.length; i++) s += e[i]; return s / e.length; };
+  const ea = env(x), eb = env(y);
+  const ma = mean(ea), mb = mean(eb);
+  const maxL = Math.round(maxMs / hopMs);
+  let bestL = 0, bestC = -Infinity;
+  for (let L = -maxL; L <= maxL; L++) {
+    const i0 = Math.max(0, -L), i1 = Math.min(ea.length, eb.length - L);
+    if (i1 - i0 < 20) continue;
+    let s = 0, na = 0, nb = 0;
+    for (let i = i0; i < i1; i++) {
+      const p = ea[i] - ma, q = eb[i + L] - mb;
+      s += p * q; na += p * p; nb += q * q;
+    }
+    const c = s / (Math.sqrt(na * nb) + 1e-9);
+    if (c > bestC) { bestC = c; bestL = L; }
+  }
+  return { lagMs: bestL * hopMs, corr: bestC };
+}
 function applyAlign() {
   if (!$("align").checked) return;
-  const a = S.lanes.A.metrics, b = S.lanes.B.metrics;
-  if (a && b && a.leadMs != null && b.leadMs != null) {
-    S.lanes.B.offset = (a.leadMs - b.leadMs) / 1000;   // 正=B 向右/延后，把 B 的语音起点推到与 A 对齐
-    $("offsetB").value = Math.round(S.lanes.B.offset * 1000);
-  }
+  const A = S.lanes.A, B = S.lanes.B;
+  if (!A.pcm || !B.pcm || A.sampleRate !== B.sampleRate) return;
+  const r = estimateLagMs(A.pcm, B.pcm, A.sampleRate);
+  S.lanes.B.offset = -r.lagMs / 1000;   // B 内容比 A 靠后 r.lagMs ⇒ 把 B 向左平移该量对齐（显示时间=文件时间+offset）
+  $("offsetB").value = Math.round(S.lanes.B.offset * 1000);
 }
 
 // ================= 录制电脑麦克风 =================
