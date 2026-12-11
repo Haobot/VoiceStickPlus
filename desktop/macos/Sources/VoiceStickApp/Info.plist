@@ -29,6 +29,8 @@
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>VoiceStick uses Bluetooth to connect to the VoiceStick microphone.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>VoiceStick records from your computer's microphone in the audio debug view, to compare it against the device microphone.</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>

@@ -10,6 +10,8 @@
   「录制电脑麦克风」现场抓主机麦（服务端 ffmpeg avfoundation / dshow）落盘为对比 B 路；
   页面并排给出客观指标（RMS/语音 RMS/峰值/起始静音；.ogg 另给 Opus 帧比例），
   用于把「编码/丢帧」与「拾音前端」两类差异分开——与 scripts/e2e_test/compare_mic_ab.py 同一方法论。
+  对齐：勾「对齐首语音」按两轨语音起点自动平移；「B 延迟」为该平移量的毫秒数（正=B 向右/延后，
+  负=向左/提前），显示轴恒等于 A 的文件时间，可手动微调（自动对齐值 = A 首语音 − B 首语音）。
 
 纯标准库实现，无第三方依赖（现场录主机麦需系统已装 ffmpeg，缺失时该按钮报错、其余功能不受影响）。
 页面（HTML/JS）内嵌在本文件中，单文件可分 发。音频解码与 STFT 全部在浏览器内完成（Web Audio + JS FFT）。
@@ -102,7 +104,7 @@ PAGE = r"""<!DOCTYPE html>
       </span>
       <span class="grp" id="alignBox" hidden>
         <label class="chk"><input type="checkbox" id="align">对齐首语音</label>
-        <label>B 偏移 <input type="number" id="offsetB" value="0" step="10" style="width:70px">ms</label>
+        <label title="B 相对显示时间轴（=A 的文件时间）平移的毫秒数；正=向右/延后，负=向左/提前">B 延迟 <input type="number" id="offsetB" value="0" step="10" style="width:70px">ms</label>
       </span>
       <span class="fname" id="fname">（选择左侧会话）</span>
       <span id="dur"></span>
@@ -138,6 +140,7 @@ PAGE = r"""<!DOCTYPE html>
 "use strict";
 // ================= 常量 / 状态 =================
 const WIN = 2048, HOP = 512;              // STFT 窗长 / 步长（帧）
+const WIN_CENTER_FRAMES = (WIN / 2) / HOP; // 窗中心相对帧起点的偏移（=2 帧 64ms），绘制频谱时用于对齐波形
 const FRAME_SECONDS = 0.04;               // 固件 Opus 帧长（audio_pipeline AUDIO_FRAME_MS=40）
 const $ = id => document.getElementById(id);
 
@@ -150,7 +153,7 @@ function newLane(key) {
     specCv: document.querySelector(`#track${key} .spec`),
     waveCv: document.querySelector(`#track${key} .wave`),
     blobUrl: null,
-    offset: 0,          // 显示时间 = 文件时间 - offset（秒），用于对齐 B
+    offset: 0,          // 显示时间 = 文件时间 + offset（秒）；B 的对齐平移量（正=向右/延后）
     metrics: null, framesCount: null, frameRatio: null,
   };
 }
@@ -197,6 +200,7 @@ function maxFrames() {
   for (const k of ["A", "B"]) if (S.lanes[k].spec) m = Math.max(m, S.lanes[k].frames);
   return m;
 }
+// B 相对显示轴的平移量（帧）。语义：显示时间 = 文件时间 + offset ⇒ 文件帧 = 显示帧 − offsetFrames。
 function offsetFrames(lane) { return lane.offset * S.sampleRate / HOP; }
 function xToTime(x, w) { return (S.viewStart + (x / w) * S.viewLen) * HOP / S.sampleRate; }
 function timeToX(t, w) { return ((t * S.sampleRate / HOP) - S.viewStart) / S.viewLen * w; }
@@ -430,7 +434,9 @@ function drawSpec(lane) {
   const img = octx.createImageData(vlen, binTop);
   const dr = S.dynRange;
   for (let x = 0; x < vlen; x++) {
-    const f = Math.round(v0 + x + offF);   // 该显示列对应的文件帧
+    // 显示列 → 文件帧：显示时间 = 文件时间 + offset，且 STFT 帧画在窗中心（−WIN_CENTER_FRAMES），
+    // 否则热力图相对波形提前约 64ms。越界列 inRange=false → 置黑（不重标定）。
+    const f = Math.round(v0 + x - offF - WIN_CENTER_FRAMES);
     const inRange = f >= 0 && f < lane.frames;
     for (let y = 0; y < binTop; y++) {
       const b = binTop - 1 - y;  // 低频在下
@@ -493,20 +499,24 @@ function drawWave(lane) {
   ctx.clearRect(0, 0, w, h);
   if (!lane.pcm) return;
   const secPerFrame = HOP / S.sampleRate;
-  const t0 = S.viewStart * secPerFrame + lane.offset;      // 该轨的文件时间起点
   const span = S.viewLen * secPerFrame;
-  const s0 = Math.max(0, Math.floor(t0 * lane.sampleRate));
-  const s1 = Math.min(lane.pcm.length, Math.ceil((t0 + span) * lane.sampleRate));
+  const t0 = S.viewStart * secPerFrame - lane.offset;   // 该轨文件时间起点（显示时间 = 文件时间 + offset）
+  const sr = lane.sampleRate, total = lane.pcm.length;
   const mid = h / 2;
   ctx.strokeStyle = "#4da3ff";
   ctx.lineWidth = Math.max(1, (window.devicePixelRatio || 1));
   ctx.beginPath();
-  const per = Math.max(1, (s1 - s0) / w);
+  // 逐显示列直接映射到文件样本（同 drawSpec：越界列跳过，绝不按截断后的范围重算每像素样本数，
+  // 否则视口一超出文件（B 有偏移 / 两轨不等长）波形就被横向重标定、与频谱坐标不一致）。
   for (let x = 0; x < w; x++) {
-    const a = Math.floor(s0 + x * per), b = Math.min(s1, Math.floor(a + per) + 1);
+    let a = Math.floor((t0 + (x / w) * span) * sr);
+    let b = Math.ceil((t0 + ((x + 1) / w) * span) * sr);
+    if (b <= a) b = a + 1;
+    if (b <= 0 || a >= total) continue;   // 该列完全落在文件之外
+    if (a < 0) a = 0;
+    if (b > total) b = total;
     let mn = 1, mx = -1;
     for (let i = a; i < b; i++) { const v = lane.pcm[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
-    if (b <= a) { mn = 0; mx = 0; }
     ctx.moveTo(x + 0.5, mid - mx * mid * 0.92);
     ctx.lineTo(x + 0.5, mid - mn * mid * 0.92 + 1);
   }
@@ -539,7 +549,7 @@ function drawHover(ctx, cv, w, h, hzPerBin, binTop, lane) {
   const t = xToTime(x, w);
   const fTop = binTop * hzPerBin;
   const freq = (1 - y / h) * fTop;
-  const f = Math.round(S.viewStart + (x / w) * S.viewLen + offsetFrames(lane));
+  const f = Math.round(S.viewStart + (x / w) * S.viewLen - offsetFrames(lane) - WIN_CENTER_FRAMES);
   const bin = Math.min(lane.bins - 1, Math.max(0, Math.floor((1 - y / h) * binTop)));
   const db = (f >= 0 && f < lane.frames) ? lane.spec[f * lane.bins + bin] : null;
   $("status").textContent = `${lane.key}  t = ${t.toFixed(3)} s   f = ${freq.toFixed(0)} Hz   `
@@ -637,7 +647,7 @@ function applyAlign() {
   if (!$("align").checked) return;
   const a = S.lanes.A.metrics, b = S.lanes.B.metrics;
   if (a && b && a.leadMs != null && b.leadMs != null) {
-    S.lanes.B.offset = (b.leadMs - a.leadMs) / 1000;
+    S.lanes.B.offset = (a.leadMs - b.leadMs) / 1000;   // 正=B 向右/延后，把 B 的语音起点推到与 A 对齐
     $("offsetB").value = Math.round(S.lanes.B.offset * 1000);
   }
 }
@@ -691,12 +701,12 @@ function anyPlaying() { return loadedLanes().some(l => !l.player.paused); }
 function displayTime() {
   const p = primaryLane();
   if (!p) return 0;
-  return Math.max(0, p.player.currentTime - p.offset);
+  return Math.max(0, p.player.currentTime + p.offset);
 }
 function totalDur() { return loadedLanes().reduce((m, l) => Math.max(m, l.duration), 0); }
 function seekDisplay(t) {
   for (const l of loadedLanes()) {
-    try { l.player.currentTime = Math.max(0, Math.min(l.duration, t + l.offset)); } catch (_) { /* metadata 未就绪 */ }
+    try { l.player.currentTime = Math.max(0, Math.min(l.duration, t - l.offset)); } catch (_) { /* metadata 未就绪 */ }
   }
 }
 function stopPlayback() { loadedLanes().forEach(l => l.player.pause()); S.playing = false; $("play").textContent = "播放"; }
