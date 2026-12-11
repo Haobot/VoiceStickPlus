@@ -3,6 +3,7 @@
 ## Unreleased
 
 - 新增（E2E 工具）：音频调试页新增**设备麦 vs 电脑麦同框对比**——勾「对比模式」后设备录音（A）与现场录制的电脑麦克风（B）上下双轨共享时间轴/缩放/播放游标，「录制电脑麦」按钮由服务端 ffmpeg（avfoundation/dshow）抓主机麦落盘为 B 路，并排给出客观指标（RMS/语音 RMS/峰值/起始静音；.ogg 另给 Opus 帧比例），用于把 ASR 错误率的「编码/丢帧」与「拾音前端」两类差异分开（方法论同 `compare_mic_ab.py`）。两轨统一重采样到 16 kHz 以共享时间轴；支持首语音自动对齐与 B 偏移手动微调。
+- 改进（E2E 工具）：音频调试页对比模式指标表新增**跨轨「时基比 A/B」**——对齐后取两轨「同时有声」窗（64ms 窗/32ms 步），各用归一化自相关（NCC）+ 抛物线插值（亚样本）估基频 F0，取 `F0_A/F0_B` 中位数：≈1.000=两路时基一致（无速度差），k≠1 ⇒ A 相对 B 快 k 倍、滞后以 `(k−1)×1000 ms/s` 累积；同排给出「漂移 ms/s」与匹配窗数 n。据此把「速度/时基差」与「拾音前端/编码」两类差异分开判定，无需再听立体声样本（数值验证：自比对 A/A=1.0000 无偏、合成重采样 ±10% 复原为准、真实 pair 检出 0.9891）。对齐与偏移改动实时刷新该指标。
 - 修复（macOS）：设置「启动音频调试」在安装包中恒弹「找不到脚本」——`spectrogram_server.py` 此前只在仓库树内能被解析，装到 `/Applications/VoiceStick.app` 后从 exe 向上逐级查找命中不了仓库根；现由 `build-macos.sh` 随包拷入 `Contents/Resources/`，脚本解析新增 bundle 资源探测（开发构建仍走 exe 同目录/仓库根回退）。
 - 修复（Windows）：设置「打开频谱查看器」同一缺陷——MSI 此前未打包 `spectrogram_server.py`（脚本解析第一支「exe 同目录」注释里写着"预留 MSI 打包"却从未落地）；现由 CMake POST_BUILD 拷入构建目录、`VoiceStick.wxs` 随 MSI 装到 exe 同级，装包后按钮命中第一探测点。
 - 新增（macOS）：**本地离线识别新增 MLX（Apple GPU）引擎选项（实验）**——`[local_asr].model` 新增 `cohere-transcribe-mlx`（Cohere Transcribe 2.0 Nano 的 MLX 权重，走 Apple Silicon GPU），设置「识别模型」下拉即引擎选择：选该族走 MLX、选其余走 sherpa-onnx（CPU）；仅 arm64 且 macOS 14+ 可用（Intel / 更旧系统下拉不列出该族，配置写入该值解析回退默认，缺失/失败回退 sherpa-onnx）。MLX 权重（HF 布局五件，约 539MB）已纳入下载向导（按所选模型出条目，多源回退 + SHA-256 校验；也可 `scripts/setup-mac-local-asr.sh --with-cohere-mlx` 安装）。

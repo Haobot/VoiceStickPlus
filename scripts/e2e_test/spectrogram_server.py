@@ -9,7 +9,9 @@
 - 「对比模式」：把设备录音（A）与电脑麦克风（B）上下双轨同框对比，共享时间轴/缩放/播放游标；
   「录制电脑麦克风」现场抓主机麦（服务端 ffmpeg avfoundation / dshow）落盘为对比 B 路；
   页面并排给出客观指标（RMS/语音 RMS/峰值/起始静音；.ogg 另给 Opus 帧比例），
-  用于把「编码/丢帧」与「拾音前端」两类差异分开——与 scripts/e2e_test/compare_mic_ab.py 同一方法论。
+  以及跨轨的「时基比 A/B」——对齐后取两轨同时有声窗的中位 F0 比值：≈1.000=无速度差，
+  k≠1 ⇒ A 相对 B 快 k 倍、滞后以 (k−1)×1000 ms/s 累积——把「速度/时基差」与「拾音前端/编码」分开；
+  与 scripts/e2e_test/compare_mic_ab.py 同一方法论。
   对齐：勾「自动对齐」按两轨内容的对数能量包络互相关估计时延并填入「B 延迟」（正=B 向右/延后，
   负=向左/提前），显示轴恒等于 A 的文件时间，可手动微调。用互相关而非「首个越阈帧」——虚拟声卡
   （NDI Audio 等）本底噪声高，绝对门限会被噪声地板提前触发得出虚假的语音起点，导致对齐差 600ms+。
@@ -387,6 +389,80 @@ function ratioCell(lane) {
   const txt = lane.frameRatio.toFixed(3);
   return lane.frameRatio < 0.97 ? `<span class="warn" title="明显 <1：疑似丢帧/截尾">${txt}</span>` : txt;
 }
+
+// ================= 时基比（速度差）估计 =================
+// 对齐后取两轨「同时有声」的窗，各用「归一化自相关(NCC)+抛物线插值(亚样本)」估 F0，
+// 取 F0_A/F0_B 的中位数：比值≈1.000 ⇒ 两路时基一致（无速度差）；比值 k≠1 ⇒ A 相对 B
+// 快 k 倍，滞后以 (k−1)×1000 ms/s 累积。
+// 关键实现口径（数值验证过，勿退化为朴素 s/ss 自相关——那样比值抖动 ±7%，结论忽正忽负）：
+//   ① NCC 归一化 s/√(ss·q)：消除窗内能量差异带来的幅值偏差；
+//   ② 抛物线插值最佳峰：lag 是整数样本，不插值 F0 量化误差达 ±1/(2·lag)；
+//   ③ 取「首个 ≥0.9×bestR 的局部峰」而非全局最大：抑制倍频/半频错误峰。
+// 为何不用「能量包络互相关的分段 lag 斜率」：双麦频响/本底噪声差异下会产生虚假漂移
+//（曾据此误判 A 快 10%）；该法在窄搜索窗下也测不出大漂移。F0 比值法自比对=1.0000 无偏。
+function f0At(pcm, sr, idx, winN, minLag, maxLag) {
+  if (idx < 0 || idx + winN > pcm.length) return null;
+  let mean = 0;
+  for (let i = 0; i < winN; i++) mean += pcm[idx + i];
+  mean /= winN;
+  const x = new Float64Array(winN);
+  let ss = 0;
+  for (let i = 0; i < winN; i++) { const v = pcm[idx + i] - mean; x[i] = v; ss += v * v; }
+  if (ss <= 1e-9) return null;
+  const r = new Float64Array(maxLag + 2);
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let s = 0, q = 0;
+    const m = winN - lag;
+    for (let i = 0; i < m; i++) { s += x[i] * x[i + lag]; q += x[i + lag] * x[i + lag]; }
+    r[lag] = s / Math.sqrt(ss * q + 1e-12);
+  }
+  let best = minLag, bestR = -2;
+  for (let lag = minLag; lag <= maxLag; lag++) if (r[lag] > bestR) { bestR = r[lag]; best = lag; }
+  if (bestR < 0.5) return null;                                     // 无周期 / 置信不足
+  for (let lag = minLag + 1; lag < best; lag++) {
+    if (r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1] && r[lag] >= 0.9 * bestR) { best = lag; break; }
+  }
+  const y0 = r[best - 1] || 0, y1 = r[best], y2 = r[best + 1] || 0;
+  const d = y0 - 2 * y1 + y2;
+  const o = Math.abs(d) > 1e-12 ? 0.5 * (y0 - y2) / d : 0;         // 抛物线顶点偏移
+  const lagF = best + Math.max(-0.5, Math.min(0.5, o));
+  return { f0: sr / lagF, rms: Math.sqrt(ss / winN) };
+}
+function timebaseRatio(A, B) {
+  const sr = A.sampleRate;
+  if (!A.pcm || !B.pcm || sr !== B.sampleRate) return null;
+  const winN = Math.round(sr * 0.064), hopN = Math.round(sr * 0.032); // 64ms 窗、50% 重叠
+  const minLag = Math.floor(sr / 400), maxLag = Math.ceil(sr / 70); // 70–400 Hz 基频范围
+  const offS = Math.round(B.offset * sr);   // 显示时间=文件时间+offset ⇒ B 样本 = A 样本 − offS
+  const aN = A.pcm.length, bN = B.pcm.length;
+  const ratios = [];
+  let sumA = 0, sumB = 0, n = 0;
+  for (let i = 0; i + winN <= aN; i += hopN) {
+    const j = i - offS;
+    if (j < 0 || j + winN > bN) continue;   // 两轨未重叠区不计
+    const fa = f0At(A.pcm, sr, i, winN, minLag, maxLag);
+    if (!fa || fa.rms < 1e-3) continue;
+    const fb = f0At(B.pcm, sr, j, winN, minLag, maxLag);
+    if (!fb || fb.rms < 1e-3) continue;      // 仅取两轨「同时有声」窗
+    ratios.push(fa.f0 / fb.f0);
+    sumA += fa.f0; sumB += fb.f0; n++;
+  }
+  if (n < 8) return { n, ratio: null };      // 匹配窗太少，不可信
+  ratios.sort((p, q) => p - q);
+  return { n, ratio: ratios[n >> 1], f0A: sumA / n, f0B: sumB / n };
+}
+function timebaseCell(a, b) {
+  if (!a.pcm || !b.pcm) return "—";
+  const tb = timebaseRatio(a, b);
+  if (!tb) return "—";
+  if (tb.ratio == null) return `<span title="对齐后同时有声的匹配窗不足（n=${tb.n}）：请先勾「自动对齐」">—</span>`;
+  const drift = (tb.ratio - 1) * 1000;
+  const bad = Math.abs(tb.ratio - 1) > 0.01;
+  const title = `对齐后同时有声窗 n=${tb.n}；中位 F0 A=${tb.f0A.toFixed(1)} Hz、B=${tb.f0B.toFixed(1)} Hz。`
+    + ` 1.000=两路时基一致（无速度差）；k≠1 ⇒ A 相对 B 快 k 倍、滞后以 (k−1)×1000 ms/s 累积。`;
+  return `<span class="${bad ? "warn" : ""}" title="${escapeHtml(title)}">${tb.ratio.toFixed(3)}</span>`
+    + ` <span style="color:var(--dim)" title="${escapeHtml(title)}">漂移 ${drift >= 0 ? "+" : ""}${drift.toFixed(1)} ms/s · n=${tb.n}</span>`;
+}
 function renderMetrics() {
   const box = $("metrics");
   if (!S.compare) { box.hidden = true; box.innerHTML = ""; return; }
@@ -401,9 +477,14 @@ function renderMetrics() {
     ["峰值", c(a, m => fmtNum(m.peakDb, 1, " dBFS")), c(b, m => fmtNum(m.peakDb, 1, " dBFS"))],
     ["起始静音", c(a, m => fmtNum(m.leadMs, 0, " ms")), c(b, m => fmtNum(m.leadMs, 0, " ms"))],
     ["Opus 帧比例", ratioCell(a), ratioCell(b)],
+    ["时基比 A/B", timebaseCell(a, b), null],
   ];
   let html = '<table><tr><th></th><th class="hdr">A · 设备</th><th class="hdr">B · 电脑</th></tr>';
-  for (const [k, va, vb] of rows) html += `<tr><td>${k}</td><td>${va}</td><td>${vb}</td></tr>`;
+  for (const [k, va, vb] of rows) {
+    html += vb === null
+      ? `<tr><td>${k}</td><td colspan="2">${va}</td></tr>`
+      : `<tr><td>${k}</td><td>${va}</td><td>${vb}</td></tr>`;
+  }
   html += "</table>";
   box.innerHTML = html;
 }
@@ -642,8 +723,8 @@ $("compare").onchange = e => {
 document.querySelectorAll('input[name="lane"]').forEach(r => r.addEventListener("change", e => {
   if (e.target.checked) { S.target = e.target.value; markListBadges(); }
 }));
-$("align").onchange = () => { applyAlign(); drawAll(); };
-$("offsetB").oninput = () => { S.lanes.B.offset = (parseFloat($("offsetB").value) || 0) / 1000; drawAll(); };
+$("align").onchange = () => { applyAlign(); drawAll(); renderMetrics(); };
+$("offsetB").oninput = () => { S.lanes.B.offset = (parseFloat($("offsetB").value) || 0) / 1000; drawAll(); renderMetrics(); };
 // 用两轨对数能量包络的归一化互相关估计 B 相对 A 的内容时延（ms）：正 = B 内容比 A 靠后。
 // 比「首个越阈帧」稳健得多——虚拟声卡（NDI Audio 等）本底噪声高（~-50dBFS），
 // 固定的 -45dBFS 绝对门限会被噪声地板提前触发，得到假的「起始静音」（曾致自动对齐差 600ms+）。
