@@ -12,6 +12,7 @@
 #include "local_refinement_client.h"
 #include "log.h"
 #include "model_download_dialog.h"
+#include "model_manifest.h"
 #include "serial_base32.h"
 #include "voice_stick_cloud_api_win.h"
 #include "virtual_mic_renamer.h"
@@ -500,6 +501,12 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
                     SetWindowTextW(api_key_edit_, Utf16(key).c_str());
                 }
                 UpdateProviderVisibility();
+            }
+            return TRUE;
+        case kIdLocalModelCombo:
+            if (HIWORD(w_param) == CBN_SELCHANGE) {
+                // 模型族切换：状态回显口径变化（两模型均自动识别语言）。
+                UpdateLocalMicModelsStatus();
             }
             return TRUE;
         case kIdApiKeyEdit:
@@ -1020,6 +1027,25 @@ void SettingsDialog::BuildControls() {
             {resource_label_, Dp(10), Dp(3), label_w, Dp(20)},
             {resource_combo_, ctrl_x, 0, ctrl_w, Dp(200)},
         }, [this]() { return developer_mode_ && !ProviderComboLocalSelected(); });
+    }
+    {
+        // 识别模型族（[local_asr].model）：SenseVoice（多语种自动）或 Cohere
+        // Transcribe 2.0 Nano（多语种自动）；选中「本地语音识别」时显示。
+        HWND model_label = remember_label(CreateLabel(
+            hwnd_, label_text(StringId::kSettingsLocalMicModel).c_str(),
+            0, 0, label_w, Dp(20), instance_));
+        local_model_combo_ = remember(CreateCombo(hwnd_, 0, 0, ctrl_w, Dp(200),
+                                                  kIdLocalModelCombo, instance_));
+        SendMessageW(local_model_combo_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(
+                         TrW(StringId::kSettingsLocalModelSenseVoice, language).c_str()));
+        SendMessageW(local_model_combo_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(
+                         TrW(StringId::kSettingsLocalModelCohere, language).c_str()));
+        add(row_h + Dp(10), {
+            {model_label, Dp(10), Dp(3), label_w, Dp(20)},
+            {local_model_combo_, ctrl_x, 0, ctrl_w, Dp(200)},
+        }, [this]() { return ProviderComboLocalSelected(); });
     }
     {
         // 本地语音识别模型目录（原「本机麦克风」区并入）：仅提供方选中本地时显示，
@@ -1572,6 +1598,12 @@ bool SettingsDialog::ProviderComboLocalSelected() const {
     return ProviderComboIsLocal(idx, provider_combo_has_cloud_);
 }
 
+LocalAsrModel SettingsDialog::SelectedLocalModel() const {
+    if (local_model_combo_ == nullptr) return LocalAsrModel::kSenseVoice;
+    const int idx = static_cast<int>(SendMessageW(local_model_combo_, CB_GETCURSEL, 0, 0));
+    return idx == 1 ? LocalAsrModel::kCohereTranscribe : LocalAsrModel::kSenseVoice;
+}
+
 void SettingsDialog::ApplyApiKeyLayout() {
     if (!api_key_edit_ || !apply_trial_button_ || !provider_combo_) return;
     // 普通模式或选中本地识别时 API Key 行整体隐藏（developer_mode_/ProviderComboLocalSelected
@@ -1682,6 +1714,14 @@ void SettingsDialog::LoadConfigIntoControls() {
 
     // 本地语音识别：模型目录为空显示默认值提示（留空 = exe 目录下 models/）。
     SetWindowTextW(local_mic_models_dir_edit_, Utf16(config_.local_asr.models_dir).c_str());
+    // 识别模型族（[local_asr].model）：下拉选中当前配置。模型非法/未知回退
+    // SenseVoice（索引 0）。两模型均自动识别语言，无 language 键。
+    SendMessageW(local_model_combo_, CB_SETCURSEL,
+                 LocalAsrModelFromConfig(config_.local_asr.model) ==
+                         LocalAsrModel::kCohereTranscribe
+                     ? 1
+                     : 0,
+                 0);
     UpdateLocalMicModelsStatus();
     // 本地文本精修：勾选态 + 模型在位状态回显 + 当前生效提示词（空配置填
     // 内置 few-shot 默认，让用户看得见、改得动）。
@@ -1749,6 +1789,13 @@ void SettingsDialog::SaveSettings() {
     config_.local_asr.enabled = local_selected;
     // 按住说话热键不再由设置页编辑（移托管盘菜单「热键 → 按住说话热键」），保留原值。
     config_.local_asr.models_dir = Utf8(GetWindowText(local_mic_models_dir_edit_));
+    // 识别模型族：下拉选中项写回配置（模型 0=SenseVoice / 1=Cohere）。
+    {
+        int model_idx = static_cast<int>(SendMessageW(local_model_combo_, CB_GETCURSEL, 0, 0));
+        config_.local_asr.model =
+            LocalAsrModelConfigName(model_idx == 1 ? LocalAsrModel::kCohereTranscribe
+                                                   : LocalAsrModel::kSenseVoice);
+    }
     config_.local_asr.refine_enabled =
         SendMessageW(local_refine_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
     config_.local_asr.refine_cross_turn =
@@ -2201,7 +2248,9 @@ void SettingsDialog::UpdateLocalMicModelsStatus() {
         return std::filesystem::path(exe_path).parent_path().string();
     }();
     const std::string resolved = ResolveLocalMicModelsDir(configured, exe_dir);
-    const bool ready = !ValidateSenseVoiceModelsDir(resolved).has_value();
+    // 校验口径随所选模型族（SenseVoice 需 model.int8.onnx+tokens.txt；Cohere 需
+    // encoder/decoder.onnx（各带 .data）+ tokens.txt）。
+    const bool ready = !ValidateLocalAsrModelsDir(resolved, SelectedLocalModel()).has_value();
     SetWindowTextW(local_mic_models_status_label_,
                    TrW(ready ? StringId::kSettingsLocalMicModelsOk
                              : StringId::kSettingsLocalMicModelsMissing,
@@ -2218,13 +2267,14 @@ void SettingsDialog::OpenModelDownloadDialog() {
         model_download_dialog_->Show();
         return;
     }
+    const LocalAsrModel model = SelectedLocalModel();
     model_download_dialog_ = std::make_unique<ModelDownloadDialog>(
-        instance_, hwnd_, EffectiveUiLanguage(config_.ui_language));
+        instance_, hwnd_, EffectiveUiLanguage(config_.ui_language), model);
     // ASR 成功即回填缓存目录到编辑框（用户仍可改，点保存才落盘）并刷新回显。
-    model_download_dialog_->on_complete = [this](const ModelDownloadSummary& summary) {
+    model_download_dialog_->on_complete = [this, model](const ModelDownloadSummary& summary) {
         if (summary.asr_ok && local_mic_models_dir_edit_) {
             SetWindowTextW(local_mic_models_dir_edit_,
-                           Utf16(LocalModelCacheModelsDir().string()).c_str());
+                           Utf16(LocalModelCacheModelsDir(model).string()).c_str());
             UpdateLocalMicModelsStatus();
         }
     };
@@ -2299,8 +2349,8 @@ void SettingsDialog::UpdateLocalRefineStatus() {
 
 void SettingsDialog::OpenSpectrogramViewer() {
     const UiLanguage language = EffectiveUiLanguage(config_.ui_language);
-    // 脚本路径解析：1) exe 同目录（预留 MSI 打包）；2) 从 exe 目录向上逐级找
-    // scripts/e2e_test/spectrogram_server.py（开发构建 build-x64 向上 3 级即仓库根）。
+    // 脚本路径解析：1) exe 同目录（MSI 已随包分发，装包后命中此支）；2) 从 exe 目录
+    // 向上逐级找 scripts/e2e_test/spectrogram_server.py（开发构建 build-x64 向上 3 级即仓库根）。
     std::wstring exe_path(MAX_PATH, L'\0');
     DWORD length = GetModuleFileNameW(nullptr, exe_path.data(), static_cast<DWORD>(exe_path.size()));
     while (length == exe_path.size()) {

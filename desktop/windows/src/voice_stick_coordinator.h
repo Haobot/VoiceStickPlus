@@ -745,6 +745,10 @@ private:
 
     // 命中指令并接管本轮返回 true（调用方不得继续精修/翻译/粘贴）；非指令返回 false。
     bool HandleVoiceEditIfMatched(const std::string& text);
+    // WIN命令（2026-12-10 F13）：整句「复制/粘贴/剪切」→ 前台应用 Ctrl+C/V/X。
+    // 与语音编辑同一道闸（finalizing + focused_app + voice_edit.enabled）；不读文本，
+    // 前台提权时提示提权而非假装成功。命中接管本轮，非指令返回 false。
+    bool HandleWinCommandIfMatched(const std::string& text);
     // targeted 编辑（删除/替换最近一次输入中的指定词；旧解析器优先、targeted 其次）。
     // 同样只在 finalizing 内接受；命中（含结构非法）即吞掉本轮并接管。
     bool HandleVoiceTargetedEditIfMatched(const std::string& text);
@@ -864,6 +868,9 @@ private:
     void StartVoiceEditBackspaces(int count, std::uint64_t generation, std::string message,
                                   std::string new_remaining_text, bool new_pressed_enter,
                                   std::optional<TailUndoIngredients> undo_ingredients = std::nullopt);
+    // 选区删除（2026-12-10）：一次退格删掉整段选区；完成后重读字段决定注入记录
+    // 去留（记录文本仍在框内保留，否则作废）。须在 UI 线程发起（读字段回 UI 线程）。
+    void StartVoiceEditSelectionDelete(std::uint64_t generation, std::string message);
     // 批次 1（字段内定位）：尾删前置光标移动——MoveCaretTo(anchor_end) + 按读回
     // 节拍轮询确认（UIA 读取须在 UI 线程，经 RunOnUiThread 重入）；到位后转正常
     // 退格；耗尽 → caret_move_failed（零退格、记录保留）。须在 UI 线程调用。

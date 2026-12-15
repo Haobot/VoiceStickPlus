@@ -638,6 +638,21 @@ enum class StringId {
     kPasteElevated,             // 目标窗口权限较高，无法输入；请以管理员身份运行 VoiceStick
     // 批量删除导致字段清空（非结构化删除）：拒绝并提示手动清空。
     kVoiceEditDeleteAllNotSupported,
+
+    // 本地识别第二模型族（[local_asr].model）：设置页模型族下拉 + 下载向导
+    // Cohere ASR 条目。只能在末尾追加，localization.cc 的 kStringCount 哨兵
+    // 与中英双表同步更新（LocalizationTablesAreComplete 断言）。
+    kSettingsLocalMicModel,         // "Model" / "识别模型"
+    kSettingsLocalModelSenseVoice,  // "SenseVoice (multilingual, auto)"
+    kSettingsLocalModelCohere,      // "Cohere Transcribe 2.0 Nano (multilingual)"
+    kModelDownloadAsrItemCohere,    // 下载向导 Cohere ASR 条目（约 0.66GB）
+    // 选区删除（2026-12-10「鼠标选中的内容可以删除」）：只能在末尾追加，
+    // localization.cc 的 kStringCount 哨兵与中英双表同步更新。
+    kVoiceEditDeletedSelection,     // "Deleted the selected text" / "已删除选中的内容"
+    // WIN命令（2026-12-10 F13）：只能在末尾追加，kStringCount 哨兵同步更新。
+    kVoiceWinCommandCopy,           // "Copy shortcut sent" / "已发送复制"
+    kVoiceWinCommandPaste,          // "Paste shortcut sent" / "已发送粘贴"
+    kVoiceWinCommandCut,            // "Cut shortcut sent" / "已发送剪切"
 };
 
 // 返回 UTF-8 本地化文本

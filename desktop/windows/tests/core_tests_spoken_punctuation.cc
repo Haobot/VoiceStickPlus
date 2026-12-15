@@ -52,6 +52,13 @@ void TestSpokenPunctuationTable() {
     ExpectSymbol("右括号", "）");
     ExpectSymbol("左书名号", "《");
     ExpectSymbol("右书名号", "》");
+    // 空格（2026-12-10 需求 F12）。
+    ExpectSymbol("空格", " ");
+    // 方向词同音归一（2026-12-10 采样：ASR 把「左括号」听成「做括号」）。
+    ExpectSymbol("做括号", "（");
+    ExpectSymbol("佐书名号", "《");
+    ExpectSymbol("又括号", "）");
+    ExpectSymbol("幼引号", "”");
 }
 
 void TestSpokenPunctuationEdgeNoise() {
@@ -78,6 +85,9 @@ void TestSpokenPunctuationPassthrough() {
     // 成对符号裸说法方向歧义，不映射。
     ExpectPassthrough("引号");
     ExpectPassthrough("括号");
+    // 同音归一只作用于「整轮恰好是一个标点名」：句中/前后带字仍直通。
+    ExpectPassthrough("做括号你好");
+    ExpectPassthrough("又括号吗");
     ExpectPassthrough("书名号");
     // 空文本/纯空白/单字不成名。
     ExpectPassthrough("");

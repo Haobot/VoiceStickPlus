@@ -77,8 +77,8 @@ std::wstring FormatText(std::wstring text, const std::wstring& value) {
 }  // namespace
 
 ModelDownloadDialog::ModelDownloadDialog(HINSTANCE instance, HWND owner,
-                                         UiLanguage language)
-    : instance_(instance), owner_(owner), language_(language) {}
+                                         UiLanguage language, LocalAsrModel model)
+    : instance_(instance), owner_(owner), language_(language), model_(model) {}
 
 ModelDownloadDialog::~ModelDownloadDialog() {
     if (worker_.joinable()) {
@@ -110,8 +110,9 @@ void ModelDownloadDialog::Show() {
 void ModelDownloadDialog::StartDownload() {
     const bool include_refine =
         refine_check_ && SendMessageW(refine_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
-    const auto models_dir = LocalModelCacheModelsDir();
-    std::vector<ModelDownloadItem> items = BuildModelDownloadItems(models_dir, true);
+    const auto models_dir = LocalModelCacheModelsDir(model_);
+    std::vector<ModelDownloadItem> items =
+        BuildModelDownloadItems(models_dir, true, model_);
     // C5：删除此处「大小相符即跳过」的 UI 线程预筛——它会把同尺寸损坏/被替换的文件
     // 当在位而静默跳过重下，问题拖到运行期才暴露。在位判定（存在 + 尺寸 + SHA-256）
     // 下沉到会话工作线程（ModelFilePresentAndVerified）：哈希校验通过才跳过，否则走
@@ -342,8 +343,12 @@ void ModelDownloadDialog::BuildUi() {
     };
 
     intro_label_ = label(StringId::kModelDownloadIntro, 16, 40);
+    const StringId asr_item_id =
+        model_ == LocalAsrModel::kCohereTranscribe
+            ? StringId::kModelDownloadAsrItemCohere
+            : StringId::kModelDownloadAsrItem;
     asr_check_ = remember(CreateWindowExW(
-        0, L"BUTTON", TrW(StringId::kModelDownloadAsrItem, language_).c_str(),
+        0, L"BUTTON", TrW(asr_item_id, language_).c_str(),
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, Dp(24), Dp(62), width, Dp(22),
         hwnd_, nullptr, instance_, nullptr));
     SendMessageW(asr_check_, BM_SETCHECK, BST_CHECKED, 0);
@@ -354,7 +359,8 @@ void ModelDownloadDialog::BuildUi() {
         hwnd_, nullptr, instance_, nullptr));
     SendMessageW(refine_check_, BM_SETCHECK, BST_CHECKED, 0);
     {
-        const auto& entries = BundledModelEntries();
+        // 体积估计按所选模型族：SenseVoice ~240MB + 精修 1.1GB；Cohere ~2.9GB + 精修。
+        const auto entries = ModelEntriesForLocalAsr(model_);
         std::uint64_t total = 0;
         for (const auto& entry : entries) {
             for (const auto& file : entry.files) total += file.bytes;

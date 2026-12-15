@@ -48,10 +48,12 @@ final class SettingsWindowController: NSWindowController {
     private let debugAudioButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let debugAudioDirectoryField = NSTextField()
     // 本地语音识别（离线）条件行（对齐 Windows D1/D2：provider 下拉本地虚项
-    // 选中才显示模型目录/状态/下载按钮；切换回去无缝恢复云端配置）。
+    // 选中才显示模型选择/目录/状态/下载按钮；切换回去无缝恢复云端配置）。
+    private let localModelPopup = NSPopUpButton()
     private let localModelsDirField = NSTextField()
     private let localStatusField = NSTextField(labelWithString: "")
     private let downloadModelsButton = NSButton(title: "", target: nil, action: nil)
+    private var localModelRow: NSStackView?
     private var localModelsDirRow: NSStackView?
     private var localStatusRow: NSStackView?
     private var localModelsDirHintRow: NSStackView?
@@ -193,7 +195,16 @@ final class SettingsWindowController: NSWindowController {
         self.resourceRow = resourceRow
         stack.addArrangedSubview(resourceRow)
         // 本地语音识别（离线）条件行（显隐见 updateVisibility；顺序对齐 Windows：
-        // provider → 密钥/资源 → 模型目录 → 状态+下载 → 热词）。
+        // provider → 密钥/资源 → 模型 → 模型目录 → 状态+下载 → 热词）。
+        localModelPopup.removeAllItems()
+        localModelPopup.addItems(withTitles: LocalAsrModel.availableCases.map {
+            Self.localModelDisplayName($0)
+        })
+        localModelPopup.target = self
+        localModelPopup.action = #selector(localModelChanged)
+        let localModelRow = row(label: tr(.settingsLocalModel), control: localModelPopup)
+        self.localModelRow = localModelRow
+        stack.addArrangedSubview(localModelRow)
         let localBrowseButton = NSButton(
             title: tr(.settingsChooseDir), target: self, action: #selector(chooseLocalModelsDir))
         let localDirControl = NSStackView()
@@ -497,6 +508,9 @@ final class SettingsWindowController: NSWindowController {
             providerPopup.selectItem(at: providerPopup.numberOfItems - 1)
         }
         apiKeyField.stringValue = apiKey(for: config.asrProvider)
+        if let modelIndex = LocalAsrModel.availableCases.firstIndex(of: config.localAsr.model) {
+            localModelPopup.selectItem(at: modelIndex)
+        }
         localModelsDirField.stringValue = config.localAsr.modelsDir
         hotwordsTextView.string = config.asrHotwords.joined(separator: ",")
 
@@ -584,6 +598,7 @@ final class SettingsWindowController: NSWindowController {
         let localSelected = localProviderSelected()
         apiKeyRow?.isHidden = !developerMode || localSelected
         resourceRow?.isHidden = !(developerMode && currentDisplayedProvider == .volcengine) || localSelected
+        localModelRow?.isHidden = !localSelected
         localModelsDirRow?.isHidden = !localSelected
         localStatusRow?.isHidden = !localSelected
         localModelsDirHintRow?.isHidden = !localSelected
@@ -677,14 +692,47 @@ final class SettingsWindowController: NSWindowController {
             itemCount: providerPopup.numberOfItems)
     }
 
+    /// 模型下拉显示名（与 Windows 同名）。
+    private static func localModelDisplayName(_ model: LocalAsrModel) -> String {
+        switch model {
+        case .senseVoice: return tr(.settingsLocalModelSenseVoice)
+        case .cohereTranscribe: return tr(.settingsLocalModelCohere)
+        case .cohereTranscribeMLX: return tr(.settingsLocalModelCohereMLX)
+        }
+    }
+
+    /// 当前下拉选中的模型族（越界回退默认）。
+    private func selectedLocalModel() -> LocalAsrModel {
+        let index = localModelPopup.indexOfSelectedItem
+        let all = LocalAsrModel.availableCases
+        return all.indices.contains(index) ? all[index] : .default
+    }
+
+    /// 按当前下拉构造 LocalAsrSettings（解析目录/校验状态共用）。
+    private func localAsrSettingsFromControls() -> LocalAsrSettings {
+        var settings = LocalAsrSettings()
+        settings.model = selectedLocalModel()
+        settings.modelsDir = localModelsDirField.stringValue
+        return settings
+    }
+
+    /// 模型下拉变化：刷新目录占位与状态行。
+    @objc private func localModelChanged() {
+        updateVisibility()
+        updateLocalAsrStatus()
+        resizeWindowToFit(animated: true)
+    }
+
     /// 模型目录 + 运行时就位状态（存在性检查，UI 线程安全；全量 SHA 校验在
     /// 下载会话的 worker 线程做——对齐 Windows 状态行只查存在的口径）。
     private func updateLocalAsrStatus() {
-        var settings = LocalAsrSettings()
-        settings.modelsDir = localModelsDirField.stringValue
+        let settings = localAsrSettingsFromControls()
+        let model = settings.model
         let resolved = settings.resolvedModelsDir(configDirectory: AppConfig.configDirectory)
-        if LocalAsrClient.validateModelsDir(resolved) == nil {
-            if SherpaSenseVoiceEngine.runtimeDylibAvailable() {
+        localModelsDirField.placeholderString = resolved
+        if LocalAsrClient.validateModelsDir(resolved, model: model) == nil {
+            // MLX 运行时随 app 链接（MLX Swift），不依赖 sherpa-onnx dylib——仅 sherpa 路径查。
+            if model == .cohereTranscribeMLX || SherpaOfflineAsrEngine.runtimeDylibAvailable() {
                 localStatusField.stringValue = tr(.settingsLocalStatusReady)
                 localStatusField.textColor = .systemGreen
             } else {
@@ -759,10 +807,10 @@ final class SettingsWindowController: NSWindowController {
     /// 「下载模型…」：打开下载向导（asr/llm 安装根 = 当前编辑框解析出的模型目录；
     /// runtime 安装根固定 Application Support）。完成即刷新状态行，用户仍需点保存。
     @objc private func downloadModels() {
-        var settings = LocalAsrSettings()
-        settings.modelsDir = localModelsDirField.stringValue
+        let settings = localAsrSettingsFromControls()
         let resolved = settings.resolvedModelsDir(configDirectory: AppConfig.configDirectory)
-        let controller = ModelDownloadWindowController(asrModelsDir: resolved)
+        let controller = ModelDownloadWindowController(
+            asrModelsDir: resolved, model: settings.model)
         controller.onCompleted = { [weak self] in
             self?.updateLocalAsrStatus()
             self?.updateLocalLlmStatus()
@@ -860,6 +908,7 @@ final class SettingsWindowController: NSWindowController {
         // 本地语音识别：虚项选中 = enabled（asrProvider 上面已按云端值写入）。
         updatedConfig.localAsr = config.localAsr
         updatedConfig.localAsr.enabled = localProviderSelected()
+        updatedConfig.localAsr.model = selectedLocalModel()
         updatedConfig.localAsr.modelsDir = localModelsDirField.stringValue
             .trimmingCharacters(in: .whitespacesAndNewlines)
         updatedConfig.pairedDeviceIDs = config.pairedDeviceIDs
@@ -918,16 +967,21 @@ final class SettingsWindowController: NSWindowController {
 
     /// 「启动音频调试」：起 scripts/e2e_test/spectrogram_server.py（浏览器列调试会话并回听
     /// .ogg/.wav，与 Windows 设置「打开频谱查看器」同一入口）。服务首启后进程常驻：
-    /// 再次点击先探测 8765 已在监听就直接重开页面，避免二次绑端口静默失败。
+    /// 再次点击先在候选端口里找「页面对得上」的既有服务直接重开页面；端口被别的程序
+    /// 占用（本机常见：另有一个 python -m http.server 蹲在 8765）则顺延到下一个空闲端口，
+    /// 既不再把陌生监听当成自己的服务（旧写法会把陌生页面当调试页打开），也不再二次绑
+    /// 端口静默失败。
     @objc private func launchAudioDebug() {
-        if audioDebugServerListening() {
-            if let url = URL(string: "http://127.0.0.1:8765/") {
-                NSWorkspace.shared.open(url)
-            }
+        if let port = audioDebugPortCandidates.first(where: { audioDebugPageServed(on: $0) }) {
+            openAudioDebugPage(port: port)
             return
         }
         guard let script = audioDebugScriptPath() else {
             showErrorAlert(title: tr(.settingsAudioDebugFailedTitle), message: tr(.settingsAudioDebugNotFound))
+            return
+        }
+        guard let port = audioDebugPortCandidates.first(where: { !audioDebugPortListening($0) }) else {
+            showErrorAlert(title: tr(.settingsAudioDebugFailedTitle), message: tr(.settingsAudioDebugPortBusy))
             return
         }
         let process = Process()
@@ -935,10 +989,10 @@ final class SettingsWindowController: NSWindowController {
             .first { FileManager.default.isExecutableFile(atPath: $0) }
         if let python {
             process.executableURL = URL(fileURLWithPath: python)
-            process.arguments = [script]
+            process.arguments = [script, "--port", String(port)]
         } else {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = ["python3", script]
+            process.arguments = ["python3", script, "--port", String(port)]
         }
         // 传当前编辑框内容：未保存的目录修改也对本次调试生效；为空则由脚本读 config.toml。
         let dir = debugAudioDirectoryField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -954,10 +1008,22 @@ final class SettingsWindowController: NSWindowController {
         }
     }
 
-    /// 与 Windows OpenSpectrogramViewer 对齐的脚本解析：exe 同目录 → 向上逐级找仓库根。
+    private func openAudioDebugPage(port: Int) {
+        if let url = URL(string: "http://127.0.0.1:\(port)/") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// 与 Windows OpenSpectrogramViewer 对齐的脚本解析：app 内 Resources（发布包
+    /// 已随包分发）→ exe 同目录 → 向上逐级找仓库根（开发构建）。
     private func audioDebugScriptPath() -> String? {
-        guard let exeDir = Bundle.main.executableURL?.deletingLastPathComponent() else { return nil }
         let fm = FileManager.default
+        // 发布包：脚本由 build-macos.sh 拷入 Contents/Resources。
+        if let resourceDir = Bundle.main.resourceURL {
+            let bundled = resourceDir.appendingPathComponent("spectrogram_server.py")
+            if fm.fileExists(atPath: bundled.path) { return bundled.path }
+        }
+        guard let exeDir = Bundle.main.executableURL?.deletingLastPathComponent() else { return nil }
         let sibling = exeDir.appendingPathComponent("spectrogram_server.py")
         if fm.fileExists(atPath: sibling.path) { return sibling.path }
         var dir = exeDir
@@ -1076,20 +1142,66 @@ private final class FlippedDocumentView: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// 8765 有监听即认为调试回放服务已起（loopback connect 收/拒均为即时返回）。
+/// 频谱调试服务的端口候选：8765 起顺延（本机 8765 常被别的本地预览服务占着）。
+private let audioDebugPortCandidates = Array(8765..<8790)
+
+/// 频谱调试页独有的标记（页面 <title>）：用来把「我们的服务」
+/// 与「恰好占用同一端口的陌生本地服务」区分开。改 spectrogram_server.py 标题须同步这里。
+private let audioDebugPageMarker = "<title>VoiceStick 频谱调试</title>"
+
+/// 端口有监听（loopback connect 收/拒均为即时返回）。
 /// 文件作用域函数：类内裸调 `close` 会被 NSWindowController 的实例方法遮蔽。
-private func audioDebugServerListening() -> Bool {
+private func audioDebugPortListening(_ port: Int) -> Bool {
     let fd = socket(AF_INET, SOCK_STREAM, 0)
     guard fd >= 0 else { return false }
     defer { close(fd) }
     var addr = sockaddr_in()
     addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
     addr.sin_family = sa_family_t(AF_INET)
-    addr.sin_port = in_port_t(8765).bigEndian
+    addr.sin_port = in_port_t(port).bigEndian
     addr.sin_addr.s_addr = inet_addr("127.0.0.1")
     return withUnsafePointer(to: &addr) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
             connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
         }
     }
+}
+
+/// 该端口的监听者是不是「我们自己的」频谱调试页：发一条 HTTP/1.0 GET，看响应首段
+/// 是否带页面标题。任何异常（连不上/超时/非 UTF-8）一律当「不是我们」，
+/// 调用方据此顺延端口，而不是把一个陌生页面当调试页打开。
+private func audioDebugPageServed(on port: Int) -> Bool {
+    guard audioDebugPortListening(port) else { return false }
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return false }
+    defer { close(fd) }
+    var timeout = timeval(tv_sec: 1, tv_usec: 0)
+    _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = in_port_t(port).bigEndian
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let connected = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+        }
+    }
+    guard connected else { return false }
+    let request = Array("GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n".utf8)
+    let sent = request.withUnsafeBufferPointer { buf -> Int in
+        guard let base = buf.baseAddress else { return -1 }
+        return send(fd, UnsafeRawPointer(base), buf.count, 0)
+    }
+    guard sent == request.count else { return false }
+    var body = Data()
+    var buffer = [UInt8](repeating: 0, count: 2048)
+    while body.count < 8192 {
+        let n = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
+        guard n > 0 else { break }
+        body.append(contentsOf: buffer[0..<n])
+    }
+    guard let text = String(data: body, encoding: .utf8) else { return false }
+    return text.contains(audioDebugPageMarker)
 }

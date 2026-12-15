@@ -448,6 +448,52 @@ std::optional<VoiceEditCommand> ParseVoiceEditCommand(std::string_view text,
     return std::nullopt;
 }
 
+// ============================ 公开 API：WIN命令 ============================
+// （2026-12-10 需求 F13：语音「复制/粘贴/剪切」→ 前台应用系统快捷键；
+//   「删除」沿用语音编辑删除指令。双端同白名单，macOS
+//   VoiceEditCommand.swift parseWinCommand 逐字对齐。）
+
+std::optional<VoiceWinCommand> ParseWinCommand(std::string_view text) {
+    std::string command = NormalizeCommandText(text);
+    if (command.empty() || GraphemeCount(command) > kMaxCommandGraphemes) {
+        return std::nullopt;
+    }
+    // 礼貌前缀（与 ParseVoiceEditCommand 同表同规则，只剥一层，最长匹配优先）。
+    for (const auto prefix : kPolitePrefixes) {
+        if (StartsWith(command, prefix)) {
+            command.erase(0, prefix.size());
+            break;
+        }
+    }
+    // 语气尾（吧/啊/呀/哦/嘛，可叠加，循环剥离）。
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto particle : kTrailingParticles) {
+            if (StripSuffix(&command, particle)) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    struct Entry {
+        std::string_view phrase;
+        VoiceWinCommand command;
+    };
+    // 白名单刻意收窄且必须整句命中：正常口述里带「复制/粘贴」的句子一律放行，
+    // 只有恰好说完这个词才吞轮（与「删除」同取舍）。
+    constexpr Entry kTable[] = {
+        {"复制", VoiceWinCommand::kCopy},      {"拷贝", VoiceWinCommand::kCopy},
+        {"复制一下", VoiceWinCommand::kCopy},  {"粘贴", VoiceWinCommand::kPaste},
+        {"粘贴一下", VoiceWinCommand::kPaste}, {"剪切", VoiceWinCommand::kCut},
+        {"剪切一下", VoiceWinCommand::kCut},
+    };
+    for (const auto& entry : kTable) {
+        if (command == entry.phrase) return entry.command;
+    }
+    return std::nullopt;
+}
+
 // ============================ 公开 API：校验模式 ============================
 
 VoiceEditVerifyMode VoiceEditVerifyModeFromName(std::string_view name,
@@ -543,6 +589,20 @@ bool IsVoiceEditUndoPhrase(std::string_view text) {
     const std::string normalized = NormalizeCommandText(text);
     return normalized == "撤销" || normalized == "撤回" || normalized == "撤销刚才的" ||
            normalized == "撤回刚才的";
+}
+
+// 选区删除资格（2026-12-10「鼠标选中的内容可以删除」）：字段可读 + 选区非空 +
+// 非密码框 + 非只读控件。密码框由读取层直接短路（readable=false），此处再判一次
+// 作纵深防御；只读控件上的退格可能触发导航等意外行为，一律不删。
+bool VoiceEditSelectionDeleteEligible(const VoiceEditFieldState& field) {
+    return field.readable && !field.selection_collapsed && !field.is_password &&
+           !field.read_only;
+}
+
+// auto 盲删窗（2026-12-10 起默认关闭 = 不可验证一律拒绝）。>0 才开窗，
+// 且注入后 elapsed_seconds（向下取整的秒）须落在窗内；<=0 恒关（含 elapsed=0）。
+bool VoiceEditUnverifiedWindowOpen(int unverified_seconds, long long elapsed_seconds) {
+    return unverified_seconds > 0 && elapsed_seconds <= unverified_seconds;
 }
 
 // 批次 2（交付 D）光标前降级计划：字段前缀 [0, caret) 上计算删除量——

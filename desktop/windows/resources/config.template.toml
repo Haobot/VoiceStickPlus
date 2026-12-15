@@ -124,11 +124,16 @@ virtual_mic_capture_name = ""
 # 自动切换默认录音设备到虚拟麦克风
 auto_switch_default_recording_device = false
 
-# ---- 本机麦克风模式（无设备语音输入：本机麦克风 + SenseVoice 本地离线识别）----
+# ---- 本机麦克风模式（无设备语音输入：本机麦克风 + 本地离线识别）----
 [local_asr]
 # 模式总开关：开启后安装按住说话热键（默认右 Ctrl），松开本地识别并注入文本
 enabled = false
-# SenseVoice 模型目录（须含 model.int8.onnx + tokens.txt）；空 = exe 同级 models/
+# 识别模型：sense-voice（默认，多语种自动）/ cohere-transcribe
+#（Cohere Transcribe 2.0 Nano int4，多语种自动）。均自动识别语言，无需配置 language。
+model = "sense-voice"
+# 模型目录（sense-voice 须含 model.int8.onnx + tokens.txt；cohere-transcribe 须含
+# encoder.onnx + encoder.onnx.data + decoder.onnx + decoder.onnx.data + tokens.txt）；
+# 空 = exe 同级 models/
 models_dir = ""
 # 按住说话热键（right ctrl / left ctrl / right shift / f8 等单键）
 push_to_talk_key = "right ctrl"

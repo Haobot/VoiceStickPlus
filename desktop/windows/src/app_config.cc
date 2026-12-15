@@ -736,6 +736,9 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
             if (auto value = TomlString(*local_asr, "models_dir")) {
                 config.local_asr.models_dir = *value;
             }
+            if (auto value = TomlString(*local_asr, "model")) {
+                config.local_asr.model = Trim(*value);
+            }
             if (auto value = TomlString(*local_asr, "push_to_talk_key")) {
                 config.local_asr.push_to_talk_key = Trim(*value);
             }
@@ -755,6 +758,11 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
             }
             if (auto value = TomlBool(*local_asr, "refine_cross_turn")) {
                 config.local_asr.refine_cross_turn = *value;
+            }
+            if (auto value = TomlInt(*local_asr, "partial_interval_ms")) {
+                if (*value >= 50 && *value <= 2000) {
+                    config.local_asr.partial_interval_ms = *value;
+                }
             }
         }
         // [license]：离线授权（串码激活 + 试用锚点 + 防回拨 last_seen）。
@@ -799,6 +807,13 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
             if (auto value = TomlInt(*voice_edit, "unverified_seconds")) {
                 config.voice_edit.unverified_seconds = std::clamp(
                     *value, kVoiceEditUnverifiedSecondsMin, kVoiceEditUnverifiedSecondsMax);
+                // 2026-12-10 策略迁移：历史默认 8 秒盲删窗随「删除不要时限/读不到
+                // 字段一律拒绝」关闭。旧配置文件里显式写着 8（Save 会全量落盘，
+                // 分不清「用户主动设的 8」与「旧默认」）统一按未配置处理迁到 0；
+                // 想恢复盲删请改用 1..7 或 9..30。
+                if (config.voice_edit.unverified_seconds == 8) {
+                    config.voice_edit.unverified_seconds = 0;
+                }
             }
             if (auto value = TomlBool(*voice_edit, "field_scope")) {
                 config.voice_edit.field_scope = *value;
@@ -1192,10 +1207,12 @@ void AppConfig::WriteTo(const std::filesystem::path& path) const {
     output << "\n[local_asr]\n";
     output << "enabled = " << (local_asr.enabled ? "true" : "false") << "\n";
     output << "models_dir = \"" << TomlEscape(local_asr.models_dir) << "\"\n";
+    output << "model = \"" << TomlEscape(local_asr.model) << "\"\n";
     output << "push_to_talk_key = \"" << TomlEscape(local_asr.push_to_talk_key) << "\"\n";
     output << "refine_enabled = " << (local_asr.refine_enabled ? "true" : "false") << "\n";
     output << "refine_model = \"" << TomlEscape(local_asr.refine_model) << "\"\n";
     output << "refine_num_threads = " << local_asr.refine_num_threads << "\n";
+    output << "partial_interval_ms = " << local_asr.partial_interval_ms << "\n";
     if (!local_asr.refine_prompt.empty()) {  // 空=内置默认，不落盘降噪
         output << "refine_prompt = \"" << TomlEscape(local_asr.refine_prompt) << "\"\n";
     }

@@ -5,7 +5,11 @@ import PackageDescription
 let package = Package(
     name: "VoiceStick",
     platforms: [
-        .macOS(.v12)
+        // 最低 macOS 14：MLX Swift 包（mlx-audio-swift）门槛为 macOS 14+，
+        // SwiftPM 不允许把「最低 14」的包链入「最低 12」的 app。Intel Mac 自 Sonoma 起
+        // 仍受支持，MLX 引擎按 arm64 门控、不满足时回退 sherpa-onnx。
+        // 见 Doc/Plan/macos-local-asr-mlx-evaluation-and-plan-2026-12-10.md §4.1。
+        .macOS(.v14)
     ],
     products: [
         .executable(name: "VoiceStickApp", targets: ["VoiceStickApp"])
@@ -13,6 +17,17 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
         .package(url: "https://github.com/LebJe/TOMLKit.git", from: "0.6.0"),
+        // 本地 ASR 的 MLX 引擎（Apple Silicon GPU 推理，Cohere Transcribe 2.0 Nano）。
+        // mlx-audio-swift 上游无 tag，锁 revision（main）。其 manifest 为
+        // swift-tools-version 6.3，本工具链 6.4 兼容；macOS 14+ 门槛与 app 部署目标一致。
+        // 见 Doc/Plan/macos-local-asr-mlx-evaluation-and-plan-2026-12-10.md §4.1/§9.3。
+        .package(
+            url: "https://github.com/Blaizzy/mlx-audio-swift.git",
+            revision: "ea001a1087a813abd1d73d7267fb9f807bddb319"
+        ),
+        // 直接依赖 MLX（引擎需构造 MLXArray；mlx-audio-swift 未 @_exported 该模块）。
+        // 版本由 mlx-audio-swift 的 0.33.x 约束统一到同一份。
+        .package(url: "https://github.com/ml-explore/mlx-swift.git", from: "0.33.0"),
     ],
     targets: [
         .executableTarget(
@@ -55,10 +70,13 @@ let package = Package(
                 "CLlamaCpp",
                 // N1 根刀：AppConfig（TOML 读写）下迁 Core 需 TOMLKit（测试 runner 经 Core 传递获取，无需改 runner 声明）。
                 .product(name: "TOMLKit", package: "TOMLKit"),
+                // MLX 离线 ASR 引擎（arm64 门控；见 Sources/VoiceStickCore/MLXOfflineAsrEngine.swift）。
+                .product(name: "MLXAudioSTT", package: "mlx-audio-swift"),
+                .product(name: "MLX", package: "mlx-swift"),
             ],
             path: "Sources/VoiceStickCore"
         ),
-        // sherpa-onnx v1.13.7 C API 头（header-only 桥接，见 Sources/CSherpaOnnx/README.md）。
+        // sherpa-onnx v2.0.4 C API 头（header-only 桥接，见 Sources/CSherpaOnnx/README.md）。
         .target(
             name: "CSherpaOnnx",
             path: "Sources/CSherpaOnnx",

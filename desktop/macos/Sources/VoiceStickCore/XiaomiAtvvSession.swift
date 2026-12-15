@@ -231,6 +231,14 @@ public final class XiaomiAtvvSession {
                 rejectReopenUntil = nowMs + Self.reopenRejectMs
             }
 
+        case XiaomiAtvvProtocol.controlKey:
+            // 笔端（E1）Mark/Stop 键：直接映射为网关键事件（gateway_key），交给
+            // 协调器的按键映射/连发链路消费；与会话状态无关，不参与语音按键的
+            // tap/hold 状态机。未知键标识或短包忽略。
+            guard data.count >= 3,
+                  let name = XiaomiAtvvProtocol.remoteKeyButtonName(data[1]) else { break }
+            actions.append(.stateEvent(makeGatewayKeyEvent(name, pressed: data[2] != 0)))
+
         default:
             break
         }
@@ -460,4 +468,12 @@ private func makePrimaryButtonEvent(_ event: String, sessionID: UInt32?) -> Stat
     StateEvent(event: event, button: "primary", sessionID: sessionID,
                durationMs: nil, hardware: nil, firmwareVersion: nil,
                buttons: nil, uiStates: nil)
+}
+
+/// 合成网关键 StateEvent（key=RemoteButton.rawValue，pressed=按下/抬起沿）。笔端
+/// Mark/Stop 键经此进入协调器既有的按键映射与长按连发链路。
+private func makeGatewayKeyEvent(_ key: String, pressed: Bool) -> StateEvent {
+    StateEvent(event: "gateway_key", button: nil, sessionID: nil, durationMs: nil,
+               hardware: nil, firmwareVersion: nil, buttons: nil, uiStates: nil,
+               gatewayKey: key, gatewayPressed: pressed)
 }

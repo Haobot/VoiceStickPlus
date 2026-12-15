@@ -1,6 +1,6 @@
 # 热词碟与领域上下文推理方案
 
-状态：已实施（Windows 端，2026-10-07）。实施偏差三处（其余按本方案落地）：① `BuildHotwordTray` 落在 `hotword_activity.{h,cc}` 而非 §3.1 原定的 `hotword_selector.*`（避免 hotword_selector.h → app_config.h 循环依赖）；② 配置用平铺键 `hotword_tray_enabled/size/min_score` + 顶层 `[hotword_domain_map]`，而非 §5 原定的 `[hotword_tray]` 子表（与代码库平铺键惯例一致）；③ §6.2 评测承载为 C++ CTest 锚点单测（`core_tests.cc` 内 120 条标注集 + 碟/深度/提示语单测），不建 Python `context_bench.py`（避免 Python 复刻评分逻辑漂移）。
+> 状态：已实施（Windows 端，2026-10-07）。实施偏差三处（其余按本方案落地）：① `BuildHotwordTray` 落在 `hotword_activity.{h,cc}` 而非 §3.1 原定的 `hotword_selector.*`（避免 hotword_selector.h → app_config.h 循环依赖）；② 配置用平铺键 `hotword_tray_enabled/size/min_score` + 顶层 `[hotword_domain_map]`，而非 §5 原定的 `[hotword_tray]` 子表（与代码库平铺键惯例一致）；③ §6.2 评测承载为 C++ CTest 锚点单测（`core_tests.cc` 内 120 条标注集 + 碟/深度/提示语单测），不建 Python `context_bench.py`（避免 Python 复刻评分逻辑漂移）。
 范围：Windows 桌面端（macOS 端智能热词体系暂缺，本方案不覆盖，见 §8 开放问题）
 关联：`Doc/Plan/hotword-eval-and-prioritization.md`、`Doc/Expe/smart-hotword-pool-reclaim-2026-09-26.md`、`Doc/Expe/hotword-two-pass-and-candidate-mining-2026-07-28.md`
 

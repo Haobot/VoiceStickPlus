@@ -23,7 +23,8 @@ namespace voicestick {
 
 class ModelDownloadDialog {
 public:
-    ModelDownloadDialog(HINSTANCE instance, HWND owner, UiLanguage language);
+    ModelDownloadDialog(HINSTANCE instance, HWND owner, UiLanguage language,
+                        LocalAsrModel model = LocalAsrModel::kSenseVoice);
     ~ModelDownloadDialog();
 
     void Show();
@@ -51,6 +52,8 @@ private:
     HWND owner_;
     HWND hwnd_ = nullptr;
     UiLanguage language_ = UiLanguage::kEnglish;
+    // 下载目标模型族（决定 ASR 条目与缓存目录名；SenseVoice / Cohere 二选一）。
+    LocalAsrModel model_ = LocalAsrModel::kSenseVoice;
     UINT dpi_ = 96;
 
     HWND intro_label_ = nullptr;

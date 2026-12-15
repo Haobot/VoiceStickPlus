@@ -122,7 +122,27 @@ constexpr SpokenPunctuationEntry kSpokenPunctuationTable[] = {
     {"右括号", "）"},
     {"左书名号", "《"},
     {"右书名号", "》"},
+    // 空格（2026-12-10 用户需求 F12「空格」）：整轮只说「空格」→ 产出一个半角空格。
+    // 与「逗号」同取舍：句中出现的「空格」不转（非独词直通）。
+    {"空格", " "},
 };
+
+// 左/右 的同音字归一（只作用于标点名候选的首字；与 macOS SpokenPunctuation.swift
+// 同集合）。2026-12-10 采样实测（scripts/e2e_test/probe_spoken_punctuation.py，
+// 腾讯 ASR 回放 TTS 语音）：「左括号」被听成「做括号」、「左书名号」被听成
+//「做书名号」——方向词一错，整条映射就落空。
+std::uint32_t NormalizeDirectionHomophone(std::uint32_t cp) {
+    switch (cp) {
+        // 左 (zuǒ)：做/佐/座/昨
+        case 0x505A: case 0x4F50: case 0x5EA7: case 0x662A:
+            return 0x5DE6;
+        // 右 (yòu)：又/佑/幼/柚
+        case 0x53C8: case 0x4F51: case 0x5E7C: case 0x67DA:
+            return 0x53F3;
+        default:
+            return cp;
+    }
+}
 
 } // namespace
 
@@ -144,6 +164,17 @@ std::optional<std::string> SpokenPunctuationOnlySymbol(std::string_view text) {
     }
     for (const auto& entry : kSpokenPunctuationTable) {
         if (name == entry.name) return std::string(entry.symbol);
+    }
+    // 同音归一后重试（仅首字；见 NormalizeDirectionHomophone 注释）：候选整体必须
+    // 归一后仍恰好是一个标点名，句中出现的方向词同音字不会被改写。
+    const std::uint32_t normalized_first = NormalizeDirectionHomophone(cps[start]);
+    if (normalized_first != cps[start]) {
+        std::string normalized;
+        AppendCodepoint(normalized, normalized_first);
+        for (std::size_t i = start + 1; i < end; ++i) AppendCodepoint(normalized, cps[i]);
+        for (const auto& entry : kSpokenPunctuationTable) {
+            if (normalized == entry.name) return std::string(entry.symbol);
+        }
     }
     return std::nullopt;
 }

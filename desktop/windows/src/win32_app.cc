@@ -1767,12 +1767,20 @@ void Win32App::SyncLocalMicRuntime() {
         const std::string models_dir = ResolveLocalMicModelsDir(
             config_.local_asr.models_dir,
             std::filesystem::path(CurrentExecutableDir()).string());
-        if (models_dir != local_mic_models_dir_applied_) {
+        // 模型族参与幂等键：切换模型族必须重建运行件（换模型族要重建 recognizer，
+        // 复用旧引擎会继续按旧配置解码；两模型均自动识别语言，无语言键）。
+        const LocalAsrModel model = LocalAsrModelFromConfig(config_.local_asr.model);
+        const std::string runtime_key =
+            models_dir + "|" + LocalAsrModelConfigName(model) + "|" +
+            std::to_string(config_.local_asr.partial_interval_ms);
+        if (runtime_key != local_mic_models_dir_applied_) {
             coordinator_->SetLocalMicRuntime(
                 std::make_unique<WasapiMicCapture>(),
-                std::make_unique<LocalAsrClient>(models_dir));
-            local_mic_models_dir_applied_ = models_dir;
-            LogLine("Local mic runtime ready, models: " + models_dir);
+                std::make_unique<LocalAsrClient>(models_dir, 2, nullptr, model,
+                                                 config_.local_asr.partial_interval_ms));
+            local_mic_models_dir_applied_ = runtime_key;
+            LogLine("Local mic runtime ready, models: " + models_dir +
+                    " model: " + LocalAsrModelConfigName(model));
         }
     } else if (wechat_click_hold) {
         // 仅方案 A：注入采集器不建本地 ASR（WeType 识别，不占模型内存）。

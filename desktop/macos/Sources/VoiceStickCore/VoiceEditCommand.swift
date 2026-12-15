@@ -160,6 +160,15 @@ public enum VoiceEditPlanResult: Equatable {
     case failure(VoiceEditFailureCode)
 }
 
+/// WIN命令语义（2026-12-10 需求 F13：「复制、粘贴、剪切」→ 前台应用
+/// Cmd+C/V/X）。与 Windows voice_edit_command.h 的 VoiceWinCommand 同构；
+/// 「删除」沿用语音编辑删除指令，不在本枚举内。
+public enum VoiceWinCommand: Equatable {
+    case copy
+    case paste
+    case cut
+}
+
 // ---- 解析器（方案 §5.1 语法表）----
 
 /// 中文整句白名单解析器：只接受「整句恰好是一条编辑指令」，任何多余内容都不命中
@@ -208,6 +217,31 @@ public enum VoiceEditParser {
         "把刚才的删掉", "把刚才删掉", "把刚才的删除",
         "把刚才输入的删掉", "把本次输入删掉", "把这次输入删掉"
     ]
+
+    /// WIN命令整句白名单（2026-12-10 F13；与 Windows ParseWinCommand 逐字对齐）：
+    /// 命中返回指令，否则 nil（调用方按原链路当普通文本处理）。归一化口径与
+    /// parse 一致（去空白/尾标点、剥一层礼貌前缀与语气尾），必须**整句**命中，
+    /// 避免吞掉正常口述里的「复制/粘贴/剪切」。
+    public static func parseWinCommand(_ text: String) -> VoiceWinCommand? {
+        var normalized = normalize(text)
+        guard !normalized.isEmpty, normalized.count <= kVoiceEditMaxCommandChars else {
+            return nil
+        }
+        // 礼貌前缀（「请/帮我/麻烦」，只剥一层，最长匹配优先）。
+        if let prefix = politePrefixes.first(where: { hasPrefix(Array(normalized), $0) }) {
+            normalized.removeFirst(prefix.count)
+        }
+        // 语气尾（「吧/啊/呀/哦/嘛」，可叠加，循环剥离）。
+        while let last = normalized.last, trailingParticles.contains(last) {
+            normalized.removeLast()
+        }
+        switch normalized {
+        case "复制", "拷贝", "复制一下": return .copy
+        case "粘贴", "粘贴一下": return .paste
+        case "剪切", "剪切一下": return .cut
+        default: return nil
+        }
+    }
 
     /// 整句解析：命中返回指令，否则 nil（调用方按原链路当普通文本处理）。
     /// - Parameters:
@@ -459,6 +493,22 @@ public enum VoiceEditParser {
 /// 删除计划纯函数：把「剩余注入文本 + 焦点字段/光标状态 + verify_mode」换算成退格
 /// 次数与写回记录，或拒绝码。绝不注入、绝不 IO——执行与收尾在协调器。
 public enum VoiceEditPlanner {
+    /// 选区删除资格（2026-12-10「鼠标选中的内容可以删除 / 不限字数 / 不要时限」）：
+    /// 字段可读（state 非 nil）+ 选区非空即合格——选区长度任意，一次退格整段删除，
+    /// 不依赖注入记录、不看时间窗。密码/安全输入框在 AX 读取层即返回 nil
+    /// （FocusedFieldAXReader.readState），故不进本判定；Windows 侧另有 UIA 只读
+    /// 控件守卫（macOS 无对应 AX 只读属性，靠「选区是用户显式动作」兜底）。
+    public static func selectionDeleteEligible(_ state: FocusedFieldState?) -> Bool {
+        guard let state else { return false }
+        return (state.selectionLength ?? 0) > 0
+    }
+
+    /// auto 模式盲删窗（2026-12-10 起默认 0 = 关闭：读不到字段一律拒绝，绝不盲删；
+    /// >0 为显式开启的兼容逃生舱，按注入后 elapsed 秒开窗）。
+    public static func unverifiedWindowOpen(seconds: Int, elapsed: TimeInterval) -> Bool {
+        seconds > 0 && elapsed <= TimeInterval(seconds)
+    }
+
     /// 生成删除计划。
     /// - Parameters:
     ///   - remainingText: LastInjection.remainingText（理论上仍在输入框的剩余文本）。

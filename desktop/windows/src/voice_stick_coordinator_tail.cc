@@ -631,6 +631,7 @@ void VoiceStickCoordinator::ScheduleFinalizingWatchdog() {
                     if (is_shutdown_) return;
                     if (HandlePendingClarificationIfMatched(fallback_text)) return;
                     if (HandleVoiceEditIfMatched(fallback_text)) return;
+                    if (HandleWinCommandIfMatched(fallback_text)) return;
                     if (HandleVoiceTargetedEditIfMatched(fallback_text)) return;
                     EnterPendingConfirmation(fallback_text, "finalizing_watchdog");
                 });
@@ -911,6 +912,42 @@ void VoiceStickCoordinator::StartVoiceEditBackspaces(
     }).detach();
 }
 
+// 选区删除（2026-12-10）：选区非空时一次退格即整段删除（与 macOS 同语义）。
+// 退格完成后回 UI 线程重读字段，决定注入记录去留：记录文本仍在框内 → 保留
+//（后续「删除最后 N 字」照常可用）；否则作废——选区删除动过任意文本后旧锚点
+// 不再可信，宁可诚实提示「没有可删除的语音输入」也绝不拿失效锚点盲删。
+void VoiceStickCoordinator::StartVoiceEditSelectionDelete(std::uint64_t generation,
+                                                          std::string message) {
+    const auto parsed = ParseKeySpec("backspace");
+    if (!parsed.has_value()) {
+        LogCoordinatorLine("voice edit: ParseKeySpec(backspace) failed");
+        return;
+    }
+    const KeySpec backspace = *parsed;
+    const auto alive = alive_;
+    std::thread([this, alive, generation, backspace, message = std::move(message)]() {
+        input_injector_->SendKeyCombo(backspace);
+        RunOnUiThread([this, alive, generation, message = std::move(message)]() {
+            if (!alive->load()) return;
+            if (generation == voice_edit_generation_ && last_injection_.has_value()) {
+                VoiceEditFieldState after;
+                const bool readable =
+                    focus_text_reader_ && focus_text_reader_->ReadFocusedField(&after) &&
+                    after.readable;
+                const bool still_present =
+                    readable && after.tail_text.find(last_injection_->remaining_text) !=
+                                    std::string::npos;
+                if (!still_present) {
+                    last_injection_.reset();
+                    ++voice_edit_generation_;
+                    LogCoordinatorLine("voice edit selection: injection record invalidated");
+                }
+            }
+            ui_->ShowTimedMessage(message, kVoiceEditToastMs);
+        });
+    }).detach();
+}
+
 bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
     if (is_shutdown_) return false;
     // 只在 finalizing 内接受（迟到 final/取消后不误执行；watchdog 回 UI 线程后同样校验）。
@@ -952,34 +989,29 @@ bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
         reject(message_id, reason);
     };
 
-    // ---- L0 作用域闸（Doc §6.2）----
     const auto now = std::chrono::steady_clock::now();
-    if (!last_injection_.has_value() || last_injection_->remaining_text.empty()) {
-        reject_with_stage(StringId::kVoiceEditNoTarget, "no_injection", "focused_element");
-        return true;
+
+    // ---- 字段读取提前（Doc §6.3：UIA 读取在 UI 线程 COM STA）----
+    // 2026-12-10「删除不要时限」：读一次字段同时供「选区删除」分支与 L1 校验使用，
+    // 因此必须早于 L0 注入记录闸（手打文本 + 鼠标全选时根本没有注入记录）。
+    // verify_mode=off 按定义不读字段（排障模式，不提供选区删除）。
+    VoiceEditFieldState field;
+    if (voice_edit.verify_mode != VoiceEditVerifyMode::kOff && focus_text_reader_) {
+        if (!focus_text_reader_->ReadFocusedField(&field)) {
+            field = VoiceEditFieldState{};  // 不可验证（auto/strict 拒绝由 planner 决定）
+        }
     }
-    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
-        now - last_injection_->injected_at);
-    if (elapsed.count() > static_cast<long long>(voice_edit.scope_seconds)) {
-        reject_with_stage(StringId::kVoiceEditNoTarget, "scope_expired", "focused_element");
-        return true;
-    }
-    // 前台窗口 + 进程一致（切应用/文本已提交到别处 → 拒绝；探针缺失时 fail-closed）。
+
+    // 前台窗口 + 进程探针（选区删除与 L0 共用；探针缺失一律 fail-closed）。
     const std::uintptr_t foreground_window =
         foreground_probe_ ? foreground_probe_->ForegroundWindow() : 0;
     const std::string foreground_process =
         (foreground_probe_ && foreground_window != 0)
             ? foreground_probe_->ForegroundProcessName()
             : std::string();
-    if (!foreground_probe_ || foreground_window == 0 ||
-        last_injection_->foreground_window == 0 ||
-        foreground_window != last_injection_->foreground_window ||
-        foreground_process != last_injection_->foreground_process) {
-        reject_with_stage(StringId::kVoiceEditWrongWindow, "app_changed", "focused_element");
-        return true;
-    }
-    // 前台进程完整性不得高于本进程（UIPI 会让 SendInput 静默失效，Doc §6.2 #6）。
-    {
+    // 前台进程完整性不得高于本进程（UIPI 会让 SendInput 静默失效，Doc §6.2 #6）：
+    // 选区删除同样靠 SendInput，两道闸共用。
+    if (foreground_probe_ != nullptr) {
         std::wstring elevated_process;
         if (foreground_probe_->IsForegroundHigherIntegrity(elevated_process)) {
             reject_with_stage(StringId::kVoiceEditElevated, "foreground_elevated", "focused_element");
@@ -987,24 +1019,71 @@ bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
         }
     }
 
-    // ---- L1 目标校验（Doc §6.3）：UIA 读取在 UI 线程（COM STA）----
-    VoiceEditFieldState field;
-    if (voice_edit.verify_mode != VoiceEditVerifyMode::kOff && focus_text_reader_) {
-        if (!focus_text_reader_->ReadFocusedField(&field)) {
-            field = VoiceEditFieldState{};  // 不可验证（auto 短窗/严格拒绝由 planner 决定）
-        }
+    // ---- 选区删除（2026-12-10「鼠标选中的内容可以删除 / 不要时限 / 不限字数」）----
+    // 鼠标选中的任意长度文本 = 一次退格整段删除（天然不限字数），不依赖注入记录、
+    // 不看任何时间窗。只读控件与密码框不进本分支：前者退格可能触发导航等意外行为，
+    // 后者由读取层直接短路（readable=false）。探针缺失/前台未知时 fail-closed 落回
+    // 下面的 L0 app_changed 拒绝。
+    if (foreground_probe_ != nullptr && foreground_window != 0 &&
+        VoiceEditSelectionDeleteEligible(field)) {
+        const auto generation = voice_edit_generation_;
+        LogCoordinatorLine("voice edit action=selection backspace=1");
+        FinishRecognitionCycle();
+        EnterReady("voice_edit_selection");
+        StartVoiceEditSelectionDelete(
+            generation, Tr(StringId::kVoiceEditDeletedSelection, language));
+        return true;
     }
-    const auto unverified_allowed =
-        voice_edit.verify_mode == VoiceEditVerifyMode::kAuto &&
-        elapsed.count() <= static_cast<long long>(voice_edit.unverified_seconds);
+
+    // ---- L0 作用域闸（Doc §6.2）----
+    if (!last_injection_.has_value() || last_injection_->remaining_text.empty()) {
+        reject_with_stage(StringId::kVoiceEditNoTarget, "no_injection", "focused_element");
+        return true;
+    }
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+        now - last_injection_->injected_at);
+    // scope_seconds 不再用于语音删除（2026-12-10「删除不要时限」：字段可验证即删，
+    // 注入时长不构成拒绝理由；该字段仅供 targeted 批次 1 域与撤销的时间窗）。
+    // 前台窗口 + 进程一致（切应用/文本已提交到别处 → 拒绝；探针缺失时 fail-closed）。
+    if (!foreground_probe_ || foreground_window == 0 ||
+        last_injection_->foreground_window == 0 ||
+        foreground_window != last_injection_->foreground_window ||
+        foreground_process != last_injection_->foreground_process) {
+        // 拒绝时同时记「记录里的窗口/进程」与「当前前台」：只记当前值无法判断是
+        // 用户真的切了应用，还是注入时记错了目标（2026-12-10 macOS 侧排查实测
+        // 教训：当时只能去翻系统前台切换日志才定位到文字其实注入到了另一个应用）。
+        const auto u64 = [](std::uintptr_t v) { return std::to_string(v); };
+        LogCoordinatorLine(
+            "voice_edit app_changed recorded_hwnd=" + u64(last_injection_->foreground_window) +
+            " recorded_proc=" + (last_injection_->foreground_process.empty()
+                                     ? std::string("?")
+                                     : last_injection_->foreground_process) +
+            " current_hwnd=" + u64(foreground_window) +
+            " current_proc=" + (foreground_process.empty() ? std::string("?")
+                                                           : foreground_process));
+        reject_with_stage(StringId::kVoiceEditWrongWindow, "app_changed", "focused_element");
+        return true;
+    }
+
+    // ---- L1 目标校验（Doc §6.3）----
+    const auto unverified_allowed = VoiceEditUnverifiedWindowOpen(
+        voice_edit.unverified_seconds, elapsed.count());
     const auto plan = PlanVoiceEdit(last_injection_->remaining_text,
                                     last_injection_->pressed_enter, *command, field,
                                     voice_edit.verify_mode, unverified_allowed,
                                     voice_edit.field_scope);
     if (!plan.ok) {
-        reject_with_stage(VoiceEditRejectMessageId(plan.reject_reason),
-                          VoiceEditRejectReasonName(plan.reject_reason),
-                          VoiceEditFailureStage(plan.reject_reason));
+        auto reason = plan.reject_reason;
+        // 盲删窗关闭（unverified_seconds=0，2026-12-10 起默认）时 auto 不可验证的
+        // 拒绝真实含义是「读不到字段」而非「超时」——提示改用 unreadable 文案，
+        // 日志码同步改写（该分支只在字段不可读时出现，改写不失真）。
+        if (reason == VoiceEditRejectReason::kUnverifiedNotAllowed &&
+            voice_edit.unverified_seconds <= 0) {
+            reason = VoiceEditRejectReason::kFieldUnreadable;
+        }
+        reject_with_stage(VoiceEditRejectMessageId(reason),
+                          VoiceEditRejectReasonName(reason),
+                          VoiceEditFailureStage(reason));
         return true;
     }
 
@@ -1103,6 +1182,76 @@ void VoiceStickCoordinator::MoveCaretForVoiceEditDeletion(
     LogCoordinatorLine("voice edit caret_move unconfirmed anchor_end=" +
                        std::to_string(plan.anchor_end_utf16));
     fail();
+}
+
+// WIN命令（2026-12-10 需求 F13：「复制、粘贴、剪切」）：整句白名单命中 → 向
+// 前台应用发系统快捷键（Ctrl+C/V/X）。与语音编辑同一道闸：只在 finalizing 内接受、
+// 只对 focused_app 输出、受 [voice_edit].enabled 开关控制；不读任何文本（无需 L1
+// 校验），前台提权（UIPI）时 SendInput 会被系统静默丢弃 → 明确提示提权而不是
+// 假装成功。「删除」不在本指令集内（走 HandleVoiceEditIfMatched）。
+bool VoiceStickCoordinator::HandleWinCommandIfMatched(const std::string& text) {
+    if (is_shutdown_) return false;
+    if (session_state_ != SessionState::kFinalizing) return false;
+    const auto config = ConfigSnapshot();
+    if (!config->voice_edit.enabled) return false;
+    if (OutputProfileForDevice(active_device_id_).target != OutputTarget::kFocusedApp) {
+        return false;
+    }
+    const auto command = ParseWinCommand(text);
+    if (!command.has_value()) return false;
+
+    // === 命中指令：本轮由 WIN命令接管，绝不进入精修/翻译/粘贴 ===
+    pasted_final_text_ = true;
+    pending_clarification_.reset();
+    const UiLanguage language = EffectiveUiLanguage(config->ui_language);
+    StringId message_id = StringId::kVoiceWinCommandCopy;
+    const char* spec_text = "ctrl+c";
+    switch (*command) {
+        case VoiceWinCommand::kCopy:
+            message_id = StringId::kVoiceWinCommandCopy;
+            spec_text = "ctrl+c";
+            break;
+        case VoiceWinCommand::kPaste:
+            message_id = StringId::kVoiceWinCommandPaste;
+            spec_text = "ctrl+v";
+            break;
+        case VoiceWinCommand::kCut:
+            message_id = StringId::kVoiceWinCommandCut;
+            spec_text = "ctrl+x";
+            break;
+    }
+    const auto spec = ParseKeySpec(spec_text);
+    if (!spec.has_value()) {
+        // key_spec 白名单恒支持 ctrl+字母；防御性记录后放弃（不注入任何东西）。
+        LogCoordinatorLine("win command: ParseKeySpec failed");
+        FinishRecognitionCycle();
+        EnterReady("win_command_failed");
+        return true;
+    }
+    if (foreground_probe_ != nullptr) {
+        std::wstring elevated_process;
+        if (foreground_probe_->IsForegroundHigherIntegrity(elevated_process)) {
+            LogVoiceEditFailure("focused_element", "foreground_elevated");
+            FinishRecognitionCycle();
+            EnterReady("win_command_rejected");
+            ui_->ShowTimedMessage(Tr(StringId::kPasteElevated, language),
+ kVoiceEditToastMs);
+            return true;
+        }
+    }
+    LogCoordinatorLine("win command spec=" + spec->display_text);
+    FinishRecognitionCycle();
+    EnterReady("win_command");
+    const std::string message = Tr(message_id, language);
+    const auto alive = alive_;
+    std::thread([this, alive, spec = *spec, message]() {
+        input_injector_->SendKeyCombo(spec);
+        RunOnUiThread([this, alive, message]() {
+            if (!alive->load()) return;
+            ui_->ShowTimedMessage(message, kVoiceEditToastMs);
+        });
+    }).detach();
+    return true;
 }
 
 bool VoiceStickCoordinator::HandleCaretDeleteIfMatched(const std::string& text) {

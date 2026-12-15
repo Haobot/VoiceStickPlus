@@ -907,9 +907,11 @@ public struct AppConfig {
 
         [local_asr]
         enabled = \(localAsr.enabled.tomlValue)
+        model = "\(localAsr.model.rawValue)"
         models_dir = "\(localAsr.modelsDir.tomlEscaped)"
         refine_model = "\(localAsr.refineModel.tomlEscaped)"
         refine_num_threads = \(localAsr.refineNumThreads)
+        partial_interval_ms = \(localAsr.partialIntervalMs)
         """
     }
 
@@ -919,9 +921,11 @@ public struct AppConfig {
     private static func localAsrValues(_ values: [String: String]) -> LocalAsrConfigFile? {
         var file = LocalAsrConfigFile()
         file.enabled = values["enabled"].map { boolValue($0, default: false) }
+        file.model = values["model"]
         file.models_dir = values["models_dir"]
         file.refine_model = values["refine_model"]
         file.refine_num_threads = values["refine_num_threads"].flatMap { Int($0) }
+        file.partial_interval_ms = values["partial_interval_ms"].flatMap { Int($0) }
         return file
     }
 

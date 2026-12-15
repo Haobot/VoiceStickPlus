@@ -242,6 +242,10 @@ struct LocalAsrConfig {
     bool enabled = false;
     // SenseVoice 模型目录（须含 model.int8.onnx + tokens.txt）。空 = exe 同级 models/。
     std::string models_dir;
+    // 本地识别模型族（[local_asr].model）："sense-voice"（多语种自动识别）或
+    // "cohere-transcribe"（Cohere Transcribe 2.0 Nano，多语种自动识别）。
+    // 空/未知回退 sense-voice。
+    std::string model = "sense-voice";
     // 按住说话热键键名（right ctrl 等，见 push_to_talk_key.h 支持列表）。
     std::string push_to_talk_key = "right ctrl";
     // 本地文本精修开关（L1 规则 + 本地 LLM 三层防御，见
@@ -262,6 +266,12 @@ struct LocalAsrConfig {
     // 4B 缺失时回退 1.7B，纠正能力降级为安全弱档）。默认关：改写能力先以
     // 设置开关观察（对齐「守卫保底不劣化」原则）。
     bool refine_cross_turn = false;
+    // partial 流式节流周期（ms）：worker 对「当前全量音频」滚动重解码时，相邻两轮
+    // **解码起点**的最小间隔——0.5s 门控外直接影响流式上屏间隔。单次推理耗时超过
+    // 该值时下一轮立即追赶（背压退避），故实际上屏间隔 gap ≈ max(该值, 单次推理耗时)，
+    // 长句不被推理二次放大。默认 300（2026-12-10 由 600 下调）；见
+    // Doc/Plan/local-asr-streaming-latency-optimization.md §6 P0/P1c。
+    int partial_interval_ms = 300;
 
     bool operator==(const LocalAsrConfig& other) const = default;
 };
@@ -287,14 +297,19 @@ struct VoiceEditConfig {
     bool enabled = true;
     // 单独说“删除/删掉”时删除的字数（1..10）。
     int default_chars = 1;
-    // 单条显式数量指令允许删除的最大字数（1..50）；超限按普通文本处理。
+    // 单条显式数量指令允许删除的最大字数（1..1000，2026-12-10 起「不限字数」：
+    // 上限只作配置层防御，实际删除量仍被注入文本长度 clamp）；超限按普通文本处理。
     int max_chars = 20;
-    // L0 作用域时间窗（秒，10..600）：注入后超过该时长不再允许语音编辑。
+    // L0 作用域时间窗（秒，10..600）。**语音删除路径已不再使用**（2026-12-10
+    // 「删除不要时限」：字段可验证即删，不看注入时长；本字段仅供 targeted 批次 1
+    // 域与撤销的时间窗）。
     int scope_seconds = 120;
     // L1 校验模式：strict / auto / off（见 Doc §6.5）。默认 auto。
     VoiceEditVerifyMode verify_mode = VoiceEditVerifyMode::kAuto;
-    // auto 模式下字段/光标不可验证时允许执行的时间窗（秒，0..30）。
-    int unverified_seconds = 8;
+    // auto 模式下字段/光标不可验证时允许盲删的时间窗（秒，0..30）。
+    // 2026-12-10 起默认 0 = **禁止盲删**（读不到字段一律拒绝，绝不盲退格）；
+    // Load 时旧值 8（历史默认）迁移为 0。>0 为显式开启的兼容逃生舱。
+    int unverified_seconds = 0;
     // 批次 2（整框搜索域）：true（默认）= 无位置限定的「把X改成Y/删除X」在最近
     // 一次语音输入唯一命中时优先改它，否则扩展到整个输入框；false = 完全回到批次 1
     // 行为（回归开关）。与 macOS [voice_edit].field_scope 同名同默认。
@@ -314,7 +329,7 @@ struct VoiceEditConfig {
 constexpr int kVoiceEditDefaultCharsMin = 1;
 constexpr int kVoiceEditDefaultCharsMax = 10;
 constexpr int kVoiceEditMaxCharsMin = 1;
-constexpr int kVoiceEditMaxCharsMax = 50;
+constexpr int kVoiceEditMaxCharsMax = 1000;
 constexpr int kVoiceEditScopeSecondsMin = 10;
 constexpr int kVoiceEditScopeSecondsMax = 600;
 constexpr int kVoiceEditUnverifiedSecondsMin = 0;

@@ -93,6 +93,20 @@ std::string DescribeElement(IUIAutomationElement* element) {
     return out;
 }
 
+// 只读判定（ValuePattern::IsReadOnly，2026-12-10 选区删除前置条件）：读不到
+// 模式/属性按「可编辑」处理，与「读不到 IsPassword 不算密码」同口径——只读
+// 控件上的选区退格可能触发导航等意外行为，能判出来就不删。
+bool ElementIsReadOnly(IUIAutomationElement* element) {
+    if (element == nullptr) return false;
+    ComPtr<IUIAutomationValuePattern> value_pattern;
+    const HRESULT hr = element->GetCurrentPatternAs(
+        UIA_ValuePatternId, __uuidof(IUIAutomationValuePattern),
+        reinterpret_cast<void**>(value_pattern.Put()));
+    if (FAILED(hr) || !value_pattern) return false;
+    BOOL read_only = FALSE;
+    if (FAILED(value_pattern->get_CurrentIsReadOnly(&read_only))) return false;
+    return read_only != FALSE;
+}
 
 class FocusTextReaderWin : public IFocusTextReader {
 public:
@@ -126,6 +140,8 @@ public:
             out->is_password = true;
             return false;
         }
+        // 只读控件：选区删除不适用（退格在只读区可能触发导航等意外行为）。
+        out->read_only = ElementIsReadOnly(focused.Get());
 
         ComPtr<IUIAutomationTextPattern> text_pattern;
         hr = focused->GetCurrentPatternAs(UIA_TextPatternId,
@@ -267,6 +283,7 @@ public:
             out->is_password = true;
             return false;
         }
+        out->read_only = ElementIsReadOnly(focused.Get());
         ComPtr<IUIAutomationTextPattern> text_pattern;
         hr = focused->GetCurrentPatternAs(UIA_TextPatternId,
                                           __uuidof(IUIAutomationTextPattern),

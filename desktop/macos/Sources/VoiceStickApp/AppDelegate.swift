@@ -1131,6 +1131,14 @@ private enum FocusedFieldAXReader {
         guard let copyAttr = copyAttrFunction(), let focused = focusedElement(copyAttr),
               let value = copyAttribute(copyAttr, element: focused, attribute: kAXValueAttribute as CFString),
               CFGetTypeID(value) == CFStringGetTypeID() else { return nil }
+        // 安全输入框（密码）显式判掉（2026-12-10 选区删除前置条件）：与 Windows UIA
+        // IsPassword 同口径——既依赖「安全框读不到 Value」的既有事实，也在这里补一道
+        // 角色断言，避免个别实现可读 Value 时把密码选区当成可删目标。
+        if let role = copyAttribute(copyAttr, element: focused, attribute: kAXRoleAttribute as CFString),
+           CFGetTypeID(role) == CFStringGetTypeID(),
+           ((role as! CFString) as String) == "AXSecureTextField" {
+            return nil
+        }
         guard let rangeValue = copyAttribute(
             copyAttr, element: focused, attribute: kAXSelectedTextRangeAttribute as CFString
         ), CFGetTypeID(rangeValue) == AXValueGetTypeID() else { return nil }

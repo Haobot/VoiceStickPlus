@@ -298,6 +298,15 @@ public final class VoiceStickCoordinator {
     private let inputInjector: any VoiceStickInputServing
     private let firmwareManifestClient = FirmwareManifestClient()
     private var debugAudioRecorder: any VoiceStickDebugRecordServing
+    /// 增强开启时的「增强前」配对记录器（落 `<名>.raw.ogg`，与主记录器共享
+    /// 时间戳基名），供 audio_lab 前后对比；增强关闭时不启动、零开销。
+    private var rawDebugAudioRecorder: any VoiceStickDebugRecordServing
+    private let rawOggMuxer = OggOpusMuxer(sampleRate: 16_000, channels: 1)
+    /// BLE 音频帧 seq 缺口实测（会话内累计，写侧车 droppedFrames）。
+    private var audioSeqGapTracker = AudioSeqGapTracker()
+    /// 当前会话音频来源（会话启动时按触发按键 source + 设备类解析，决定
+    /// DebugAudio 前缀 VS-/VG-/RC- 与侧车 source 字段）。
+    private var currentSessionSource: AudioSessionSource = .stickMic
     private let minimumRecordingDuration: TimeInterval = 0.5
     private let audioEndTimeout: TimeInterval = 1.0
     // ---- 精修预算与短文本跳过（B2/B3；常量先硬编码，是否提 config 字段留作后续）----
@@ -431,6 +440,7 @@ public final class VoiceStickCoordinator {
         self.translator = makeTranslator(config)
         self.refiner = makeRefiner(config)
         self.debugAudioRecorder = makeDebugRecorder(config)
+        self.rawDebugAudioRecorder = makeDebugRecorder(config)
         // 小米遥控器接入：paired_device 条目表注入（实时读最新 config，配对/遗忘
         // 即时生效）；同款注入方式见 BleCentral.pairedDevicesProvider 注释。
         ble.pairedDevicesProvider = { [weak self] in self?.config.pairedDevices ?? [] }
@@ -547,6 +557,7 @@ public final class VoiceStickCoordinator {
             mainInputState = .ready
             pendingPasteState = .idle
             debugAudioRecorder.discard()
+            rawDebugAudioRecorder.discard()
             statusController.hideOverlay()
             subtitleController.hideAll()
             sendUIStateForActiveDevice("ready")
@@ -581,6 +592,7 @@ public final class VoiceStickCoordinator {
             pushGatewayKeymapRoutes(deviceID: deviceID)
         }
         debugAudioRecorder = makeDebugRecorder(config)
+        rawDebugAudioRecorder = makeDebugRecorder(config)
         asr = makeAsr(config)
         translator = makeTranslator(config)
         refiner = makeRefiner(config)
@@ -597,12 +609,18 @@ public final class VoiceStickCoordinator {
 
     private func configureASRCallbacks() {
         asr.onPartial = { [weak self] text in
+            let queued = LatencyTrace.now()
             DispatchQueue.main.async {
                 guard let self else { return }
+                let ran = LatencyTrace.now()
                 self.statusController.showPartial(text, deviceID: self.activeDeviceID)
                 if self.shouldSendPartialToDevice() {
                     self.sendUIStateForActiveDevice("thinking", text: text)
                 }
+                LatencyTrace.emit("ui",
+                                  "stage=partial sid=\(LatencyTrace.currentSession) "
+                                  + "wait_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: ran))) "
+                                  + "total_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: LatencyTrace.now())))")
             }
         }
 
@@ -613,8 +631,16 @@ public final class VoiceStickCoordinator {
         }
 
         asr.onFinal = { [weak self] text in
+            let queued = LatencyTrace.now()
             DispatchQueue.main.async {
+                let ran = LatencyTrace.now()
+                LatencyTrace.emit("ui",
+                                  "stage=final sid=\(LatencyTrace.currentSession) "
+                                  + "wait_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: ran)))")
                 self?.finishWithFinalText(text)
+                LatencyTrace.emit("ui",
+                                  "stage=final_paste sid=\(LatencyTrace.currentSession) "
+                                  + "total_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: LatencyTrace.now())))")
             }
         }
 
@@ -635,16 +661,22 @@ public final class VoiceStickCoordinator {
         let peripheralID = cycle.peripheralID
         let sessionID = cycle.sessionID
         cycle.asr.onPartial = { [weak self] text in
+            let queued = LatencyTrace.now()
             DispatchQueue.main.async {
                 guard
                     let self,
                     let cycle = self.subtitleCycle(peripheralID: peripheralID, sessionID: sessionID),
                     self.canUpdateOverlayForSubtitleCycle(peripheralID: peripheralID, sessionID: sessionID)
                 else { return }
+                let ran = LatencyTrace.now()
                 self.statusController.showPartial(text, deviceID: cycle.deviceID)
                 if self.shouldSendSubtitlePartialToDevice(cycle) {
                     self.ble.sendUIState("thinking", text: text, to: peripheralID)
                 }
+                LatencyTrace.emit("ui",
+                                  "stage=subtitle_partial sid=\(LatencyTrace.currentSession) "
+                                  + "wait_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: ran))) "
+                                  + "total_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: LatencyTrace.now())))")
             }
         }
         cycle.asr.onSegment = { [weak self] segment in
@@ -656,7 +688,12 @@ public final class VoiceStickCoordinator {
             }
         }
         cycle.asr.onFinal = { [weak self] text in
+            let queued = LatencyTrace.now()
             DispatchQueue.main.async {
+                let ran = LatencyTrace.now()
+                LatencyTrace.emit("ui",
+                                  "stage=subtitle_final sid=\(LatencyTrace.currentSession) "
+                                  + "wait_ms=\(LatencyTrace.f(LatencyTrace.delta(from: queued, to: ran)))")
                 self?.finishSubtitleCycleWithFinalText(
                     peripheralID: peripheralID,
                     sessionID: sessionID,
@@ -1017,10 +1054,12 @@ public final class VoiceStickCoordinator {
     }
 
     private func handleButtonDown(_ event: StateEvent, peripheralID: UUID) {
-        NSLog("Button down button=\(event.button ?? "nil") dev=VS-\(deviceID(for: peripheralID) ?? "unknown") session=\(event.sessionID.map(String.init) ?? "nil")")
+        NSLog("Button down button=\(event.button ?? "nil") dev=VS-\(deviceID(for: peripheralID) ?? "unknown") session=\(event.sessionID.map(String.init) ?? "nil") source=\(event.source ?? "nil")")
         switch event.button {
         case "primary":
-            handlePrimaryButtonDown(sessionID: event.sessionID, peripheralID: peripheralID)
+            handlePrimaryButtonDown(
+                sessionID: event.sessionID, peripheralID: peripheralID,
+                triggerSource: event.source)
         case "secondary":
             break
         default:
@@ -1082,7 +1121,9 @@ public final class VoiceStickCoordinator {
                     ble.sendUIState("thinking", to: peripheralID)
                     return
                 }
-                handlePrimaryButtonDown(sessionID: event.sessionID, peripheralID: peripheralID)
+                handlePrimaryButtonDown(
+                    sessionID: event.sessionID, peripheralID: peripheralID,
+                    triggerSource: event.source)
                 return
             }
             // 旧固件无 duration_ms：回退本地状态判定。
@@ -1094,7 +1135,9 @@ public final class VoiceStickCoordinator {
                 NSLog("Ignoring primary button click while recording is finalizing")
                 ble.sendUIState("thinking", to: peripheralID)
             } else {
-                handlePrimaryButtonDown(sessionID: event.sessionID, peripheralID: peripheralID)
+                handlePrimaryButtonDown(
+                    sessionID: event.sessionID, peripheralID: peripheralID,
+                    triggerSource: event.source)
             }
         case "secondary":
             handleSecondaryButtonClick(peripheralID: peripheralID)
@@ -1588,11 +1631,14 @@ public final class VoiceStickCoordinator {
         encoderRotateTimer = nil
     }
 
-    private func handlePrimaryButtonDown(sessionID: UInt32?, peripheralID: UUID) {
+    private func handlePrimaryButtonDown(sessionID: UInt32?, peripheralID: UUID,
+                                         triggerSource: String? = nil) {
         // 体感态：主键长按/按下不启动录音（点击由 button_click 映射为左键，对齐 Windows）。
         if isAirMouseActive(deviceID: deviceID(for: peripheralID)) { return }
         if config.defaultOutputProfile.target == .subtitle {
-            handleSubtitlePrimaryButtonDown(sessionID: sessionID, peripheralID: peripheralID)
+            handleSubtitlePrimaryButtonDown(
+                sessionID: sessionID, peripheralID: peripheralID,
+                triggerSource: triggerSource)
             return
         }
         if handleFrontButtonDuringPendingPaste(peripheralID: peripheralID) {
@@ -1613,7 +1659,14 @@ public final class VoiceStickCoordinator {
             return
         }
 
-        mainInputState = .recording(sessionID: sessionID, peripheralID: peripheralID, startedAt: Date())
+        let sessionStartedAt = Date()
+        mainInputState = .recording(sessionID: sessionID, peripheralID: peripheralID, startedAt: sessionStartedAt)
+        LatencyTrace.emit("timeline", "event=keydown sid=\(sessionID)")
+        // 会话音频来源（VS-/VG-/RC-）：网关中继遥控器语音键带 source=="xiaomi"。
+        currentSessionSource = AudioSessionSource.resolve(
+            triggerSource: triggerSource,
+            deviceClass: ble.deviceClass(for: peripheralID))
+        audioSeqGapTracker.reset()
         receivedAudioFrames = 0
         firstAudioFrameAt = nil
         lastAudioFrameAt = nil
@@ -1625,6 +1678,7 @@ public final class VoiceStickCoordinator {
         pendingPasteState = .idle
         isShowingASRError = false
         oggMuxer.reset()
+        rawOggMuxer.reset()
         if config.audioNoiseSuppression {
             do {
                 audioEnhancer = try AudioEnhancer()
@@ -1636,8 +1690,18 @@ public final class VoiceStickCoordinator {
             audioEnhancer = nil
         }
         audioEnhancerFallbackLogged = false
-        debugAudioRecorder.start(deviceID: deviceID(for: peripheralID), sessionID: sessionID,
-                                 devicePrefix: deviceNamePrefix(for: peripheralID))
+        if audioEnhancer != nil {
+            // 增强开启：另存「增强前」配对文件（共享时间戳基名），供 audio_lab
+            // 前后对比；字幕路径不增强，无 raw 副本。
+            rawDebugAudioRecorder.start(
+                deviceID: deviceID(for: peripheralID), sessionID: sessionID,
+                devicePrefix: currentSessionSource.filenamePrefix,
+                filenameSuffix: ".raw", startedAt: sessionStartedAt)
+        }
+        debugAudioRecorder.start(
+            deviceID: deviceID(for: peripheralID), sessionID: sessionID,
+            devicePrefix: currentSessionSource.filenamePrefix,
+            filenameSuffix: "", startedAt: sessionStartedAt)
         statusController.showListening(deviceID: deviceID(for: peripheralID))
         sendUIStateForActiveDevice("recording")
     }
@@ -1653,6 +1717,7 @@ public final class VoiceStickCoordinator {
             return
         }
         let recordingDuration = currentRecordingDuration
+        LatencyTrace.emit("timeline", "event=keyup rec_s=\(LatencyTrace.f(recordingDuration))")
         let isValidRecording = recordingDuration >= minimumRecordingDuration
         if !isValidRecording {
             cancelShortRecording()
@@ -1667,6 +1732,7 @@ public final class VoiceStickCoordinator {
             return
         }
         guard frame.sessionID == activeSessionID, activePeripheralID == peripheralID else { return }
+        audioSeqGapTracker.feed(frame.seq)
         guard !sentFinalAudioChunk || (frame.isEnd && frame.payload.isEmpty) else { return }
 
         if frame.isEnd && frame.payload.isEmpty {
@@ -1677,10 +1743,18 @@ public final class VoiceStickCoordinator {
 
         guard !frame.payload.isEmpty else { return }
         receivedAudioFrames += 1
+        if receivedAudioFrames == 1 {
+            LatencyTrace.emit("timeline", "event=first_audio sid=\(frame.sessionID)")
+        }
         let frameArrivedAt = Date()
         if firstAudioFrameAt == nil { firstAudioFrameAt = frameArrivedAt }
         lastAudioFrameAt = frameArrivedAt
         armRecordingInactivityWatchdog(sessionID: frame.sessionID, peripheralID: peripheralID)
+        if audioEnhancer != nil {
+            // 增强前原件（含增强失败回退透传的帧——如实记录 ASR 实际消费前的形态）。
+            rawDebugAudioRecorder.append(rawOggMuxer.append(
+                opusPayload: frame.payload, isLast: frame.isEnd))
+        }
         var payload = frame.payload
         if let audioEnhancer {
             if let enhanced = audioEnhancer.processFrame(frame.payload) {
@@ -1705,11 +1779,11 @@ public final class VoiceStickCoordinator {
             if !asrStarted && recordingDuration < minimumRecordingDuration {
                 cancelShortRecording()
             } else if asrStarted {
-                debugAudioRecorder.finish()
+                finishDebugAudioRecording(recordingDuration: recordingDuration)
                 statusController.setStatus("Processing")
                 sendUIStateForActiveDevice("thinking")
             } else {
-                debugAudioRecorder.finish()
+                finishDebugAudioRecording(recordingDuration: recordingDuration)
                 if !startASRAndFlushBufferedChunks(lastChunkIsFinal: true) {
                     finishWithASRError("Failed to start ASR")
                     return
@@ -1779,7 +1853,8 @@ public final class VoiceStickCoordinator {
         }
     }
 
-    private func handleSubtitlePrimaryButtonDown(sessionID: UInt32?, peripheralID: UUID) {
+    private func handleSubtitlePrimaryButtonDown(sessionID: UInt32?, peripheralID: UUID,
+                                                  triggerSource: String? = nil) {
         guard let sessionID, sessionID != 0 else {
             NSLog("Ignoring subtitle button_down with missing/zero session dev=VS-\(deviceID(for: peripheralID) ?? "unknown"); sending ready")
             ble.sendUIState("ready", to: peripheralID)
@@ -1807,8 +1882,12 @@ public final class VoiceStickCoordinator {
         configureSubtitleASRCallbacks(for: cycle)
         subtitleCycles[SubtitleCycleKey(peripheralID: peripheralID, sessionID: sessionID)] = cycle
         activeSubtitleSessions[peripheralID] = sessionID
+        let cycleSource = AudioSessionSource.resolve(
+            triggerSource: triggerSource,
+            deviceClass: ble.deviceClass(for: peripheralID))
+        LatencyTrace.emit("timeline", "event=keydown_subtitle sid=\(sessionID)")
         cycle.debugAudioRecorder.start(deviceID: deviceID, sessionID: sessionID,
-                                       devicePrefix: deviceNamePrefix(for: peripheralID))
+                                       devicePrefix: cycleSource.filenamePrefix)
         NSLog("Subtitle cycle start dev=VS-\(deviceID ?? "unknown") session=\(sessionID)")
         statusController.showListening(deviceID: deviceID)
         ble.sendUIState("recording", to: peripheralID)
@@ -1911,6 +1990,7 @@ public final class VoiceStickCoordinator {
               !cycle.sentFinalAudioChunk
         else { return }
         cycle.sentFinalAudioChunk = true
+        LatencyTrace.emit("timeline", "event=keyup_subtitle sid=\(sessionID)")
         NSLog("Subtitle audio final dev=VS-\(cycle.deviceID ?? "unknown") session=\(sessionID) frames=\(cycle.receivedAudioFrames) asr_started=\(cycle.asrStarted)")
         cancelSubtitleAudioEndTimeout(cycle)
         if !cycle.asrStarted && cycle.duration < minimumRecordingDuration {
@@ -1963,6 +2043,7 @@ public final class VoiceStickCoordinator {
             return false
         }
         cycle.asrStarted = true
+        LatencyTrace.emit("timeline", "event=asr_start_subtitle buffered=\(cycle.bufferedOggChunks.count)")
         for bufferedChunk in cycle.bufferedOggChunks.dropLast() {
             cycle.asr.sendOggOpusChunk(bufferedChunk, isLast: false)
         }
@@ -1997,10 +2078,32 @@ public final class VoiceStickCoordinator {
 
         let finalChunk = oggMuxer.finish()
         debugAudioRecorder.append(finalChunk)
-        debugAudioRecorder.finish()
+        finishDebugAudioRecording(recordingDuration: recordingDuration)
         sendOrBufferOggChunk(finalChunk, isLast: true, canStartASR: true)
         statusController.setStatus("Processing")
         sendUIStateForActiveDevice("thinking")
+    }
+
+    /// 调试音频落盘唯一出口：主 ogg + 侧车 + （增强会话）raw 配对收尾。
+    /// 传输层指标口径与 Audio stream summary 日志一致（frames/span/recording）。
+    private func finishDebugAudioRecording(recordingDuration: TimeInterval) {
+        let streamSpan = (firstAudioFrameAt != nil && lastAudioFrameAt != nil)
+            ? lastAudioFrameAt!.timeIntervalSince(firstAudioFrameAt!)
+            : 0
+        let sidecar = DebugAudioSidecar(
+            source: currentSessionSource.rawValue,
+            deviceClass: currentSessionSource.deviceClassTag,
+            sessionID: activeSessionID,
+            frames: receivedAudioFrames,
+            streamSpanSeconds: streamSpan,
+            recordingSeconds: recordingDuration,
+            droppedFrames: audioSeqGapTracker.droppedFrames,
+            noiseSuppression: audioEnhancer != nil)
+        debugAudioRecorder.finish(sidecar: sidecar)
+        if audioEnhancer != nil {
+            rawDebugAudioRecorder.append(rawOggMuxer.finish())
+            rawDebugAudioRecorder.finish()
+        }
     }
 
     private func shouldSendPartialToDevice() -> Bool {
@@ -2040,6 +2143,7 @@ public final class VoiceStickCoordinator {
         }
 
         asrStarted = true
+        LatencyTrace.emit("timeline", "event=asr_start buffered=\(bufferedOggChunks.count)")
         for bufferedChunk in bufferedOggChunks.dropLast() {
             asr.sendOggOpusChunk(bufferedChunk, isLast: false)
         }
@@ -2060,6 +2164,7 @@ public final class VoiceStickCoordinator {
         sentFinalAudioChunk = false
         pastedFinalText = false
         debugAudioRecorder.discard()
+        rawDebugAudioRecorder.discard()
         statusController.setStatus("Ready")
         statusController.hideOverlay()
         sendUIStateForActiveDevice("ready")
@@ -2070,6 +2175,7 @@ public final class VoiceStickCoordinator {
     ///   NONE/失败后回退重入本函数时必须传 false——否则门控未命中会再次触发对齐，
     ///   形成「吞轮→对齐→回退→再对齐」循环（对齐每轮至多一次）。
     private func finishWithFinalText(_ text: String, allowTargetedAlign: Bool = true) {
+        debugAudioRecorder.updateLastSidecar(finalText: text)
         guard !pastedFinalText else { return }
         // 批次 2 交付 B：追问「第几个」的序数应答最优先（早于旧解析器与 targeted
         // 拦截；非应答一律放行，标点独词路径不受影响——收口仍在 finishWithRefinedText）。
@@ -2077,6 +2183,8 @@ public final class VoiceStickCoordinator {
         // 语音编辑指令拦截（方案 §5.6/§4 关键原则 1）：必须在 beginSessionHistory /
         // 精修 / 翻译 / 粘贴之前判定；命中即整轮按命令处理并 return（不粘贴、不写历史）。
         if handleVoiceEditCommandIfMatched(text) { return }
+        // WIN命令（2026-12-10 F13）：「复制/粘贴/剪切」→ 前台应用 Cmd+C/V/X。
+        if handleWinCommandIfMatched(text) { return }
         // targeted 编辑（删除/替换最近一次输入中的指定词）：旧解析器优先、targeted
         // 其次（互不重叠）；同样命中即整轮接管并 return。
         if handleVoiceTargetedEditIfMatched(text, allowAlign: allowTargetedAlign) { return }
@@ -2823,6 +2931,7 @@ public final class VoiceStickCoordinator {
         asr.cancel()
         pendingPasteState = .idle
         debugAudioRecorder.discard()
+        rawDebugAudioRecorder.discard()
         isShowingASRError = true
         errorRecoveryToken += 1
         let token = errorRecoveryToken
@@ -2926,6 +3035,11 @@ public final class VoiceStickCoordinator {
                 appID: frontmostAppBundleID?()
             )
             voiceEditGeneration += 1
+            // 只记长度与目标应用（不记文本内容）：删除被 app_changed 拒绝时，
+            // 日志要能直接看出「文本注入到了哪个应用」——2026-12-10 真机排查时
+            // 缺这条只能去翻系统前台切换日志才能定位。
+            NSLog("voice_edit record: len=%d app=%@", text.count,
+                  lastInjection?.appID ?? "nil")
         }
         // 新注入清追问 pending 与撤销锚点（批次 2：pending 只等待对上一条指令的
         // 应答；新注入后字段必不等于编辑后状态，撤销记录一并作废）。
@@ -3008,16 +3122,39 @@ public final class VoiceStickCoordinator {
         finishEditTracking(status: EditTrackingStatus.skipped, editedSpan: nil)
         cancelStreamingRefinement()
 
-        let result = evaluateVoiceEditCommand(command, settings: settings)
+        // 字段读取提前（2026-12-10）：一次读取同时供「选区删除」与 L1 校验使用，
+        // 因此必须早于 L0 注入记录闸（手打文本 + 鼠标全选时根本没有注入记录）。
+        let fieldState = readFocusedFieldStateForVoiceEdit()
+
+        // 选区删除（2026-12-10「鼠标选中的内容可以删除 / 不要时限 / 不限字数」）：
+        // 选区非空 → 一次退格整段删除（长度任意），不依赖注入记录、不看任何时间窗。
+        // 安全输入框在 AX 读取层即返回 nil，不进本分支。
+        if VoiceEditPlanner.selectionDeleteEligible(fieldState) {
+            guard isProcessTrusted?() ?? false else {
+                finishVoiceEditCommandRound()
+                NSLog("voice_edit command=selection result=failure code=accessibility_denied")
+                logVoiceEditFailure(
+                    stage: "focused_element",
+                    code: VoiceEditFailureCode.accessibilityDenied.rawValue)
+                showVoiceEditFailureToast(.accessibilityDenied)
+                return true
+            }
+            finishVoiceEditCommandRound()
+            NSLog("voice_edit command=selection result=plan count=1")
+            let generation = voiceEditGeneration
+            injectVoiceEditBackspaces(1) { [weak self] in
+                self?.finalizeVoiceEditSelectionDelete(generation: generation)
+            }
+            return true
+        }
+
+        let result = evaluateVoiceEditCommand(
+            command, settings: settings, fieldState: fieldState)
         let commandDescription = describeVoiceEditCommand(command)
 
         // 收尾先做（命令轮不新增状态，方案 §8.1）：计划/记录已在上面算好；
         // toast 必须在收尾之后，避免被 hideOverlay 吞掉。
-        finishRecognitionCycle()
-        statusController.hideOverlay()
-        statusController.setStatus("Ready")
-        sendUIStateForActiveDevice("ready")
-        mainInputState = .ready
+        finishVoiceEditCommandRound()
 
         switch result {
         case .failure(let code):
@@ -3050,6 +3187,56 @@ public final class VoiceStickCoordinator {
                 self.lastInjection?.pressedEnter = plan.newPressedEnter
                 self.recordTailDeletionUndo(ingredients: undoIngredients)
                 self.showVoiceEditSuccessToast(command: command, plan: plan)
+            }
+        }
+        return true
+    }
+
+    /// WIN命令（2026-12-10 需求 F13：「复制、粘贴、剪切」）：整句白名单命中 →
+    /// 向前台应用发 Cmd+C/V/X。与语音编辑同一道闸（focused_app +
+    /// voice_edit.enabled）；不读任何文本（无需 L1 校验），无辅助功能权限时明确
+    /// 提示（CGEvent 注入会被静默丢弃）。「删除」不在本指令集内。
+    private func handleWinCommandIfMatched(_ text: String) -> Bool {
+        let settings = config.voiceEdit
+        guard settings.enabled else { return false }
+        guard outputProfile(for: activeDeviceID).target == .focusedApp else { return false }
+        guard let command = VoiceEditParser.parseWinCommand(text) else { return false }
+
+        // === 命中指令：本轮由 WIN命令接管，绝不进入精修/翻译/粘贴 ===
+        pastedFinalText = true
+        pendingClarification = nil
+        finishEditTracking(status: EditTrackingStatus.skipped, editedSpan: nil)
+        cancelStreamingRefinement()
+
+        let key: String
+        let specName: String
+        switch command {
+        case .copy: key = "voiceWinCommandCopy"; specName = "win+c"
+        case .paste: key = "voiceWinCommandPaste"; specName = "win+v"
+        case .cut: key = "voiceWinCommandCut"; specName = "win+x"
+        }
+        guard isProcessTrusted?() ?? false else {
+            finishVoiceEditCommandRound()
+            NSLog("win_command spec=%@ result=failure code=accessibility_denied", specName)
+            showVoiceEditFailureToast(.accessibilityDenied)
+            return true
+        }
+        guard let spec = KeySpec.parse(specName) else {
+            // KeySpec 白名单恒支持 win+字母；防御性收尾后放弃（不注入任何东西）。
+            finishVoiceEditCommandRound()
+            NSLog("win_command spec=%@ parse_failed", specName)
+            return true
+        }
+        finishVoiceEditCommandRound()
+        NSLog("win_command spec=%@ sent", spec.displayText)
+        voiceEditInjectionQueue.async { [weak self] in
+            guard let self else { return }
+            self.inputInjector.sendKeyCombo(spec)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.statusController.showTimedMessage(
+                    self.voiceEditText(key), duration: 2.0,
+                    deviceID: self.activeDeviceID)
             }
         }
         return true
@@ -3100,23 +3287,29 @@ public final class VoiceStickCoordinator {
         }
     }
 
-    /// L0 作用域闸 + L1 目标校验（方案 §6.2/§6.3）：返回删除计划或拒绝码；
-    /// 任一闸失败都绝不注入按键。检查顺序 = 方案 §6.2 编号顺序（记录→时间→应用→权限）。
+    /// L0 记录闸 + L1 目标校验（方案 §6.2/§6.3）：返回删除计划或拒绝码；
+    /// 任一闸失败都绝不注入按键。检查顺序 = 方案 §6.2 编号顺序（记录→应用→权限）。
+    /// 2026-12-10「删除不要时限」：scopeSeconds 不再参与（字段可验证即删，注入时长
+    /// 不构成拒绝理由）；不可验证时由默认关闭的盲删窗决定（读不到字段一律拒绝）。
     private func evaluateVoiceEditCommand(
-        _ command: VoiceEditCommand, settings: VoiceEditSettings
+        _ command: VoiceEditCommand, settings: VoiceEditSettings,
+        fieldState: FocusedFieldState?
     ) -> VoiceEditPlanResult {
         guard let record = lastInjection, !record.remainingText.isEmpty else {
             return .failure(.noInjection)
         }
         let elapsed = Date().timeIntervalSince(record.injectedAt)
-        guard elapsed <= TimeInterval(settings.scopeSeconds) else { return .failure(.scopeExpired) }
-        guard let recordedApp = record.appID, frontmostAppBundleID?() == recordedApp else {
+        let currentApp = frontmostAppBundleID?()
+        guard let recordedApp = record.appID, currentApp == recordedApp else {
+            // 拒绝时同时记「记录里的应用」与「当前前台应用」：只记当前值无法判断
+            // 是用户真的切了应用，还是注入时记错了目标（2026-12-10 排查实测教训）。
+            NSLog("voice_edit app_changed recorded=%@ current=%@",
+                  record.appID ?? "nil", currentApp ?? "nil")
             return .failure(.appChanged)
         }
         // 辅助功能权限与 CGEvent 注入同源：权限被收回后注入会被静默丢弃。
         guard isProcessTrusted?() ?? false else { return .failure(.accessibilityDenied) }
-        // L1：可验证→必须通过；不可验证→由 verify_mode + unverified 窗口决定（§6.5）。
-        let fieldState = readFocusedFieldStateForVoiceEdit()
+        // L1：可验证→必须通过；不可验证→由 verify_mode + 盲删窗（默认关）决定（§6.5）。
         return VoiceEditPlanner.plan(
             remainingText: record.remainingText,
             pressedEnter: record.pressedEnter,
@@ -3126,9 +3319,38 @@ public final class VoiceStickCoordinator {
             selectionLength: fieldState?.selectionLength,
             maxChars: settings.maxChars,
             verifyMode: settings.verifyMode,
-            unverifiedWindowOpen: elapsed <= TimeInterval(settings.unverifiedSeconds),
+            unverifiedWindowOpen: VoiceEditPlanner.unverifiedWindowOpen(
+                seconds: settings.unverifiedSeconds, elapsed: elapsed),
             fieldScopeEnabled: settings.fieldScope
         )
+    }
+
+    /// 命令轮统一收尾（方案 §8.1）：命令轮不新增状态；toast 必须在本调用之后，
+    /// 避免被 hideOverlay 吞掉。
+    private func finishVoiceEditCommandRound() {
+        finishRecognitionCycle()
+        statusController.hideOverlay()
+        statusController.setStatus("Ready")
+        sendUIStateForActiveDevice("ready")
+        mainInputState = .ready
+    }
+
+    /// 选区删除收尾：退格已发出 → 决定注入记录去留（记录文本仍在框内 → 保留，后续
+    ///「删除最后 N 字」照常可用；否则作废——动过任意选区后旧锚点不再可信，宁可诚实
+    /// 提示「没有可删除的语音输入」也绝不拿失效锚点盲删）→ toast。
+    private func finalizeVoiceEditSelectionDelete(generation: Int) {
+        if generation == voiceEditGeneration, let record = lastInjection {
+            let state = readFocusedFieldStateForVoiceEdit()
+            let stillPresent = state?.text.contains(record.remainingText) ?? false
+            if !stillPresent {
+                lastInjection = nil
+                voiceEditGeneration += 1
+                NSLog("voice_edit selection: injection record invalidated")
+            }
+        }
+        statusController.showTimedMessage(
+            voiceEditText("voiceEditDeletedSelection"), duration: 2.0,
+            deviceID: activeDeviceID)
     }
 
     // ---- 批次 1 交付 D：可观测性（fail_stage 日志）+ Electron AX 三级回退 ----
@@ -4462,6 +4684,7 @@ public final class VoiceStickCoordinator {
         pendingPasteState = .idle
         mainInputState = .ready
         debugAudioRecorder.discard()
+        rawDebugAudioRecorder.discard()
         finishRecognitionCycle()
         statusController.hideOverlay()
         subtitleController.hideAll()
@@ -4648,11 +4871,6 @@ public final class VoiceStickCoordinator {
 
     private func deviceID(for peripheralID: UUID) -> String? {
         ble.deviceID(for: peripheralID)
-    }
-
-    /// 调试录音文件名前缀（RC- / VS-，按设备类）。
-    private func deviceNamePrefix(for peripheralID: UUID) -> String {
-        ble.deviceClass(for: peripheralID) == .xiaomiRemote2Pro ? "RC-" : "VS-"
     }
 
     // MARK: - 全局热键（对齐 Windows HandleGlobalHotkeyPressed/Released）

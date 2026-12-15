@@ -719,6 +719,41 @@ private func testControlCommandSliceInput() {
     checkEqual(session.state, .ready, "ControlCommandSlice.ready")
 }
 
+/// 笔端（E1）Mark/Stop 键（0x0E <key> <pressed>）→ gateway_key 事件（Mark→ok、
+/// Stop→back）；与 ATVV 会话状态无关，未知键/短包忽略。
+private func testPenKeyRelay() {
+    guard let session = makeSession("PenKey") else { return }
+    _ = session.start(nowMs: 0) // capsRequested：Mark/Stop 不依赖握手完成
+
+    var actions = session.handleControlCommand(Data([0x0E, 0x01, 0x01]), nowMs: 5)
+    guard let markDown = findEvent(actions, "gateway_key") else {
+        check(false, "PenKey.markDownGatewayKey"); return
+    }
+    checkEqual(markDown.gatewayKey, "ok", "PenKey.markDownKey")
+    check(markDown.gatewayPressed == true, "PenKey.markDownPressed")
+
+    actions = session.handleControlCommand(Data([0x0E, 0x01, 0x00]), nowMs: 60)
+    guard let markUp = findEvent(actions, "gateway_key") else {
+        check(false, "PenKey.markUpGatewayKey"); return
+    }
+    checkEqual(markUp.gatewayKey, "ok", "PenKey.markUpKey")
+    check(markUp.gatewayPressed == false, "PenKey.markUpPressed")
+
+    actions = session.handleControlCommand(Data([0x0E, 0x02, 0x01]), nowMs: 100)
+    guard let stopDown = findEvent(actions, "gateway_key") else {
+        check(false, "PenKey.stopDownGatewayKey"); return
+    }
+    checkEqual(stopDown.gatewayKey, "back", "PenKey.stopDownKey")
+    check(stopDown.gatewayPressed == true, "PenKey.stopDownPressed")
+
+    checkNil(findEvent(session.handleControlCommand(Data([0x0E, 0x7F, 0x01]), nowMs: 120),
+                       "gateway_key"), "PenKey.unknownKeyIgnored")
+    checkNil(findEvent(session.handleControlCommand(Data([0x0E, 0x01]), nowMs: 121),
+                       "gateway_key"), "PenKey.shortFrameIgnored")
+    // 键帧不扰动语音握手状态（仍停在 capsRequested）。
+    checkEqual(session.state, .capsRequested, "PenKey.stateUnaffected")
+}
+
 func runAtvvSessionTests() {
     testCapsTimeout()
     testFullLifecycle()
@@ -740,4 +775,5 @@ func runAtvvSessionTests() {
     testEncoderResetPerSession()
     testEncoderResetPerSessionClickToTalk()
     testControlCommandSliceInput()
+    testPenKeyRelay()
 }

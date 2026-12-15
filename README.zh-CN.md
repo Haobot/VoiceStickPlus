@@ -39,7 +39,7 @@ ASR 路径不把 Opus 解码回 PCM；ASR 与调试音频缓存都使用同一�
 ## 目录结构
 
 - `firmware/`：ESP-IDF C 固件，目标板 M5Stack StickS3 / ESP32-S3。
-- `desktop/macos/`：SwiftPM/AppKit 菜单栏应用，macOS 12+。
+- `desktop/macos/`：SwiftPM/AppKit 菜单栏应用，macOS 14+。
 - `desktop/windows/`：C++20 / Win32 / C++/WinRT 托盘应用，Windows 10 1903+。
 - `desktop/linux/`：Linux 桌面端占位目录。
 - `website/`：Vue 3 + Vite 站点，含 Web Serial 固件烧录工具、中英文落地页和 appcast 发布页。
@@ -106,7 +106,7 @@ idf.py -p /dev/cu.usbmodemXXXX flash monitor
 
 Windows 上可用 `python scripts/idf_cli.py -cus -p COM17` 一体化完成编译+烧录+监控。仍使用旧单应用分区表的设备首次升级需先 `erase-flash`。当前分区表为两个 3 MB OTA app slot 加约 1984 KB `storage` 分区。
 
-### macOS 桌面端（SwiftPM，macOS 12+）
+### macOS 桌面端（SwiftPM，macOS 14+）
 
 ```sh
 cd desktop/macos

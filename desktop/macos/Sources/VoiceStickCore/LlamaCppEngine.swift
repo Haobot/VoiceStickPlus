@@ -8,7 +8,7 @@ import Foundation
 /// UTF-8 边界流式回调。跨轮会话（ChatSessionTurn）为 Windows cross_turn 专属特性，
 /// 本里程碑不移植。
 ///
-/// **运行时绑定（与 SherpaSenseVoiceEngine 同模式）**：C 结构体类型经
+/// **运行时绑定（与 SherpaOfflineAsrEngine 同模式）**：C 结构体类型经
 /// `Sources/CLlamaCpp`（header-only，入库）编译期可见；函数符号运行时 dlopen
 /// `libvoicestick-llama.dylib`（由 scripts/fetch-llama-cpp.sh 把 llama+ggml 静态库
 /// 合成单 dylib 安装），仓库无 dylib 也能构建、无 dylib 时如实报错不崩。

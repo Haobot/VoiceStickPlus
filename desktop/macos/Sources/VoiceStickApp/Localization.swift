@@ -54,18 +54,21 @@ enum L10nKey: String, CaseIterable {
     case settingsSectionSystem, settingsLaunchAtLogin, settingsShowImuDebug
     case settingsSectionAudioFiles, settingsDebugAudio, settingsDebugDir, settingsChooseDir
     case settingsOpenConfigFolder
-    case settingsAudioDebug, settingsAudioDebugFailedTitle, settingsAudioDebugNotFound
+    case settingsAudioDebug, settingsAudioDebugFailedTitle, settingsAudioDebugNotFound, settingsAudioDebugPortBusy
     case settingsApplyingTrial, settingsTrialApplied, settingsTrialPageOpened
     case settingsTrialOpenFailedTitle, settingsTrialFailedTitle
     case settingsSaved, settingsSaveFailedTitle
     // 本地语音识别（provider 下拉本地虚项 + 条件行，对齐 Windows D1/D2）
     case settingsProviderLocal
+    case settingsLocalModel
+    case settingsLocalModelSenseVoice, settingsLocalModelCohere, settingsLocalModelCohereMLX
     case settingsLocalModelsDir, settingsLocalModelsDirHint
     case settingsLocalStatusReady, settingsLocalStatusMissingModel, settingsLocalStatusMissingRuntime
     case settingsDownloadModels
     // 模型下载窗口（对齐 Windows ModelDownloadDialog 文案）
     case modelDownloadTitle, modelDownloadIntro
-    case modelDownloadEntryAsr, modelDownloadEntryRuntime, modelDownloadEntryLlm
+    case modelDownloadEntryAsr, modelDownloadEntryAsrCohere
+    case modelDownloadEntryRuntime, modelDownloadEntryLlm
     case modelDownloadSpaceNeeded, modelDownloadStart, modelDownloadPreparing, modelDownloadDone
     // 本地文本精修 + 语音编辑目标词对齐（Phase C）
     case settingsLocalRefine, settingsLocalRefineReady, settingsLocalRefineMissing, settingsLocalRefineNoRuntime
@@ -144,6 +147,10 @@ enum L10nKey: String, CaseIterable {
     case voiceEditDeletedAll, voiceEditUnverifiedSuffix
     case voiceEditNoInjection, voiceEditScopeExpired, voiceEditAppChanged, voiceEditFieldMismatch
     case voiceEditCaretNotEnd, voiceEditSelectionPresent, voiceEditVerifyUnavailable
+    // 选区删除（2026-12-10「鼠标选中的内容可以删除」）。
+    case voiceEditDeletedSelection
+    // WIN命令（2026-12-10 F13：语音「复制/粘贴/剪切」→ Cmd+C/V/X）。
+    case voiceWinCommandCopy, voiceWinCommandPaste, voiceWinCommandCut
     case voiceEditForegroundElevated, voiceEditAccessibilityDenied, voiceEditInjectFailed
     case voiceTargetedDeleted, voiceTargetedReplaced
     case voiceTargetedNotFound, voiceTargetedAmbiguous, voiceTargetedInvalid
@@ -318,10 +325,14 @@ enum Localization {
         .settingsHotwords: "Hotwords",
         .settingsHotwordsHint: "Separate hotwords with commas or new lines.",
         .settingsProviderLocal: "Local ASR (offline, no cloud key)",
+        .settingsLocalModel: "Recognition Model",
+        .settingsLocalModelSenseVoice: "SenseVoice (auto multi-language)",
+        .settingsLocalModelCohere: "Cohere Transcribe 2.0 Nano (auto multi-language)",
+        .settingsLocalModelCohereMLX: "Cohere Transcribe 2.0 Nano (MLX / Apple GPU)",
         .settingsLocalModelsDir: "Models Directory",
         .settingsLocalModelsDirHint: "Leave empty to use the default location under ~/Library/Application Support/VoiceStick/models.",
-        .settingsLocalStatusReady: "✓ Models ready (SenseVoice found)",
-        .settingsLocalStatusMissingModel: "✗ Model files not found (need model.int8.onnx + tokens.txt)",
+        .settingsLocalStatusReady: "✓ Models ready",
+        .settingsLocalStatusMissingModel: "✗ Model files not found (see the reset location or download models)",
         .settingsLocalStatusMissingRuntime: "△ Models ready, but the ASR runtime is missing — click Download Models…",
         .settingsDownloadModels: "Download Models…",
         .settingsLocalRefine: "Local text refinement (editform, offline)",
@@ -334,6 +345,7 @@ enum Localization {
         .modelDownloadTitle: "Download Local Models",
         .modelDownloadIntro: "Downloads local models into your user library:",
         .modelDownloadEntryAsr: "Speech recognition model (required, ~240 MB)",
+        .modelDownloadEntryAsrCohere: "Speech recognition model (required, ~660 MB)",
         .modelDownloadEntryRuntime: "Recognition runtime (required, ~30 MB)",
         .modelDownloadEntryLlm: "Local LLM model (%@, optional)",
         .modelDownloadSpaceNeeded: "Disk space needed: ~%@",
@@ -363,6 +375,7 @@ enum Localization {
         .settingsAudioDebug: "Audio Debug",
         .settingsAudioDebugFailedTitle: "Could Not Start Audio Debug",
         .settingsAudioDebugNotFound: "Make sure Python is installed and scripts/e2e_test/spectrogram_server.py exists in the repository.",
+        .settingsAudioDebugPortBusy: "No free local port in 8765-8789; another program is using them all.",
         .settingsApplyingTrial: "Applying trial API key...",
         .settingsTrialApplied: "Trial API key applied.",
         .settingsTrialPageOpened: "Opened trial application page.",
@@ -524,11 +537,15 @@ enum Localization {
         .voiceEditUnverifiedSuffix: " (cursor unverified)",
         .voiceEditNoInjection: "No voice input to delete",
         .voiceEditScopeExpired: "The last dictation expired; nothing deleted",
-        .voiceEditAppChanged: "The app changed; nothing deleted",
+        .voiceEditAppChanged: "App changed; nothing deleted. Select typed text first.",
         .voiceEditFieldMismatch: "The last dictation was changed; nothing deleted",
         .voiceEditCaretNotEnd: "Move the cursor back to the end first",
         .voiceEditSelectionPresent: "Clear the selection first",
         .voiceEditVerifyUnavailable: "Cannot verify the cursor position in this app; nothing deleted",
+        .voiceEditDeletedSelection: "Deleted the selected text",
+        .voiceWinCommandCopy: "Copy shortcut sent",
+        .voiceWinCommandPaste: "Paste shortcut sent",
+        .voiceWinCommandCut: "Cut shortcut sent",
         .voiceEditForegroundElevated: "Cannot delete in an elevated window",
         .voiceEditAccessibilityDenied: "Accessibility permission is not granted",
         .voiceEditInjectFailed: "Deletion may not have been applied; check the text field",
@@ -654,10 +671,14 @@ enum Localization {
         .settingsHotwords: "热词",
         .settingsHotwordsHint: "使用逗号或换行分隔热词。",
         .settingsProviderLocal: "本地语音识别（离线，无需云端密钥）",
+        .settingsLocalModel: "识别模型",
+        .settingsLocalModelSenseVoice: "SenseVoice（多语种自动）",
+        .settingsLocalModelCohere: "Cohere Transcribe 2.0 Nano（多语种自动）",
+        .settingsLocalModelCohereMLX: "Cohere Transcribe 2.0 Nano（MLX / Apple 显卡）",
         .settingsLocalModelsDir: "模型目录",
-        .settingsLocalModelsDirHint: "留空使用默认位置（~/Library/Application Support/VoiceStick/models/sense-voice-int8-2024-07-17）。",
-        .settingsLocalStatusReady: "✓ 模型就绪（已找到 SenseVoice）",
-        .settingsLocalStatusMissingModel: "✗ 未找到模型文件（需 model.int8.onnx 与 tokens.txt）",
+        .settingsLocalModelsDirHint: "留空使用默认位置（~/Library/Application Support/VoiceStick/models/<所选模型的安装目录>）。",
+        .settingsLocalStatusReady: "✓ 模型就绪",
+        .settingsLocalStatusMissingModel: "✗ 未找到模型文件（检查模型目录或点「下载模型…」）",
         .settingsLocalStatusMissingRuntime: "△ 模型就绪，识别运行时缺失——点「下载模型…」安装",
         .settingsDownloadModels: "下载模型…",
         .settingsLocalRefine: "本地文本精修（editform，离线）",
@@ -670,6 +691,7 @@ enum Localization {
         .modelDownloadTitle: "下载本地模型",
         .modelDownloadIntro: "将本地模型下载到用户目录：",
         .modelDownloadEntryAsr: "语音识别模型（必选，约 240 MB）",
+        .modelDownloadEntryAsrCohere: "语音识别模型（必选，约 660 MB）",
         .modelDownloadEntryRuntime: "识别运行时（必选，约 30 MB）",
         .modelDownloadEntryLlm: "本地大模型（%@，可选）",
         .modelDownloadSpaceNeeded: "需要磁盘空间：约 %@",
@@ -699,6 +721,7 @@ enum Localization {
         .settingsAudioDebug: "启动音频调试",
         .settingsAudioDebugFailedTitle: "无法启动音频调试",
         .settingsAudioDebugNotFound: "请确认已安装 Python，且仓库中存在 scripts/e2e_test/spectrogram_server.py。",
+        .settingsAudioDebugPortBusy: "本机 8765-8789 端口都被其他程序占用，无法启动调试服务。",
         .settingsApplyingTrial: "正在申请试用 API Key...",
         .settingsTrialApplied: "试用 API Key 已应用。",
         .settingsTrialPageOpened: "已打开试用申请页面。",
@@ -860,11 +883,15 @@ enum Localization {
         .voiceEditUnverifiedSuffix: "（未校验光标）",
         .voiceEditNoInjection: "没有可删除的语音输入",
         .voiceEditScopeExpired: "最近一次语音输入已过期，未删除",
-        .voiceEditAppChanged: "已切换应用，未删除",
+        .voiceEditAppChanged: "已切换应用，未删除；删除手打内容请先选中",
         .voiceEditFieldMismatch: "刚才的输入已被修改，未删除",
         .voiceEditCaretNotEnd: "请先将光标移回末尾",
         .voiceEditSelectionPresent: "请先取消选中",
         .voiceEditVerifyUnavailable: "当前应用无法确认光标位置，未删除",
+        .voiceEditDeletedSelection: "已删除选中的内容",
+        .voiceWinCommandCopy: "已发送复制",
+        .voiceWinCommandPaste: "已发送粘贴",
+        .voiceWinCommandCut: "已发送剪切",
         .voiceEditForegroundElevated: "目标窗口权限较高，无法删除",
         .voiceEditAccessibilityDenied: "辅助功能权限未授予",
         .voiceEditInjectFailed: "删除可能未生效，请检查输入框",

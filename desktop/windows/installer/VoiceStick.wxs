@@ -144,6 +144,12 @@
         <Component Id="ConfigTemplate" Guid="*" Bitness="always64">
           <File Id="ConfigTemplateFile" Source="$(var.BuildDir)\config.template.toml" KeyPath="yes" />
         </Component>
+        <!-- 「打开频谱查看器」所用的频谱回放页（脚本本体在仓库 scripts/e2e_test/，
+             CMake POST_BUILD 拷到构建目录）：装到 exe 同级，OpenSpectrogramViewer
+             的第一探测点命中（此前只在仓库树内能解析，装包后按钮必报找不到脚本）。 -->
+        <Component Id="SpectrogramServerPy" Guid="*" Bitness="always64">
+          <File Id="SpectrogramServerPyFile" Source="$(var.BuildDir)\spectrogram_server.py" KeyPath="yes" />
+        </Component>
         <!-- VoiceStickFlash：COM 口固件烧录小工具（BLE OTA 兜底链路） -->
         <Component Id="VoiceStickFlashExe" Guid="*" Bitness="always64">
           <File Id="VoiceStickFlashExeFile" Source="$(var.BuildDir)\VoiceStickFlash.exe" KeyPath="yes" />
@@ -202,6 +208,7 @@
       <ComponentRef Id="SherpaOnnxCApiDll" />
       <ComponentRef Id="OnnxRuntimeDll" />
       <ComponentRef Id="ConfigTemplate" />
+      <ComponentRef Id="SpectrogramServerPy" />
       <ComponentRef Id="VoiceStickFlashExe" />
       <ComponentRef Id="HidTapDll" />
       <ComponentRef Id="TapInjectExe" />

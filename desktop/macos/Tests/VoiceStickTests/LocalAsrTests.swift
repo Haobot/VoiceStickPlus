@@ -109,7 +109,7 @@ func runLocalAsrTests() {
     // ============================================================
     // ③ LocalAsrClient 状态机（假引擎）
     // ============================================================
-    final class FakeEngine: SenseVoiceEngine, @unchecked Sendable {
+    final class FakeEngine: OfflineAsrEngine, @unchecked Sendable {
         var calls = 0
         var text = "测试文本"
         let lock = NSLock()
@@ -246,6 +246,42 @@ func runLocalAsrTests() {
               "LAsr: 错误文案含「本地识别失败」")
     }
 
+    // P1c 节流/推理解耦（2026-12-10）：推理耗时 > 节流周期时，下一轮应立即追赶，
+    // 使相邻解码起点间隔 ≈ max(interval, infer)，而非「infer + interval」（后者
+    // 会把长句 gap 二次放大）。用慢引擎（200ms）+ interval(200ms) 断言未叠加整周期。
+    final class TimedSlowEngine: OfflineAsrEngine, @unchecked Sendable {
+        private var starts: [Date] = []
+        private let lock = NSLock()
+        func decode(_ samples: [Int16]) -> String {
+            lock.lock(); starts.append(Date()); lock.unlock()
+            Thread.sleep(forTimeInterval: 0.2)   // 模拟 200ms 全量重解码
+            return "文本"
+        }
+        func startTimes() -> [Date] { lock.lock(); defer { lock.unlock() }; return starts }
+    }
+    do {
+        let engine = TimedSlowEngine()
+        let client = LocalAsrClient(modelsDir: "/unused", numThreads: 2,
+                                    partialIntervalMs: 200, engineOverride: engine)
+        _ = client.start(options: ASRSessionOptions())
+        let (chunks, _) = try makeOggChunks(frames: 30)
+        // 持续喂新音频（每 30ms 一页），使推理阻塞期间 buffer 仍增长 → hasNew 恒真。
+        for c in chunks.dropLast() {
+            client.sendOggOpusChunk(c, isLast: false)
+            Thread.sleep(forTimeInterval: 0.03)
+        }
+        client.cancel()
+        let starts = engine.startTimes()
+        check(starts.count >= 3, "LAsr: P1c 慢推理下持续解码（calls=\(starts.count)）")
+        if starts.count >= 2 {
+            let deltaMs = starts[1].timeIntervalSince(starts[0]) * 1000
+            check(deltaMs < 380,
+                  "LAsr: P1c 相邻解码间隔 \(Int(deltaMs))ms < infer+interval(400ms)")
+        }
+    } catch {
+        check(false, "LAsr: P1c 慢推理流构造失败 \(error)")
+    }
+
     // ============================================================
     // ④ 配置解析与目录解析
     // ============================================================
@@ -261,6 +297,7 @@ func runLocalAsrTests() {
         let config = AppConfig.parse(text: toml)
         check(config.localAsr.enabled, "LAsr: [local_asr] enabled 解析")
         check(config.localAsr.modelsDir == "/opt/vs-models", "LAsr: models_dir 解析")
+        check(config.localAsr.partialIntervalMs == 300, "LAsr: partial_interval_ms 默认 300")
         // 默认（无表）：enabled=false。
         check(!AppConfig.defaults.localAsr.enabled, "LAsr: 默认关闭")
 
@@ -292,6 +329,8 @@ func runLocalAsrTests() {
         check(saved.contains("[local_asr]"), "LAsr: 序列化含 [local_asr] 段")
         check(saved.contains("models_dir = \"/opt/vs-models\""),
               "LAsr: 序列化保留自定义 models_dir")
+        check(saved.contains("partial_interval_ms = 300"),
+              "LAsr: 序列化含 partial_interval_ms")
     }
 
     // ============================================================
@@ -307,7 +346,17 @@ func runLocalAsrTests() {
         try Data([0x01]).write(to: dir.appendingPathComponent("model.int8.onnx"))
         try Data("x".utf8).write(to: dir.appendingPathComponent("tokens.txt"))
         check(LocalAsrClient.validateModelsDir(dir.path) == nil,
-              "LAsr: 两文件齐备校验通过")
+              "LAsr: SenseVoice 两文件齐备校验通过")
+        // Cohere 目录布局校验：缺 encoder 时（仅 model.int8.onnx+tokens.txt）失败，
+        // 补齐 nano 五文件后通过。
+        check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribe) != nil,
+              "LAsr: Cohere 缺文件校验失败")
+        try Data([0x01]).write(to: dir.appendingPathComponent("encoder.onnx"))
+        try Data([0x02]).write(to: dir.appendingPathComponent("encoder.onnx.data"))
+        try Data([0x03]).write(to: dir.appendingPathComponent("decoder.onnx"))
+        try Data([0x04]).write(to: dir.appendingPathComponent("decoder.onnx.data"))
+        check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribe) == nil,
+              "LAsr: Cohere 五文件齐备校验通过")
     } catch {
         check(false, "LAsr: 校验测试 IO 失败 \(error)")
     }
@@ -326,15 +375,15 @@ func runLocalAsrTests() {
             .appendingPathComponent("scripts/e2e_test/corpus/short_01.pcm")
         let modelsDir = AppConfig.configDirectory
             .appendingPathComponent("models/sense-voice-int8-2024-07-17").path
-        let dylibReady = SherpaSenseVoiceEngine.librarySearchPaths()
+        let dylibReady = SherpaOfflineAsrEngine.librarySearchPaths()
             .contains { FileManager.default.fileExists(atPath: $0) }
         guard dylibReady,
-              LocalAsrClient.validateModelsDir(modelsDir) == nil,
+              LocalAsrClient.validateModelsDir(modelsDir, model: .senseVoice) == nil,
               let pcmBytes = try? Data(contentsOf: corpusPCM), !pcmBytes.isEmpty else {
             print("SKIP LAsr: 真实模型冒烟（模型/dylib/语料未就位；scripts/setup-mac-local-asr.sh 可安装）")
             return
         }
-        let engine = try SherpaSenseVoiceEngine(modelsDir: modelsDir)
+        let engine = try SherpaOfflineAsrEngine(model: .senseVoice, modelsDir: modelsDir)
         let samples = pcmBytes.withUnsafeBytes { raw in
             raw.bindMemory(to: Int16.self).map { $0 }
         }
@@ -352,7 +401,7 @@ func runLocalAsrTests() {
             check(false, "LAsr: 语料 ogg 缺失")
             return
         }
-        let client = LocalAsrClient(modelsDir: modelsDir)
+        let client = LocalAsrClient(model: .senseVoice, modelsDir: modelsDir)
         var finalText: String?
         var clientError: String?
         client.onFinal = { finalText = $0 }
