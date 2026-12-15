@@ -46,6 +46,8 @@ enum L10nKey: String, CaseIterable {
     case settingsSectionGeneral, settingsDeveloperMode
     case settingsSectionAsr, settingsProvider, settingsApiKey, settingsApplyTrial
     case settingsResourceId, settingsHotwords, settingsHotwordsHint
+    // 腾讯引擎模型下拉（provider=腾讯云 且开发者模式）
+    case settingsTencentEngine, settingsTencentEngineHint, settingsTencentEngineUnset
     case hotwordCandidateNotifyBodySuffix
     case settingsSectionHotwordCandidates, settingsHotwordCandidateAdd, settingsHotwordCandidateDismiss, settingsHotwordCandidatesHint
     case settingsSectionRefine, settingsLlmBaseUrl, settingsLlmModel
@@ -322,6 +324,9 @@ enum Localization {
         .settingsApiKey: "API Key",
         .settingsApplyTrial: "Apply Trial",
         .settingsResourceId: "Resource ID",
+        .settingsTencentEngine: "Tencent Engine Model",
+        .settingsTencentEngineHint: "Hy-ASR (large-model) is more accurate but uploads raw PCM (about 8× the traffic of Opus) and falls back to 16k_zh automatically if the server rejects it. Set other engine names via tencent_engine_model_type in config.toml.",
+        .settingsTencentEngineUnset: "(not set)",
         .settingsHotwords: "Hotwords",
         .settingsHotwordsHint: "Separate hotwords with commas or new lines.",
         .settingsProviderLocal: "Local ASR (offline, no cloud key)",
@@ -668,6 +673,9 @@ enum Localization {
         .settingsApiKey: "API Key",
         .settingsApplyTrial: "申请试用",
         .settingsResourceId: "资源 ID",
+        .settingsTencentEngine: "腾讯引擎模型",
+        .settingsTencentEngineHint: "Hy-ASR（大模型）识别更准，但上行裸 PCM（流量约为 Opus 的 8 倍），被服务端拒绝时自动回退 16k_zh。其他引擎名请在 config.toml 的 tencent_engine_model_type 里改。",
+        .settingsTencentEngineUnset: "（未设置）",
         .settingsHotwords: "热词",
         .settingsHotwordsHint: "使用逗号或换行分隔热词。",
         .settingsProviderLocal: "本地语音识别（离线，无需云端密钥）",

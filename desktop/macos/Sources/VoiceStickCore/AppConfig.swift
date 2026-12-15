@@ -241,7 +241,9 @@ public struct AppConfig {
             tencentSecretID: trimmed(file.tencent_secret_id, default: defaults.tencentSecretID),
             tencentSecretKey: trimmed(file.tencent_secret_key, default: defaults.tencentSecretKey),
             tencentAppid: trimmed(file.tencent_appid, default: defaults.tencentAppid),
-            tencentEngineModelType: file.tencent_engine_model_type ?? defaults.tencentEngineModelType,
+            // 引擎名归一化（Hy-ASR 别名收敛；见 TencentAsrEngine.normalize）。
+            tencentEngineModelType: TencentAsrEngine.normalize(
+                file.tencent_engine_model_type ?? defaults.tencentEngineModelType),
             tencentHotwordID: trimmed(file.tencent_hotword_id, default: defaults.tencentHotwordID),
             llmBaseURL: file.llm_base_url ?? defaults.llmBaseURL,
             llmAPIKey: file.llm_api_key ?? defaults.llmAPIKey,
@@ -472,7 +474,8 @@ public struct AppConfig {
             tencentSecretID: trimmed(values["tencent_secret_id"], default: defaults.tencentSecretID),
             tencentSecretKey: trimmed(values["tencent_secret_key"], default: defaults.tencentSecretKey),
             tencentAppid: trimmed(values["tencent_appid"], default: defaults.tencentAppid),
-            tencentEngineModelType: values["tencent_engine_model_type"] ?? defaults.tencentEngineModelType,
+            tencentEngineModelType: TencentAsrEngine.normalize(
+                values["tencent_engine_model_type"] ?? defaults.tencentEngineModelType),
             tencentHotwordID: trimmed(values["tencent_hotword_id"], default: defaults.tencentHotwordID),
             llmBaseURL: values["llm_base_url"] ?? defaults.llmBaseURL,
             llmAPIKey: values["llm_api_key"] ?? defaults.llmAPIKey,

@@ -184,6 +184,9 @@ add_library(voicestick_core STATIC
     src/voice_edit_anchor.cc
     src/app_config.cc
     src/asr_protocol.cc
+    # 腾讯实时 ASR 引擎能力表（纯逻辑，零 Win32）与 PCM 上行的能量门控
+    src/tencent_asr_engine.cc
+    src/speech_energy_gate.cc
     src/audio_opus_decoder.cc
     src/audio_opus_encoder.cc
     src/audio_enhancer.cc

@@ -206,5 +206,5 @@ MiniEncoderC 编码器配置为**全局默认 + 按设备覆盖**，结构镜像
 - `global_hotkey_enabled`（默认 `true`）/ `global_hotkey`（默认 `Alt+X`）：全局热键开关与组合键（托盘菜单「热键」子菜单可设）。
 - `developer_mode`（默认 `false`）：开发者模式（解锁高级/诊断入口）。
 - `selection_hotword_enabled`（Windows，`hotword_process_enabled` 同族）：划词加词时 LLM 提炼热词的启用开关（与 `hotword_process_enabled` 配合，见上文热词处理节）。
-- `tencent_engine_model_type` / `tencent_hotword_id`：腾讯云 ASR 请求参数——引擎模型类型与热词表 ID（`tencent` 提供商在场时随识别请求携带）。
+- `tencent_engine_model_type` / `tencent_hotword_id`：腾讯云 ASR 请求参数——引擎模型类型与热词表 ID（`tencent` 提供商在场时随识别请求携带）。`tencent_engine_model_type` 默认 `"16k_zh"`（键缺失即默认），引擎名同时决定上行格式：`16k_zh` / `16k_zh_en`（普方英）/ `8k_zh` / `16k_multi_lang` 直传 Opus；`"Hy-ASR"`（混元大模型实时识别，**实验性可选引擎**，需在腾讯云控制台开通）只收裸 PCM——桌面端本地解码后上行，流量约为 Opus 的 8 倍。Hy-ASR 的保护逻辑由桌面端自动完成：握手确认之前被服务端拒绝 → 本会话回退 `16k_zh` 并进入 10 分钟冷却（期间新会话直接用 `16k_zh`，界面提示至多 10 分钟一次），连接失败仅本会话回退；整段还没听到人声时不下发中间结果（压静音幻听）；单连接满 270s 在句间停顿滚动换连接，290s 强制滚动。引擎名加载时归一化：去前后空格，大小写变体与旧预览名 `Hy-ASR-3.0-preview` 收敛为 `Hy-ASR`，其余引擎名原样透传（未知名字由服务端报错）。macOS 开启 `developer_mode` 后在设置页选择腾讯时出现引擎下拉；Windows 只能改本文件。协议、滚动切分点与排障日志见 `Doc/Ref/tencent-asr.md`。
 - `output_target` / `text_transform`：Windows 兼容平表别名（与 `[output].target` / `[output].transform` 等义；新配置一律用 `[output]` 正典形态，见上文输出节）。

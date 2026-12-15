@@ -1,6 +1,16 @@
-// N8 cut11: tencent ASR batch extracted from core_tests.cc (17 tests).
+// N8 cut11: tencent ASR batch extracted from core_tests.cc (17 tests, plus the
+// Hy-ASR engine/gate/slicer tests appended at the end of this file).
 // Pre-checks: col0 non-test heads = 0, cross-span refs = 0.
 #include "test_support.h"
+
+#include "speech_energy_gate.h"
+#include "tencent_asr_engine.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
 
 void TestTencentProviderSelection() {
     assert(AsrProviderFromName("voicestick_cloud") == AsrProvider::kVoiceStickCloud);
@@ -508,6 +518,398 @@ void TestTencentShutdownForcesHandleCloseNotWebSocketClose() {
 // 方向 3：UpdateConfig 替换云端客户端时，旧客户端析构（可能 join 卡死的
 // WebSocket worker）必须移出调用线程——曾在 UI 线程同步析构致使其停摆。
 
+// ---- Hy-ASR（可选引擎，默认仍 16k_zh）。与 macOS TencentAsrEngineTests /
+// SpeechEnergyGateTests 同向量。----
+
+namespace {
+
+std::vector<std::int16_t> GateConstant(std::int16_t value, int frames) {
+    return std::vector<std::int16_t>(
+        static_cast<std::size_t>(frames) * SpeechEnergyGate::kFrameSamples, value);
+}
+
+// 100Hz 正弦：每 20ms 帧恰好 2 个整周期，逐帧 RMS 与解析值一致（正弦 rms = 峰值/√2）。
+std::vector<std::int16_t> GateSine(double amplitude, int frames) {
+    constexpr double kPi = 3.14159265358979323846;
+    const std::size_t total = static_cast<std::size_t>(frames) * SpeechEnergyGate::kFrameSamples;
+    std::vector<std::int16_t> samples;
+    samples.reserve(total);
+    for (std::size_t n = 0; n < total; ++n) {
+        samples.push_back(static_cast<std::int16_t>(
+            std::lround(amplitude * std::sin(2.0 * kPi * 100.0 * static_cast<double>(n) / 16000.0))));
+    }
+    return samples;
+}
+
+// 确定性伪噪声（LCG），取值均匀分布在 ±peak：rms ≈ peak/√3。
+std::vector<std::int16_t> GateNoise(int peak, int frames, std::uint64_t seed = 7) {
+    std::uint64_t state = seed;
+    const std::size_t total = static_cast<std::size_t>(frames) * SpeechEnergyGate::kFrameSamples;
+    std::vector<std::int16_t> samples;
+    samples.reserve(total);
+    for (std::size_t i = 0; i < total; ++i) {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        const std::int64_t value =
+            static_cast<std::int64_t>(state >> 33) % (2 * static_cast<std::int64_t>(peak) + 1) - peak;
+        samples.push_back(static_cast<std::int16_t>(value));
+    }
+    return samples;
+}
+
+bool Near(double actual, double expected, double tolerance = 0.05) {
+    return std::abs(actual - expected) <= tolerance;
+}
+
+// 最小 Ogg 页（CRC 置零，被测函数不校验）：一页放若干个 <255 字节的包。
+ByteVector MakeOggPage(const std::vector<ByteVector>& packets) {
+    ByteVector page = {'O', 'g', 'g', 'S', 0, 0};
+    page.insert(page.end(), 8, 0);  // granule
+    page.insert(page.end(), 4, 0);  // serial
+    page.insert(page.end(), 4, 0);  // sequence
+    page.insert(page.end(), 4, 0);  // crc
+    page.push_back(static_cast<std::uint8_t>(packets.size()));
+    for (const auto& packet : packets) {
+        assert(packet.size() < 255);
+        page.push_back(static_cast<std::uint8_t>(packet.size()));
+    }
+    for (const auto& packet : packets) page.insert(page.end(), packet.begin(), packet.end());
+    return page;
+}
+
+ByteVector Concat(const std::vector<ByteVector>& parts) {
+    ByteVector out;
+    for (const auto& part : parts) out.insert(out.end(), part.begin(), part.end());
+    return out;
+}
+
+}  // namespace
+
+void TestTencentEngineNormalization() {
+    // 只收敛 Hy-ASR 的别名（服务端拒收小写 hy-asr），其余引擎名原样透传（只裁空白）。
+    for (const char* raw : {"Hy-ASR", "hy-asr", "HY-ASR", " Hy-ASR\n", "Hy-ASR-3.0-preview"}) {
+        assert(NormalizeTencentAsrEngine(raw) == "Hy-ASR");
+    }
+    assert(NormalizeTencentAsrEngine("16k_zh") == "16k_zh");
+    assert(NormalizeTencentAsrEngine(" 16k_zh_en ") == "16k_zh_en");
+    assert(NormalizeTencentAsrEngine("16K_ZH") == "16K_ZH");
+    assert(NormalizeTencentAsrEngine("").empty());
+
+    // 能力：只有 Hy-ASR 只收 PCM，其余直传 Opus。
+    for (const char* engine : {"Hy-ASR", "hy-asr", "Hy-ASR-3.0-preview"}) {
+        assert(TencentAsrRequiresPcm(engine));
+        assert(TencentAsrVoiceFormat(engine) == "1");
+    }
+    for (const char* engine : {"16k_zh", "16k_zh_en", "", "16k_en"}) {
+        assert(!TencentAsrRequiresPcm(engine));
+        assert(TencentAsrVoiceFormat(engine) == "10");
+    }
+
+    // 引擎计划：只有 Hy-ASR 带回退，其余引擎不回退（现网行为不变）。
+    const auto hy_plan = TencentAsrEnginePlan("hy-asr");
+    assert(hy_plan.size() == 2 && hy_plan[0] == "Hy-ASR" && hy_plan[1] == "16k_zh");
+    const auto plain = TencentAsrEnginePlan("16k_zh_en");
+    assert(plain.size() == 1 && plain[0] == "16k_zh_en");
+
+    // 默认值不变。
+    assert(AppConfig::Defaults().tencent_engine_model_type == "16k_zh");
+}
+
+void TestTencentHySuppressionCooldown() {
+    ClearTencentHyAsrSuppression();
+    assert(!IsTencentHyAsrSuppressed());
+    assert(EffectiveTencentAsrEnginePlan("Hy-ASR").size() == 2);
+
+    const auto now = std::chrono::steady_clock::now();
+    SuppressTencentHyAsr(now, 600);
+    assert(IsTencentHyAsrSuppressed(now));
+    assert(IsTencentHyAsrSuppressed(now + std::chrono::seconds(599)));
+    assert(!IsTencentHyAsrSuppressed(now + std::chrono::seconds(600)));
+
+    // 冷却期内直接跳过 Hy-ASR；通用引擎不受影响。
+    const auto plan = EffectiveTencentAsrEnginePlan("Hy-ASR", now);
+    assert(plan.size() == 1 && plan[0] == "16k_zh");
+    const auto other = EffectiveTencentAsrEnginePlan("16k_zh_en", now);
+    assert(other.size() == 1 && other[0] == "16k_zh_en");
+
+    // 冷却过期后恢复。
+    const auto restored = EffectiveTencentAsrEnginePlan("Hy-ASR", now + std::chrono::seconds(601));
+    assert(restored.size() == 2 && restored[0] == "Hy-ASR");
+
+    ClearTencentHyAsrSuppression();
+    assert(!IsTencentHyAsrSuppressed());
+    assert(EffectiveTencentAsrEnginePlan("Hy-ASR").size() == 2);
+}
+
+void TestTencentRolloverLines() {
+    // Hy-ASR 单会话音频上限 300s：软线 270s 起等停顿滚动，硬线 290s 强制。
+    assert(kTencentHyMaxSessionAudioSeconds > 0 && kTencentHyMaxSessionAudioSeconds < 300);
+    assert(kTencentHyMaxSessionAudioSeconds < kTencentHyForcedRolloverSeconds);
+    assert(kTencentHyForcedRolloverSeconds < 300);
+    assert(!TencentAsrShouldRollOver(269.99, "Hy-ASR"));
+    assert(TencentAsrShouldRollOver(270.0, "Hy-ASR"));
+    assert(TencentAsrShouldRollOver(271.5, "hy-asr"));
+    assert(TencentAsrShouldRollOver(270.0, "Hy-ASR", 270.0));
+    assert(!TencentAsrMustRollOver(270.0, "Hy-ASR"));
+    assert(!TencentAsrMustRollOver(289.99, "Hy-ASR"));
+    assert(TencentAsrMustRollOver(290.0, "Hy-ASR"));
+    assert(TencentAsrMustRollOver(300.0, "hy-asr"));
+    // 通用引擎没有时长上限。
+    assert(!TencentAsrShouldRollOver(100000.0, "16k_zh"));
+    assert(!TencentAsrMustRollOver(100000.0, "16k_zh_en"));
+    assert(kTencentAsrHandshakeTimeoutMilliseconds > 0);
+    assert(kTencentAsrRolloverRetireGraceMilliseconds > 0);
+}
+
+void TestTencentPcmSlicer() {
+    // PCM 小端字节流。
+    assert(Pcm16LittleEndianBytes(std::span<const std::int16_t>()).empty());
+    const std::int16_t samples[] = {0, -1, 32767, -32768, 258, -258};
+    const ByteVector expected = {0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x7F, 0x00, 0x80,
+                                 0x02, 0x01, 0xFE, 0xFE};
+    assert(Pcm16LittleEndianBytes(samples) == expected);
+    assert(kTencentAsrPcmSliceBytes == 1280);  // 40ms @ 16k 单声道 16bit
+
+    // 切片器：40ms 一片，零头留给 Flush。
+    TencentPcmSlicer slicer;
+    assert(slicer.slice_bytes() == 1280);
+    const auto loud = GateConstant(16384, 10);   // 200ms，取前 320 个采样当 20ms
+    const std::int16_t* loud_data = loud.data();
+    assert(slicer.Push(std::span<const std::int16_t>(loud_data, 320)).empty());   // 20ms 不出片
+    auto slices = slicer.Push(std::span<const std::int16_t>(loud_data, 320));     // 凑满 40ms
+    assert(slices.size() == 1 && slices[0].size() == 1280);
+    slices = slicer.Push(std::span<const std::int16_t>(loud_data, 640));          // 一帧 40ms
+    assert(slices.size() == 1 && slices[0].size() == 1280);
+
+    std::vector<std::int16_t> mixed(960);   // 60ms
+    for (std::size_t i = 0; i < mixed.size(); ++i) {
+        mixed[i] = static_cast<std::int16_t>(static_cast<int>(i) * 7 - 3000);
+    }
+    slices = slicer.Push(mixed);
+    assert(slices.size() == 1 && slices[0].size() == 1280);   // 60ms 只出一片整片
+    const ByteVector tail = slicer.Flush();
+    assert(tail.size() == 640);                               // 零头 20ms
+    ByteVector rejoined = Concat({{slices[0], tail}});
+    assert(rejoined == Pcm16LittleEndianBytes(mixed));        // 整片 + 零头拼回原字节流
+    assert(slicer.Flush().empty());                           // 零头只出一次
+    assert(slicer.Push(std::span<const std::int16_t>(loud_data, 320)).empty());   // Flush 后继续累积
+    assert(slicer.Push(std::span<const std::int16_t>()).empty());
+
+    assert(TencentPcmSlicer(1279).slice_bytes() == 1278);     // 奇数片长收到偶数
+    assert(TencentPcmSlicer(0).slice_bytes() == 2);           // 片长下限 2 字节
+}
+
+void TestSpeechEnergyGate() {
+    assert(SpeechEnergyGate::kSampleRate == 16000);
+    assert(SpeechEnergyGate::kFrameSamples == 320);
+    SpeechEnergyGate::Thresholds standard;
+    assert(standard.threshold_dbfs == -50 && standard.min_active_milliseconds == 120);
+
+    // 1. RMS 电平定义（期望值按 20·log10(rms/32768) 手算）。
+    const auto level = [](const std::vector<std::int16_t>& s) { return SpeechEnergyGate::RmsDbfs(s); };
+    assert(level({}) == -100);
+    assert(level({0, 0, 0}) == -100);
+    assert(Near(level(GateConstant(16384, 1)), -6.0206, 1e-3));
+    assert(Near(level(GateConstant(32767, 1)), 0, 1e-3));
+    std::vector<std::int16_t> square(320);
+    for (std::size_t i = 0; i < square.size(); ++i) square[i] = (i % 2 == 0) ? 16384 : -16384;
+    assert(Near(level(square), -6.0206, 1e-3));
+    assert(Near(level(GateSine(4634, 1)), -20.0));
+    assert(Near(level(GateSine(3278, 1)), -23.006));
+    assert(Near(level(GateConstant(103, 1)), -50.054, 0.01));
+    assert(Near(level(GateConstant(104, 1)), -49.967, 0.01));
+    assert(Near(level(GateConstant(184, 1)), -45.014, 0.01));
+    assert(Near(level(GateNoise(714, 50)), -38, 0.5));
+
+    // 2. 帧边界跨 Feed 对齐：不足一帧的尾巴留到下次。
+    SpeechEnergyGate gate;
+    const auto one_frame = GateConstant(16384, 1);
+    gate.Feed(std::span<const std::int16_t>(one_frame.data(), one_frame.size() - 1));
+    assert(gate.TotalFrameCount() == 0);
+    assert(gate.ActiveMilliseconds() == 0);
+    assert(gate.MaxFrameDbfs() == -100);
+    gate.Feed(std::span<const std::int16_t>(one_frame.data() + one_frame.size() - 1, 1));
+    assert(gate.TotalFrameCount() == 1);
+    assert(gate.ActiveMilliseconds() == 20);
+    assert(Near(gate.MaxFrameDbfs(), -6.0206, 1e-3));
+
+    // 2b. 末尾连续静音时长（滚动会话的切分点判据）。
+    assert(SpeechEnergyGate().TrailingQuietMilliseconds() == 0);
+    SpeechEnergyGate trailing;
+    trailing.Feed(GateSine(8241, 10));   // 200ms 语音
+    assert(trailing.TrailingQuietMilliseconds() == 0);
+    trailing.Feed(GateNoise(10, 10));
+    assert(trailing.TrailingQuietMilliseconds() == 200);
+    assert(trailing.ActiveMilliseconds() == 200);
+    assert(trailing.HasSpeech());
+    trailing.Feed(GateNoise(10, 10));
+    assert(trailing.TrailingQuietMilliseconds() == 400);
+    trailing.Feed(GateSine(8241, 1));
+    assert(trailing.TrailingQuietMilliseconds() == 0);
+    trailing.Feed(GateNoise(10, 3));
+    assert(trailing.TrailingQuietMilliseconds() == 60);
+    SpeechEnergyGate quiet_only;
+    quiet_only.Feed(GateNoise(10, 25));
+    assert(quiet_only.TrailingQuietMilliseconds() == 500);
+    assert(!quiet_only.HasSpeech());
+
+    // 3. 阈值边界：严格高于 -50 dBFS 才算有声帧。
+    SpeechEnergyGate below;
+    below.Feed(GateConstant(103, 6));
+    assert(!below.HasSpeech());
+    assert(below.ActiveMilliseconds() == 0);
+    SpeechEnergyGate above;
+    above.Feed(GateConstant(104, 6));
+    assert(above.HasSpeech());
+
+    // 4. 累计有声 ≥120ms（100ms 不够）；有声帧不要求连续；单帧尖峰凑不够仍被过滤。
+    SpeechEnergyGate short_word;
+    short_word.Feed(GateConstant(16384, 5));
+    assert(!short_word.HasSpeech());
+    assert(short_word.ActiveMilliseconds() == 100);
+    short_word.Feed(GateConstant(16384, 1));
+    assert(short_word.HasSpeech());
+    SpeechEnergyGate scattered;
+    scattered.Feed(GateConstant(16384, 3));
+    scattered.Feed(GateConstant(0, 3));
+    scattered.Feed(GateConstant(16384, 3));
+    assert(scattered.HasSpeech());
+    assert(scattered.ActiveMilliseconds() == 120);
+    assert(scattered.TotalFrameCount() == 9);
+    SpeechEnergyGate spikes;
+    for (int i = 0; i < 5; ++i) {
+        spikes.Feed(GateConstant(16384, 1));
+        spikes.Feed(GateConstant(0, 4));
+    }
+    assert(!spikes.HasSpeech());
+
+    // 5. 一旦判为有话保持到 Reset；Reset 清空计数与跨调用尾巴。
+    SpeechEnergyGate sticky;
+    sticky.Feed(GateSine(4634, 8));
+    assert(sticky.HasSpeech());
+    sticky.Feed(GateConstant(0, 50));
+    assert(sticky.HasSpeech());
+    assert(sticky.ActiveMilliseconds() == 160);
+    sticky.Feed(std::span<const std::int16_t>(one_frame.data(), one_frame.size() - 1));
+    sticky.Reset();
+    assert(!sticky.HasSpeech());
+    assert(sticky.ActiveMilliseconds() == 0);
+    assert(sticky.TrailingQuietMilliseconds() == 0);
+    assert(sticky.TotalFrameCount() == 0);
+    assert(sticky.MaxFrameDbfs() == -100);
+    sticky.Feed(std::span<const std::int16_t>(one_frame.data(), one_frame.size() - 1));
+    assert(sticky.TotalFrameCount() == 0);   // Reset 丢掉上次遗留的尾巴
+    sticky.Feed(std::span<const std::int16_t>(one_frame.data() + one_frame.size() - 1, 1));
+    assert(sticky.TotalFrameCount() == 1);
+
+    // 6. 标定结论回放：静音与低噪声拦截；持续高于门限的噪声会放行（已知取舍：不是 VAD）。
+    SpeechEnergyGate quiet_noise;
+    quiet_noise.Feed(GateNoise(10, 50));
+    assert(!quiet_noise.HasSpeech());
+    SpeechEnergyGate faint_noise;
+    faint_noise.Feed(GateNoise(36, 50));
+    assert(!faint_noise.HasSpeech());
+    SpeechEnergyGate silence;
+    silence.Feed(GateConstant(0, 50));
+    assert(!silence.HasSpeech());
+    SpeechEnergyGate steady_noise;
+    steady_noise.Feed(GateNoise(714, 50));
+    assert(steady_noise.HasSpeech());
+
+    // 7. 自定义阈值生效。
+    SpeechEnergyGate custom({.threshold_dbfs = -40, .min_active_milliseconds = 240});
+    custom.Feed(GateConstant(184, 20));   // -45 dBFS × 400ms
+    assert(!custom.HasSpeech());
+    custom.Reset();
+    custom.Feed(GateSine(3278, 11));   // -23 dBFS × 220ms
+    assert(!custom.HasSpeech());
+    custom.Feed(GateSine(3278, 1));
+    assert(custom.HasSpeech());
+}
+
+void TestTencentExtractOpusPackets() {
+    const ByteVector head = {'O', 'p', 'u', 's', 'H', 'e', 'a', 'd'};
+    const ByteVector tags = {'O', 'p', 'u', 's', 'T', 'a', 'g', 's'};
+    const ByteVector a = {0x01, 0x02, 0x03};
+    const ByteVector b = {0x10, 0x20, 0x30, 0x40};
+    const ByteVector c = {0xFF};
+
+    // 现网上行形状：头两页 + 一页一包。
+    const auto streamed = Concat({MakeOggPage({head}), MakeOggPage({tags}),
+                                  MakeOggPage({a}), MakeOggPage({b}), MakeOggPage({c})});
+    auto packets = AsrClientTencent::ExtractTencentOpusPackets(streamed);
+    assert(packets.size() == 3);
+    if (packets.size() == 3) {
+        assert(packets[0] == a && packets[1] == b && packets[2] == c);
+    }
+    // 通用引擎的封装函数只认「块首不是头页」：同一块数据它整块丢弃。
+    assert(AsrClientTencent::ExtractTencentOpusFrame(streamed).empty());
+
+    // 一页多包（语料文件的形状）：逐 lacing 段拆开。
+    packets = AsrClientTencent::ExtractTencentOpusPackets(Concat({MakeOggPage({head, tags}),
+                                                                  MakeOggPage({a, b, c})}));
+    assert(packets.size() == 3);
+    if (packets.size() == 3) {
+        assert(packets[0] == a && packets[1] == b && packets[2] == c);
+    }
+
+    // 没有 "Opus" 前缀的块（非 Ogg）与空块都不出包；截断的页到此为止。
+    assert(AsrClientTencent::ExtractTencentOpusPackets(std::span<const std::uint8_t>()).empty());
+    const ByteVector junk = {0x00, 0x01, 0x02};
+    assert(AsrClientTencent::ExtractTencentOpusPackets(junk).empty());
+    const auto truncated = Concat({MakeOggPage({a}), {'O', 'g', 'g', 'S', 0}});
+    packets = AsrClientTencent::ExtractTencentOpusPackets(truncated);
+    assert(packets.size() == 1 && packets[0] == a);
+}
+
+void TestTencentHyUrlConstruction() {
+    AppConfig config = AppConfig::Defaults();
+    config.tencent_secret_id = "AKIDtest";
+    config.tencent_secret_key = "testkey";
+    config.tencent_appid = "1234567890";
+    config.tencent_hotword_id = "vocab-abc";
+
+    // 引擎与上行格式成对：Hy-ASR 只收 PCM（voice_format=1）。
+    auto url = AsrClientTencent::BuildSignedUrl(config, "vid-1", "Hy-ASR");
+    assert(url.starts_with("wss://asr.cloud.tencent.com/asr/v2/1234567890?"));
+    assert(url.find("engine_model_type=Hy-ASR") != std::string::npos);
+    assert(url.find("voice_format=1&") != std::string::npos);
+    assert(url.find("voice_format=10") == std::string::npos);
+    assert(url.find("hotword_id=vocab-abc") != std::string::npos);
+    assert(url.find("voice_id=vid-1") != std::string::npos);
+    // 别名在签名 URL 里归一化（服务端拒收小写）。
+    url = AsrClientTencent::BuildSignedUrl(config, "vid-2", "hy-asr");
+    assert(url.find("engine_model_type=Hy-ASR") != std::string::npos);
+    assert(url.find("voice_format=1&") != std::string::npos);
+    // 默认引擎的 URL 不变。
+    config.tencent_engine_model_type = "16k_zh_en";
+    url = AsrClientTencent::BuildSignedUrl(config, "vid-3");
+    assert(url.find("engine_model_type=16k_zh_en") != std::string::npos);
+    assert(url.find("voice_format=10") != std::string::npos);
+}
+
+void TestTencentEngineNormalizedOnLoad() {
+    // TOML 与 legacy（逐行解析）两条加载路径都归一化引擎名。
+    const auto temp = std::filesystem::temp_directory_path() /
+                      "voicestick_tencent_engine_normalize_test.toml";
+    const auto write_and_load = [&](const char* line) {
+        std::filesystem::remove(temp);
+        {
+            std::ofstream out(temp);
+            out << "asr_provider = \"tencent\"\n";
+            out << line << "\n";
+        }
+        const AppConfig loaded = AppConfig::Load(temp);
+        std::filesystem::remove(temp);
+        return loaded.tencent_engine_model_type;
+    };
+    assert(write_and_load("tencent_engine_model_type = \"hy-asr\"") == "Hy-ASR");
+    assert(write_and_load("tencent_engine_model_type = \"Hy-ASR-3.0-preview\"") == "Hy-ASR");
+    assert(write_and_load("tencent_engine_model_type = \" 16k_zh_en \"") == "16k_zh_en");
+    assert(write_and_load("# no engine key") == "16k_zh");
+    // 无引号的值不是合法 TOML → 走 legacy 逐行解析。
+    assert(write_and_load("tencent_engine_model_type = hy-asr") == "Hy-ASR");
+}
+
 // Suite entry: core_tests.cc main() calls this once.
 void RunTencentBatchTests() {
     TestTencentProviderSelection();
@@ -516,6 +918,14 @@ void RunTencentBatchTests() {
     TestTencentSecretIdRecoveryFromVolcengineField();
     TestTencentSignatureGeneration();
     TestTencentUrlConstruction();
+    TestTencentHyUrlConstruction();
+    TestTencentEngineNormalizedOnLoad();
+    TestTencentEngineNormalization();
+    TestTencentHySuppressionCooldown();
+    TestTencentRolloverLines();
+    TestTencentPcmSlicer();
+    TestSpeechEnergyGate();
+    TestTencentExtractOpusPackets();
     TestTencentResultParsing();
     TestTencentVocabSyncOffMainThread();
     TestTencentFinalFlagParsing();

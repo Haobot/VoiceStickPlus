@@ -9,7 +9,10 @@ volcengine_api_key = "your_volcengine_asr_api_key"
 # tencent_secret_id = "AKID..."
 # tencent_secret_key = "..."
 # tencent_appid = "1234567890"
-# tencent_engine_model_type = "16k_zh_en"   # 普方英大模型（普通话+粤语+英语+方言）
+# tencent_engine_model_type = "16k_zh_en"   # 普方英大模型（普通话+粤语+英语+方言）；默认 "16k_zh"
+#                                            # "Hy-ASR" = 混元大模型实时识别（实验性可选引擎）：只收裸 PCM，
+#                                            # 桌面端本地解码后上行（流量约为 Opus 的 8 倍）；被服务端拒绝时
+#                                            # 自动回退 16k_zh（10 分钟内不再试），单连接满 270s 自动滚动
 # tencent_hotword_id = ""                    # 可选，热词表 VocabId；为空时自动创建
 llm_base_url = "https://api.openai.com/v1"
 llm_api_key = "your_openai_compatible_llm_api_key"

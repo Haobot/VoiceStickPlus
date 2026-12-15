@@ -6,6 +6,7 @@
 #include "cJSON.h"
 #include "key_spec.h"
 #include "log.h"
+#include "tencent_asr_engine.h"
 #include "toml.hpp"
 #include "xiaomi_buttons.h"
 
@@ -377,7 +378,7 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "tencent_secret_id") config.tencent_secret_id = value;
     if (key == "tencent_secret_key") config.tencent_secret_key = value;
     if (key == "tencent_appid") config.tencent_appid = value;
-    if (key == "tencent_engine_model_type") config.tencent_engine_model_type = value;
+    if (key == "tencent_engine_model_type") config.tencent_engine_model_type = NormalizeTencentAsrEngine(value);
     if (key == "tencent_hotword_id") config.tencent_hotword_id = value;
     if (key == "llm_base_url") config.llm_base_url = value;
     if (key == "llm_api_key") config.llm_api_key = value;
@@ -631,7 +632,9 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
         if (auto value = TomlTrimmedString(table, "tencent_secret_id")) config.tencent_secret_id = *value;
         if (auto value = TomlTrimmedString(table, "tencent_secret_key")) config.tencent_secret_key = *value;
         if (auto value = TomlTrimmedString(table, "tencent_appid")) config.tencent_appid = *value;
-        if (auto value = TomlString(table, "tencent_engine_model_type")) config.tencent_engine_model_type = *value;
+        if (auto value = TomlString(table, "tencent_engine_model_type")) {
+            config.tencent_engine_model_type = NormalizeTencentAsrEngine(*value);
+        }
         if (auto value = TomlTrimmedString(table, "tencent_hotword_id")) config.tencent_hotword_id = *value;
         if (auto value = TomlTrimmedString(table, "llm_base_url")) config.llm_base_url = *value;
         if (auto value = TomlTrimmedString(table, "llm_api_key")) config.llm_api_key = *value;
