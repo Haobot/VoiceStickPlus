@@ -14,6 +14,12 @@ Voice Stick Windows 桌面端支持腾讯云实时语音识别（ASR）作为 `a
 | WebSocket ASR | URL 查询参数 HMAC-SHA1 签名 |
 | 热词表管理 | HTTP Header `Authorization: TC3-HMAC-SHA256 ...` |
 
+热词表管理 API（TC3）的大小写约定——2026-12-15 双端曾因踩错此项导致热词表自动同步自上线起从未生效：
+
+- 签名原文里的头名与值必须小写：`x-tc-action:getasrvocablist`。
+- 实际发送的请求头 `X-TC-Action` 必须保持 Action 的**原始大小写**（如 `GetAsrVocabList`），腾讯云对 Action 大小写敏感，发小写返回 `InvalidAction`（签名仍然正确，所以不是鉴权错，极易漏判）。
+- 签名本身与 Action 大小写无关；两端各有固定向量回归（macOS `TencentTC3SignerTests`、Windows `TestTencentVocabTc3SignatureVectors`，同一组向量）。
+
 ### WebSocket 签名原文
 
 对除 `signature` 外的所有 URL 参数按 key 字典序排序，拼接为：
@@ -113,9 +119,13 @@ asr_hotwords = "小智,VoiceStick,语音输入"
 | `desktop/windows/src/asr_client_tencent.cc` | WebSocket ASR 客户端 |
 | `desktop/windows/src/asr_client_tencent.h` | 客户端类声明 |
 | `desktop/windows/src/tencent_asr_vocab_client.cc` | 热词表 REST API 客户端 |
-| `desktop/windows/src/tencent_asr_vocab_client.h` | 热词表客户端声明 |
+| `desktop/windows/src/tencent_asr_vocab_client.h` | 热词表客户端声明（`Tc3Signature` / `BuildRequestHeaders` 纯函数） |
 | `desktop/windows/src/app_config.h` | `AsrProvider::kTencent` + 配置字段 |
-| `desktop/windows/tests/core_tests.cc` | `TestTencent*()` 单元测试 |
+| `desktop/windows/tests/core_tests_tencent.cc` | `TestTencent*()` 单元测试 |
+| `desktop/macos/Sources/VoiceStickApp/TencentASRClient.swift` | macOS WebSocket ASR 客户端 |
+| `desktop/macos/Sources/VoiceStickApp/TencentASRVocabClient.swift` | macOS 热词表 REST API 客户端 |
+| `desktop/macos/Sources/VoiceStickCore/TencentTC3Signer.swift` | TC3 签名与请求头构造（Core 纯函数） |
+| `desktop/macos/Tests/VoiceStickTests/TencentTC3SignerTests.swift` | macOS 签名/请求头回归 |
 
 ## 参考资料
 

@@ -539,7 +539,7 @@ add_executable(voicestick_windows_tests
     tests/core_tests_coordinator6.cc
     # N8 cut10: xiaomi usage-tap batch (8 tests)
     tests/core_tests_xiaomi_usage_tap.cc
-    # N8 cut11: tencent ASR batch (15 tests)
+    # N8 cut11: tencent ASR batch (17 tests)
     tests/core_tests_tencent.cc
     # N8 cut12: device/input misc batch (59 tests)
     tests/core_tests_device_misc.cc

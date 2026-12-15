@@ -175,6 +175,7 @@ std::string TencentAsrVocabClient::Tc3Signature(const std::string& secret_id,
     std::string http_method = "POST";
     std::string canonical_uri = "/";
     std::string canonical_querystring = "";
+    // 签名串里的 action 必须小写；请求头 X-TC-Action 则必须保持原大小写（BuildRequestHeaders）。
     std::string action_lower = Lower(action);
     std::string canonical_headers =
         "content-type:application/json; charset=utf-8\n"
@@ -213,6 +214,21 @@ std::string TencentAsrVocabClient::Tc3Signature(const std::string& secret_id,
            ", SignedHeaders=" + signed_headers + ", Signature=" + signature;
 }
 
+std::string TencentAsrVocabClient::BuildRequestHeaders(std::string_view authorization,
+                                                       std::string_view action,
+                                                       std::string_view timestamp,
+                                                       std::string_view version) {
+    std::ostringstream headers;
+    headers << "Authorization: " << authorization << "\r\n";
+    headers << "Content-Type: application/json; charset=utf-8\r\n";
+    headers << "Host: " << kHost << "\r\n";
+    headers << "X-TC-Action: " << action << "\r\n";
+    headers << "X-TC-Timestamp: " << timestamp << "\r\n";
+    headers << "X-TC-Version: " << version << "\r\n";
+    headers << "X-TC-Region: ap-guangzhou\r\n";
+    return headers.str();
+}
+
 // ============================================================
 // REST API 调用
 // ============================================================
@@ -228,18 +244,9 @@ std::string TencentAsrVocabClient::CallApi(const std::string& action,
     auto auth = Tc3Signature(config_.tencent_secret_id, config_.tencent_secret_key,
                               kService, kHost, action, payload, timestamp_str);
 
-    // 构建 HTTP 请求头
-    std::string action_lower = Lower(action);
-    std::ostringstream headers;
-    headers << "Authorization: " << auth << "\r\n";
-    headers << "Content-Type: application/json; charset=utf-8\r\n";
-    headers << "Host: " << kHost << "\r\n";
-    headers << "X-TC-Action: " << action_lower << "\r\n";
-    headers << "X-TC-Timestamp: " << timestamp_str << "\r\n";
-    headers << "X-TC-Version: " << kVersion << "\r\n";
-    headers << "X-TC-Region: ap-guangzhou\r\n";
-
-    auto headers_wide = Utf16FromUtf8(headers.str());
+    // 构建 HTTP 请求头。修复前此处发的是 Lower(action)（小写只该出现在签名串里），
+    // 腾讯云回 InvalidAction，热词表自动同步从未生效。
+    auto headers_wide = Utf16FromUtf8(BuildRequestHeaders(auth, action, timestamp_str, kVersion));
 
     // WinHTTP 同步请求
     HINTERNET session = WinHttpOpen(L"VoiceStick/Windows",

@@ -1,4 +1,4 @@
-// N8 cut11: tencent ASR batch extracted from core_tests.cc (15 tests).
+// N8 cut11: tencent ASR batch extracted from core_tests.cc (17 tests).
 // Pre-checks: col0 non-test heads = 0, cross-span refs = 0.
 #include "test_support.h"
 
@@ -368,6 +368,56 @@ void TestTencentVoiceIdGeneration() {
     assert(id1[14] == '4');  // UUID v4 版本标识
 }
 
+// ===== 腾讯 API 3.0 请求头大小写回归（2026-12-15）=====
+// 事故链：CallApi 把 X-TC-Action **请求头**转小写发送（小写只属于签名串）→ 腾讯云回
+// InvalidAction → FindVocabId/CreateAsrVocab 全失败 → 热词表自动同步自上线起从未生效
+//（macOS Core TencentTC3Signer 同款 bug 同步修）。签名向量由独立 Python 实现
+//（hashlib/hmac）离线算出，与 macOS Tests/VoiceStickTests/TencentTC3SignerTests.swift 同一组。
+
+void TestTencentVocabRequestHeadersKeepActionCase() {
+    const std::string headers = TencentAsrVocabClient::BuildRequestHeaders(
+        "TC3-HMAC-SHA256 Credential=x", "GetAsrVocabList", "1700000000", "2019-06-14");
+    assert(headers.find("X-TC-Action: GetAsrVocabList\r\n") != std::string::npos);
+    assert(headers.find("X-TC-Action: getasrvocablist") == std::string::npos);  // 修复前恒发小写
+    assert(headers.find("Authorization: TC3-HMAC-SHA256 Credential=x\r\n") != std::string::npos);
+    assert(headers.find("Content-Type: application/json; charset=utf-8\r\n") != std::string::npos);
+    assert(headers.find("Host: asr.tencentcloudapi.com\r\n") != std::string::npos);
+    assert(headers.find("X-TC-Timestamp: 1700000000\r\n") != std::string::npos);
+    assert(headers.find("X-TC-Version: 2019-06-14\r\n") != std::string::npos);
+    assert(headers.find("X-TC-Region: ap-guangzhou\r\n") != std::string::npos);
+
+    // 三个在用 Action 的原始大小写都原样透传。
+    for (const char* action : {"GetAsrVocabList", "CreateAsrVocab", "UpdateAsrVocab"}) {
+        const std::string block = TencentAsrVocabClient::BuildRequestHeaders(
+            "auth", action, "1700000000", "2019-06-14");
+        assert(block.find(std::string("X-TC-Action: ") + action + "\r\n") != std::string::npos);
+    }
+}
+
+void TestTencentVocabTc3SignatureVectors() {
+    const std::string list_auth = TencentAsrVocabClient::Tc3Signature(
+        "AKIDtest", "testkey", "asr", "asr.tencentcloudapi.com", "GetAsrVocabList",
+        R"({"Limit":30})", "1700000000");
+    assert(list_auth ==
+           "TC3-HMAC-SHA256 Credential=AKIDtest/2023-11-14/asr/tc3_request, "
+           "SignedHeaders=content-type;host;x-tc-action, "
+           "Signature=8c4f479acda4b7c818b74fe348117fc7449c4f3d318dbb8410cc2b0048d7ed3b");
+    assert(TencentAsrVocabClient::Tc3Signature(
+               "AKIDtest", "testkey", "asr", "asr.tencentcloudapi.com", "CreateAsrVocab",
+               R"({"Name":"VoiceStick-Hotwords","WordWeights":[{"Word":"VoiceStick","Weight":10}]})",
+               "1700000000") ==
+           "TC3-HMAC-SHA256 Credential=AKIDtest/2023-11-14/asr/tc3_request, "
+           "SignedHeaders=content-type;host;x-tc-action, "
+           "Signature=19f7a96c7ea275fe4e520c9a56ed1745a7416c4cfe305fda721a8d46090fbd55");
+    // 签名与 Action 大小写无关（小写只出现在签名串里）；载荷变化改变签名。
+    assert(TencentAsrVocabClient::Tc3Signature(
+               "AKIDtest", "testkey", "asr", "asr.tencentcloudapi.com", "getasrvocablist",
+               R"({"Limit":30})", "1700000000") == list_auth);
+    assert(TencentAsrVocabClient::Tc3Signature(
+               "AKIDtest", "testkey", "asr", "asr.tencentcloudapi.com", "GetAsrVocabList",
+               R"({"Limit":31})", "1700000000") != list_auth);
+}
+
 // ===== 腾讯 ASR 连接关停死锁回归（2026-09-10 UI 线程卡死 30s+ 事故）=====
 // 事故链：服务端 final=1 后未断开 → worker 无限期阻塞在 WinHttpWebSocketReceive
 //（WinHttpSetTimeouts 的接收超时对 WebSocket Receive 不生效）→ 用户保存设置时
@@ -473,6 +523,8 @@ void RunTencentBatchTests() {
     TestTencentEndMessage();
     TestTencentOpusEncapsulation();
     TestTencentVoiceIdGeneration();
+    TestTencentVocabRequestHeadersKeepActionCase();
+    TestTencentVocabTc3SignatureVectors();
     TestTencentReceiveLoopExitsAfterFinalEmitted();
     TestTencentShutdownForcesHandleCloseNotWebSocketClose();
 }
