@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>测试语料标记工具</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: #f5f6f8;
+    color: #2c3e50;
+  }
+
+  /* 顶部固定工具栏 */
+  .toolbar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 20px;
+    background: #ffffff;
+    border-bottom: 1px solid #e4e7eb;
+    box-shadow: 0 1px 4px rgba(0,0,0,.05);
+    flex-wrap: wrap;
+  }
+  .toolbar h1 {
+    font-size: 16px;
+    font-weight: 600;
+    margin-right: auto;
+    white-space: nowrap;
+  }
+  .progress {
+    font-size: 13px;
+    color: #7f8c8d;
+    white-space: nowrap;
+  }
+  #copyBtn {
+    padding: 8px 18px;
+    font-size: 14px;
+    border: none;
+    border-radius: 6px;
+    background: #1677ff;
+    color: #fff;
+    cursor: pointer;
+    transition: background .2s;
+    white-space: nowrap;
+  }
+  #copyBtn:hover { background: #4096ff; }
+  #copyBtn.copied { background: #52c41a; }
+
+  .list {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 80px 16px 40px;
+  }
+
+  /* 句子条目：横向布局，文字居左，勾选按钮固定右侧 */
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 16px;
+    margin-bottom: 10px;
+    background: #fff;
+    border: 1px solid #e8eaed;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .item:hover { border-color: #b8cdf5; }
+  .item .text {
+    flex: 1;
+    font-size: 15px;
+    line-height: 1.6;
+    word-break: break-word;
+    transition: color .15s;
+    user-select: text;
+  }
+  .item .num {
+    flex-shrink: 0;
+    font-size: 13px;
+    color: #a0a6ad;
+    width: 2.2em;
+    text-align: right;
+  }
+  /* 勾选按钮 */
+  .check {
+    flex-shrink: 0;
+    width: 26px;
+    height: 26px;
+    border: 2px solid #c4cad1;
+    border-radius: 50%;
+    background: #fff;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    transition: border-color .15s, background .15s;
+  }
+  .check svg {
+    width: 14px;
+    height: 14px;
+    stroke: #fff;
+    stroke-width: 3;
+    fill: none;
+    opacity: 0;
+    transition: opacity .15s;
+  }
+  .item.checked .check { background: #1677ff; border-color: #1677ff; }
+  .item.checked .check svg { opacity: 1; }
+  .item.checked .text {
+    text-decoration: line-through;
+    text-decoration-thickness: 2px;
+    color: #9aa1a9;
+  }
+
+  @media (max-width: 600px) {
+    .toolbar { padding: 10px 12px; gap: 10px; }
+    .toolbar h1 { font-size: 14px; }
+    #copyBtn { padding: 7px 14px; font-size: 13px; }
+    .list { padding: 96px 10px 30px; }
+    .item { padding: 12px 12px; }
+    .item .text { font-size: 14px; }
+    .item .num { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <h1>测试语料标记工具</h1>
+  <span class="progress" id="progress"></span>
+  <button id="copyBtn">复制未测试句子</button>
+</div>
+
+<div class="list" id="list"></div>
+
+<script>
+const SENTENCES = [
+  "在一个直角三角形中，如果两条直角边长分别是三和四，根据勾股定理，斜边长一定是五。",
+  "正弦三十度等于零点五，余弦六十度也等于零点五。",
+  "这个斜坡的坡度太大了，倾斜角估计有四十度。",
+  "用正切函数可以算出这座山的高度。",
+  "单位圆上任意一点的横坐标是余弦值，纵坐标是正弦值。",
+  "先把这个角转换成弧度，π弧度等于一百八十度。",
+  "二次函数 y 等于 x 的平方加二 x 减三 的图像是一条开口向上的抛物线。",
+  "这个一元二次方程的判别式大于零，所以有两个不相等的实数根。",
+  "绝对值小于五的整数有多少个？",
+  "把分母有理化之后，这个式子就简洁多了。",
+  "如果 a 和 b 互为相反数，那么 a 加 b 等于零。",
+  "用配方法把这个二次函数写成顶点式。",
+  "抛一枚均匀的硬币，正面朝上的概率是百分之五十。",
+  "全班五十个同学的数学成绩，平均分是八十五分，中位数是八十七分。",
+  "这组数据的方差越小，说明成绩越稳定。",
+  "抽样调查时，样本量越大，结果通常越准确。",
+  "掷两个骰子，点数之和大于十的情况只有三种。",
+  "等差数列的前 n 项和公式是 n 倍的首项加末项再除以二。",
+  "等比数列的公比是二，首项是三，第三项就是十二。",
+  "二的三次方等于八，二的负一次方等于零点五。",
+  "任何数的零次方都等于一，零的零次方没有意义。",
+  "根号十六等于四，三次根号二十七等于三。",
+  "如果一个圆的半径是 r，那么它的周长是二 π r，面积是 π r 的平方。",
+  "在解直角三角形时，已知一条直角边和一个锐角，可以用三角函数求出其他边和角。",
+  "把多项式 x 的平方减四 因式分解，得到 x 加二 乘以 x 减二。",
+  "坐标系中，点 A 的坐标是负三逗号四，它到原点的距离是五。",
+  "平行线被第三条直线所截，同位角相等，内错角也相等。",
+  "把一个图形绕原点顺时针旋转九十度，各顶点的坐标会按照一定规律变换。",
+  "用待定系数法求一次函数的解析式，需要先设出方程再代入已知点。",
+  "圆锥的侧面展开图是一个扇形，扇形的弧长等于圆锥底面的周长。"
+];
+
+const STORE_KEY = "corpus-marker-tested-v1";
+const CHECK_SVG = '<svg viewBox="0 0 24 24"><polyline points="4,12.5 10,18.5 20,6"/></svg>';
+
+// 从 localStorage 恢复标记状态（以句子文本为键，语料顺序变化也能对应）
+let testedSet;
+try {
+  testedSet = new Set(JSON.parse(localStorage.getItem(STORE_KEY) || "[]"));
+} catch (e) {
+  testedSet = new Set();
+}
+
+const list = document.getElementById("list");
+const progress = document.getElementById("progress");
+const copyBtn = document.getElementById("copyBtn");
+
+// 渲染列表
+SENTENCES.forEach((text, i) => {
+  const item = document.createElement("div");
+  item.className = "item" + (testedSet.has(text) ? " checked" : "");
+  item.innerHTML =
+    '<span class="num">' + (i + 1) + '</span>' +
+    '<span class="text"></span>' +
+    '<button class="check" aria-label="标记已测试">' + CHECK_SVG + '</button>';
+  item.querySelector(".text").textContent = text;
+
+  const toggle = () => {
+    item.classList.toggle("checked");
+    if (item.classList.contains("checked")) testedSet.add(text);
+    else testedSet.delete(text);
+    localStorage.setItem(STORE_KEY, JSON.stringify([...testedSet]));
+    updateProgress();
+  };
+  item.addEventListener("click", toggle);
+  list.appendChild(item);
+});
+
+function updateProgress() {
+  const remaining = SENTENCES.filter(s => !testedSet.has(s));
+  const done = SENTENCES.length - remaining.length;
+  progress.textContent = "已测试 " + done + " / " + SENTENCES.length;
+  if (!copyBtn.classList.contains("copied")) {
+    copyBtn.textContent = "复制未测试句子" + (remaining.length ? "（剩 " + remaining.length + " 句）" : "");
+  }
+}
+updateProgress();
+
+// 复制未测试句子（按原始顺序）
+copyBtn.addEventListener("click", async () => {
+  const remaining = SENTENCES.filter(s => !testedSet.has(s));
+  const text = remaining.join("\n");
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      // file:// 等非安全上下文的回退方案
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    copyBtn.textContent = "复制成功";
+    copyBtn.classList.add("copied");
+  } catch (e) {
+    copyBtn.textContent = "复制失败";
+  }
+  setTimeout(() => {
+    copyBtn.classList.remove("copied");
+    updateProgress();
+  }, 1500);
+});
+
+</script>
+</body>
+</html>
