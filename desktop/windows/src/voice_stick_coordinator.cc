@@ -1880,6 +1880,16 @@ void VoiceStickCoordinator::SendPowerLogCommand(const std::string& device_id, By
     ble_->SendPowerLogCommand(device_id, std::move(payload));
 }
 
+void VoiceStickCoordinator::SendHomeIcon(const std::string& device_id, ByteVector blob,
+                                         std::function<void(bool, std::string)> completion) {
+    ble_->SendHomeIcon(device_id, std::move(blob), std::move(completion));
+}
+
+void VoiceStickCoordinator::SendHomeIconReset(const std::string& device_id,
+                                              std::function<void(bool, std::string)> completion) {
+    ble_->SendHomeIconReset(device_id, std::move(completion));
+}
+
 
 AirMouseParams VoiceStickCoordinator::AirMouseParamsForDevice(const std::string& device_id) const {
     AirMouseParams p;

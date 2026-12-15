@@ -140,6 +140,9 @@ struct StateEvent {
     // D9：proto_info 小帧字段（设备协议版本；非该事件为空）。
     std::optional<int> proto;
     std::optional<int> min_proto;
+    // 运行时主页图标替换回执（home_icon_status，result 短码 ok/crc/size/io/
+    // timeout/busy；Windows 托盘换图标，见 Doc/Ref/protocol.md）。非该事件为空。
+    std::optional<std::string> home_icon_result;
 };
 
 struct FirmwareOtaStateEvent {
@@ -235,6 +238,12 @@ public:
     // 供电态（USB）自动关机开关命令（control_rx）：set 写入并持久化，get 查询当前状态。
     static ByteVector UsbAutoOffPayload(bool enabled);
     static ByteVector UsbAutoOffGetPayload();
+    // 运行时主页图标替换（Windows 托盘，见 Doc/Ref/protocol.md home_icon_*）：
+    // begin 声明 blob 总长（VSI1 头 16B + 112×112 ARGB8888 = 50192），二进制分块
+    // 随后裸写 ota_rx，end 携带 zlib CRC32 校验。
+    static ByteVector HomeIconBeginPayload(std::uint32_t size);
+    static ByteVector HomeIconEndPayload(std::uint32_t crc32);
+    static ByteVector HomeIconResetPayload();
     static ByteVector RemoteButtonPayload(std::string_view action,
                                           std::string_view button,
                                           std::string_view source,

@@ -93,6 +93,11 @@ constexpr UINT kMenuXiaomiKeymapEnd = 6799;
 // 设备级麦克风模式复选框：每设备一项（kMenuMicModeBase + 设备索引）。
 constexpr UINT kMenuMicModeBase = 6800;
 constexpr UINT kMenuMicModeEnd = 6899;
+// 设备级主页图标替换入口：每设备两项（更换 / 恢复默认，仅 StickS3 且已连接显示）。
+constexpr UINT kMenuHomeIconBase = 7100;
+constexpr UINT kMenuHomeIconEnd = 7199;
+constexpr UINT kMenuHomeIconResetBase = 7200;
+constexpr UINT kMenuHomeIconResetEnd = 7299;
 constexpr UINT kMenuOptionsPerDevice = 24;
 constexpr UINT kMenuTranslationsPerDevice = 24;
 constexpr UINT kMenuHotkeyEnabled = 5801;
@@ -103,6 +108,8 @@ constexpr UINT kMenuHotkeyBase = 5810;
 constexpr UINT kMenuHotkeyEnd = 5899;
 // COM 口固件烧录工具入口（VoiceStickFlash.exe），菜单 ID 新段 7000 起。
 constexpr UINT kMenuFlashTool = 7000;
+// 语料标记工具入口（内嵌页面经浏览器打开，音频从调试音频目录运行时加载）。
+constexpr UINT kMenuCorpusTool = 7001;
 
 struct HotkeyPreset {
     const char* name;
@@ -1296,6 +1303,9 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
         case kMenuFlashTool:
             LaunchFlashToolExe(hwnd_);
             return 0;
+        case kMenuCorpusTool:
+            LaunchCorpusTool(hwnd_, config_.debug_audio_directory);
+            return 0;
         case kMenuHoldToTalk:
             config_.interaction_mode = InteractionMode::kHoldToTalk;
             SaveInputOptions();
@@ -1428,6 +1438,16 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                 std::size_t index = cmd - kMenuUpdateFirmwareFromFileBase;
                 if (index < paired_device_ids_.size()) {
                     StartFirmwareUpdateFromFile(paired_device_ids_[index]);
+                }
+            } else if (cmd >= kMenuHomeIconBase && cmd <= kMenuHomeIconEnd) {
+                std::size_t index = cmd - kMenuHomeIconBase;
+                if (index < paired_device_ids_.size()) {
+                    StartHomeIconChange(paired_device_ids_[index]);
+                }
+            } else if (cmd >= kMenuHomeIconResetBase && cmd <= kMenuHomeIconResetEnd) {
+                std::size_t index = cmd - kMenuHomeIconResetBase;
+                if (index < paired_device_ids_.size()) {
+                    StartHomeIconReset(paired_device_ids_[index]);
                 }
             } else if (cmd >= kMenuThemeColorBase && cmd <= kMenuThemeColorEnd) {
                 const std::size_t offset = cmd - kMenuThemeColorBase;
@@ -2413,6 +2433,13 @@ void Win32App::ShowTrayMenu() {
             AppendMenuW(submenu, MF_STRING,
                         kMenuUpdateFirmwareFromFileBase + static_cast<UINT>(i),
                         TrW(StringId::kMenuUpdateFirmwareFromFile, language).c_str());
+            // 运行时主页图标替换（StickS3，固件需含 home_icon_* 协议；见 protocol.md）
+            AppendMenuW(submenu, MF_STRING,
+                        kMenuHomeIconBase + static_cast<UINT>(i),
+                        TrW(StringId::kMenuHomeIconChange, language).c_str());
+            AppendMenuW(submenu, MF_STRING,
+                        kMenuHomeIconResetBase + static_cast<UINT>(i),
+                        TrW(StringId::kMenuHomeIconReset, language).c_str());
         }
         AppendMenuW(submenu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(submenu, MF_STRING, kMenuForgetBase + static_cast<UINT>(i),
@@ -2525,6 +2552,8 @@ void Win32App::ShowTrayMenu() {
     }
     AppendMenuW(menu, MF_STRING, kMenuFlashTool,
                 TrW(StringId::kMenuFlashTool, language).c_str());
+    AppendMenuW(menu, MF_STRING, kMenuCorpusTool,
+                TrW(StringId::kMenuCorpusTool, language).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuRelaunchElevated,
                 TrW(StringId::kMenuRelaunchElevated, language).c_str());

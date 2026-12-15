@@ -10,3 +10,5 @@
 #define IDI_TRAY_BATTERY_100 108
 #define IDI_TRAY_BATTERY_CHARGING 109
 #define IDR_XIAOMI_REMOTE_PNG 201
+// Corpus marker tool page (tray menu entry, extracted to LOCALAPPDATA at runtime).
+#define IDR_CORPUS_MARKER_HTML 202

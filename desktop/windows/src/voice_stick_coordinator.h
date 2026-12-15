@@ -136,6 +136,14 @@ public:
     // 电池电压监测：向指定设备转发 power_log 控制命令（BleProtocol::PowerLog*Payload
     // 产物，dump/time_anchor）。默认空实现，测试 Fake 无需覆盖。
     virtual void SendPowerLogCommand(const std::string& device_id, ByteVector payload) {}
+    // 运行时主页图标替换（Windows 托盘「更换设备图标」）：把 VSI1 blob 推送到设备
+    //（home_icon_begin → ota_rx 裸写分块 → home_icon_end，等 home_icon_status 回执）。
+    // 默认空实现，测试 Fake 无需覆盖。
+    virtual void SendHomeIcon(const std::string& device_id, ByteVector blob,
+                              std::function<void(bool, std::string)> completion) {}
+    // 恢复默认主页图标（home_icon_reset 控制帧 + 回执）。默认空实现。
+    virtual void SendHomeIconReset(const std::string& device_id,
+                                   std::function<void(bool, std::string)> completion) {}
     virtual void SendRemoteButton(RemoteButtonAction action,
                                   const std::string& button,
                                   const std::optional<std::string>& device_id,
@@ -456,6 +464,12 @@ public:
     bool ToggleAirMouse(const std::string& device_id);
     // 电池电压监测：转发 power_log 命令到指定设备。
     void SendPowerLogCommand(const std::string& device_id, ByteVector payload);
+    // 运行时主页图标替换：转发 VSI1 blob 到指定设备（Windows 托盘「更换设备图标」）。
+    void SendHomeIcon(const std::string& device_id, ByteVector blob,
+                      std::function<void(bool, std::string)> completion);
+    // 恢复默认主页图标（home_icon_reset 控制帧）。
+    void SendHomeIconReset(const std::string& device_id,
+                           std::function<void(bool, std::string)> completion);
     // power_log 导出分片透传（ble 回调 → 电池电压监测窗口）。
     std::function<void(std::string, PowerLogFragment)> on_power_log_fragment;
     // 供电态（USB）自动关机开关状态透传（ble 回调 → 电池监测窗口勾选框）。

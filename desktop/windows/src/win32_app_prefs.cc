@@ -3,6 +3,7 @@
 #include "asr_client_win.h"
 #include "asr_client_tencent.h"
 #include "ble_central_win.h"
+#include "home_icon_codec.h"
 #include "hotword_extractor.h"
 #include "hotword_selector.h"  // ValidateHotword（B14 统一口径）
 #include "license_runtime.h"
@@ -774,6 +775,50 @@ void Win32App::StartOtaFromFile(const std::string& file_path,
 void Win32App::SetPendingOtaRequest(std::string file_path,
                                      std::optional<std::string> device_id) {
     pending_ota_request_ = OtaCliRequest{std::move(file_path), std::move(device_id)};
+}
+
+// ---- 运行时主页图标替换（Windows 托盘「更换设备图标」，2026-11-14）----
+void Win32App::StartHomeIconChange(const std::string& device_id) {
+    if (!coordinator_) return;
+    const auto language = EffectiveUiLanguage(config_.ui_language);
+    wchar_t path[MAX_PATH] = {};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter =
+        L"Icon files (*.ico)\0*.ico\0All files (*.*)\0*.*\0";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    ofn.lpstrTitle = TrW(StringId::kMenuHomeIconChange, language).c_str();
+    if (!GetOpenFileNameW(&ofn)) return;  // 用户取消
+
+    std::string error;
+    auto blob = BuildHomeIconBlobFromIco(path, &error);
+    if (!blob) {
+        ShowNotification(Tr(StringId::kMenuHomeIconChange, language),
+                         error.empty() ? "图标文件解析失败" : error);
+        return;
+    }
+    ShowNotification(Tr(StringId::kMenuHomeIconChange, language),
+                     "正在推送图标到设备…");
+    coordinator_->SendHomeIcon(
+        device_id, std::move(*blob), [this, language](bool ok, std::string message) {
+            ShowNotification(
+                Tr(StringId::kMenuHomeIconChange, language),
+                ok ? Tr(StringId::kNotificationHomeIconDone, language) : message);
+        });
+}
+
+void Win32App::StartHomeIconReset(const std::string& device_id) {
+    if (!coordinator_) return;
+    const auto language = EffectiveUiLanguage(config_.ui_language);
+    coordinator_->SendHomeIconReset(
+        device_id, [this, language](bool ok, std::string message) {
+            ShowNotification(
+                Tr(StringId::kMenuHomeIconReset, language),
+                ok ? Tr(StringId::kNotificationHomeIconReset, language) : message);
+        });
 }
 
 void Win32App::PairDevice(const std::string& device_id, std::uint64_t bluetooth_address,
