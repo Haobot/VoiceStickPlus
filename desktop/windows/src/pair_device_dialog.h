@@ -9,6 +9,7 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -123,6 +124,12 @@ private:
     std::mutex mutex_;
     winrt::Windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementWatcher watcher_{nullptr};
     winrt::event_token received_token_{};
+    winrt::event_token stopped_token_{};
+    // watcher 被系统异常停止（radio 坏状态 error=1/9 等）：Stopped 处理器置位，
+    // RestartScanIfNeeded 据此把状态文案从"仍在扫描"换成故障指引。主扫描的
+    // 深层失明（连 radio reset 都无效）由 BleCentralWin 的升级机制处理，这里
+    // 只负责把静默失败暴露给用户（此前 watcher 被停后对话框会无声死 15s）。
+    std::atomic<bool> watcher_error_{false};
 };
 
 } // namespace voicestick

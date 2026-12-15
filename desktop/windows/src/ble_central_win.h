@@ -290,6 +290,9 @@ private:
     // 扫描健康看门狗（心跳线程周期调用）：清理滞留超时的在途连接 claim，
     // 并检测广告 watcher 静默失效（有配对设备待发现却长时间零广告）后重建扫描。
     void CheckScanHealth();
+    // 扫描失明升级：连续多轮看门狗重建仍零广告时，关开蓝牙无线电清控制器/
+    // 驱动层扫描状态后重建扫描（见 ble_central_win_util.h kScanDeafEscalateAfterFires）。
+    winrt::fire_and_forget EscalateScanRadioResetAsync(std::int64_t silent_ms);
     static ByteVector BytesFromBuffer(const winrt::Windows::Storage::Streams::IBuffer& buffer);
     void PublishConnections();
     // 多设备连接快照诊断：打印每个已配对设备的会话状态（ready/session但未就绪/无会话），
@@ -367,6 +370,15 @@ private:
     // 的扫描热循环，挤掉活跃 BLE 连接（2026-08-22 真机事故，见 StartScan 注释）。
     std::atomic<int> scan_restart_streak_{0};
     std::atomic<std::int64_t> last_scan_stop_steady_ms_{0};
+    // 扫描失明升级状态（见 EscalateScanRadioResetAsync）：streak=看门狗连续触发
+    // 仍零广告的轮次，收到任意广告即全部清零；escalations=本失明期已执行的
+    // radio reset 次数；guidance_emitted=穷尽后只向 UI 报告一次用户干预指引；
+    // running=防止升级协程重入。
+    std::atomic<int> scan_deaf_streak_{0};
+    std::atomic<int> scan_deaf_escalations_{0};
+    std::atomic<bool> scan_deaf_guidance_emitted_{false};
+    std::atomic<std::int64_t> last_scan_escalation_ms_{0};
+    std::atomic<bool> scan_escalation_running_{false};
     // 扫描代数：每次 StartScan/Shutdown 递增，使在途的延迟重启线程失效。
     std::atomic<std::uint64_t> scan_epoch_{0};
     // claim 被拒日志的限流（key=蓝牙地址，value=上次记录的 steady_clock epoch

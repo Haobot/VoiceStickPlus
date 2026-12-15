@@ -172,6 +172,7 @@ enum class StringId {
     kPairRetry,
     kPairStillScanning,
     kPairScanFailed,
+    kPairScanDeaf,
     kPairAlreadyPaired,
     kPairWaitingForName,
     kPairSelectDeviceWithId,

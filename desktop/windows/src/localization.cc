@@ -197,6 +197,10 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kPairRetry)] = "Retry";
     table[Index(StringId::kPairStillScanning)] = "Still scanning... retrying Bluetooth scan";
     table[Index(StringId::kPairScanFailed)] = "Bluetooth scan failed.";
+    table[Index(StringId::kPairScanDeaf)] =
+        "No Bluetooth advertisements received at all. Make sure Bluetooth is on; "
+        "if it is, reboot the PC or disable/re-enable the Bluetooth adapter in "
+        "Device Manager, then reopen this dialog.";
     table[Index(StringId::kPairAlreadyPaired)] = "This device is already paired. Forget it first or wait for reconnect.";
     table[Index(StringId::kPairWaitingForName)] = "Waiting for device name. Move the Stick closer or enter its ID below.";
     table[Index(StringId::kPairSelectDeviceWithId)] = "Select a VoiceStick with a device ID";
@@ -872,6 +876,9 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kPairRetry)] = "重试";
     table[Index(StringId::kPairStillScanning)] = "仍在扫描...正在重试蓝牙扫描";
     table[Index(StringId::kPairScanFailed)] = "蓝牙扫描失败。";
+    table[Index(StringId::kPairScanDeaf)] =
+        "收不到任何蓝牙广播。请确认电脑蓝牙已开启；若已开启，请重启电脑，"
+        "或在设备管理器中禁用再启用蓝牙适配器后重新打开本窗口。";
     table[Index(StringId::kPairAlreadyPaired)] = "该设备已配对，请先忘记设备或等待重新连接。";
     table[Index(StringId::kPairWaitingForName)] = "正在等待设备名。请将 Stick 靠近电脑，或在下方输入 ID。";
     table[Index(StringId::kPairSelectDeviceWithId)] = "请选择带设备 ID 的 VoiceStick";

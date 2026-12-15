@@ -331,6 +331,18 @@ constexpr std::chrono::seconds kOsBondPairRetryDelay{2};
 constexpr std::chrono::seconds kScanSilenceTimeout{60};
 constexpr std::chrono::seconds kScanWatchdogMinRestartInterval{120};
 
+// 扫描失明升级：真机观测到 watcher 重建也治不了的更深层失明——全新 watcher
+// Start() 成功却连续数分钟收不到**任何**设备的广告（2026-09-05：配对扫描
+// 15s 窗口 received=0 持续 5 分钟，跨两次无线电开关不恢复，期间其他电脑
+// 可正常连接同一设备）。看门狗连续 kScanDeafEscalateAfterFires 轮重建仍零
+// 广告即升级为 radio reset（关开无线电清控制器/驱动层扫描状态）；每轮失明
+// 期最多升级 kScanDeafMaxEscalations 次（kScanEscalationMinInterval 节流，
+// 且仅在无 ready 会话时才会进入该路径，reset 不打断活跃连接）。升级穷尽
+// 后不再自愈，如实向 UI 报告需要重启电脑/重启蓝牙适配器（不伪造恢复）。
+constexpr int kScanDeafEscalateAfterFires{3};
+constexpr int kScanDeafMaxEscalations{3};
+constexpr std::chrono::seconds kScanEscalationMinInterval{600};
+
 // 标准 GATT Battery Service（小米遥控器电量，可选）与 GAP 设备名（心跳保活兜底读）。
 constexpr const wchar_t* kBatteryServiceUuid = L"0000180f-0000-1000-8000-00805f9b34fb";
 constexpr const wchar_t* kBatteryLevelUuid = L"00002a19-0000-1000-8000-00805f9b34fb";

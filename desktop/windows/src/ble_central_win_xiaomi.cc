@@ -1100,6 +1100,58 @@ void BleCentralWin::CheckScanHealth() {
                std::to_string(silent_ms / 1000) +
                "s with paired device undiscovered; restarting watcher");
     LogConnectionSnapshot("scan_watchdog_rebuild");
+    // 连续多轮重建仍零广告：判定 OS/控制器层扫描失明，升级为 radio reset。
+    // 仅 CheckScanHealth（心跳线程）调用本函数，升级判据无并发竞争。
+    const int deaf_fires = scan_deaf_streak_.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (deaf_fires >= kScanDeafEscalateAfterFires) {
+        if (scan_deaf_escalations_.load(std::memory_order_relaxed) <
+                kScanDeafMaxEscalations &&
+            NowSteadyMs() - last_scan_escalation_ms_.load(std::memory_order_relaxed) >=
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    kScanEscalationMinInterval).count() &&
+            !scan_escalation_running_.load(std::memory_order_relaxed)) {
+            scan_escalation_running_.store(true, std::memory_order_relaxed);
+            EscalateScanRadioResetAsync(silent_ms);
+        } else if (scan_deaf_escalations_.load(std::memory_order_relaxed) >=
+                       kScanDeafMaxEscalations &&
+                   !scan_deaf_guidance_emitted_.exchange(true, std::memory_order_relaxed)) {
+            const std::string guidance =
+                "Bluetooth scan is receiving no advertisements at all, even after a "
+                "radio reset. Reboot the PC, or disable and re-enable the Bluetooth "
+                "adapter in Device Manager, then try pairing again.";
+            LogBleLine("scan deaf: radio reset escalation exhausted; user intervention required");
+            if (on_scan_error) on_scan_error(guidance);
+        }
+    }
+    DispatchToUiThread([this] { StartScan(); });
+}
+
+// 扫描失明升级执行体：关开蓝牙无线电清控制器/驱动层扫描状态。与 stale bond
+// 恢复路径同套路：标记 self_radio_reset_ → reset → 重建扫描。走到这里时必然
+// 无 ready 会话（needs_discovery 门控），reset 不打断活跃连接；在途连接协程
+// 由各自 fail 路径清理。无线电关开会杀死 watcher，无论成败都重建扫描。
+winrt::fire_and_forget BleCentralWin::EscalateScanRadioResetAsync(std::int64_t silent_ms) {
+    scan_deaf_escalations_.fetch_add(1, std::memory_order_relaxed);
+    last_scan_escalation_ms_.store(NowSteadyMs(), std::memory_order_relaxed);
+    LogBleLine("scan deaf: " + std::to_string(silent_ms / 1000) +
+               "s with zero advertisements despite " +
+               std::to_string(scan_deaf_streak_.load(std::memory_order_relaxed)) +
+               " watcher rebuilds; escalating to radio reset (attempt " +
+               std::to_string(scan_deaf_escalations_.load(std::memory_order_relaxed)) +
+               " of " + std::to_string(kScanDeafMaxEscalations) + ")");
+    self_radio_reset_.store(true, std::memory_order_relaxed);
+    const bool reset_ok = co_await TryResetBluetoothRadioAsync();
+    co_await WaitMs(std::chrono::milliseconds(500));
+    self_radio_reset_.store(false, std::memory_order_relaxed);
+    LogBleLine(std::string("scan deaf: radio reset ") +
+               (reset_ok ? "succeeded, rebuilding scan" : "skipped/failed, rebuilding scan anyway"));
+    if (!reset_ok) {
+        // reset 无权限/无无线电时继续升级没有意义，耗尽本失明期配额，
+        // 让后续看门狗轮次转报用户干预。
+        scan_deaf_escalations_.store(kScanDeafMaxEscalations, std::memory_order_relaxed);
+    }
+    scan_deaf_streak_.store(0, std::memory_order_relaxed);
+    scan_escalation_running_.store(false, std::memory_order_relaxed);
     DispatchToUiThread([this] { StartScan(); });
 }
 

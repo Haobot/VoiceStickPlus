@@ -1327,6 +1327,14 @@ void BleCentralWin::HandleAdvertisement(const BluetoothLEAdvertisementWatcher&,
     // 任意广告包（不限配对设备）都是 watcher 存活证明，供 CheckScanHealth()
     // 检测 watcher 静默失效。
     last_adv_received_ms_.store(NowSteadyMs(), std::memory_order_relaxed);
+    // 任意广告到达即证明扫描未失明：清零失明升级状态（条件存储，广告风暴期
+    // 不做无谓写）。
+    if (scan_deaf_streak_.load(std::memory_order_relaxed) != 0 ||
+        scan_deaf_escalations_.load(std::memory_order_relaxed) != 0) {
+        scan_deaf_streak_.store(0, std::memory_order_relaxed);
+        scan_deaf_escalations_.store(0, std::memory_order_relaxed);
+        scan_deaf_guidance_emitted_.store(false, std::memory_order_relaxed);
+    }
     const auto identity = AdvertisementIdentityFrom(args.Advertisement());
     const auto bluetooth_address = args.BluetoothAddress();
     // 双通道发现：StickS3（VS- 名称/service UUID）与小米遥控器（名称白名单/ATVV UUID）。
