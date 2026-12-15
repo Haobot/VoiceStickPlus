@@ -197,6 +197,10 @@ CONTROL = [
      {"power_log": {"cmd": "dump", "offset": 0, "max": 65536}}),
     ("power_log_clear", "power_log_clear", {},
      {"power_log": {"cmd": "clear"}}),
+    # home_icon_begin/end/reset 仅 Windows 有构建器（macOS 不实现图标替换，
+    # release_guard protocol-events 豁免表已声明 macOS 豁免）→ 按 README「仅单端
+    # 有构建器的样本不入公共 control_payloads」惯例排除；固件侧解析由
+    # voice_ble/test/control_cmd_contract_test.c::check_gates 直接覆盖。
 ]
 
 # ---------------------------------------------------------------- OTA 控制（二进制，字节级黄金）

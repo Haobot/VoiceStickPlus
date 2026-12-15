@@ -325,6 +325,9 @@ typedef enum {
     APP_EVENT_XIAOMI_STOP_DUE,
     // gateway_keymap 回执延迟发送（2026-10-12 栈压穿修复，见生产者处注释）。
     APP_EVENT_GW_KEYMAP_REPORT,
+    // 主页图标 end/reset 的应用落地（CRC 校验后的 SPIFFS 写 + LVGL 换图）——
+    // host 任务栈仅 4096B，重活移交 app 任务（同 GW_KEYMAP_REPORT 教训）。
+    APP_EVENT_HOME_ICON_APPLY,
 } app_event_type_t;
 
 typedef struct {
@@ -363,6 +366,11 @@ static void send_gateway_keymap_report(void);
 // 消费。volatile：跨核（双核）单标志单向流，丢标仅致一次回执延迟，连接/热更会
 // 重推全表自愈。
 static volatile bool s_gw_keymap_report_pending;
+// 主页图标 end/reset 落地待办：host 任务置位，app 任务消费（同上单向单标志）。
+// end 携带的 crc32 先存后用（host 侧 cmd 栈随回调返回失效）。
+static volatile bool s_home_icon_end_pending;
+static volatile bool s_home_icon_reset_pending;
+static uint32_t s_home_icon_end_crc;
 static void load_pickup_threshold_from_nvs(void);
 static void save_pickup_threshold_to_nvs(int32_t threshold);
 static void load_usb_auto_off_from_nvs(void);
@@ -969,11 +977,15 @@ static uint32_t start_recording(void)
 {
     const bool ble_ready = voice_ble_is_ready();
     const bool ota_active = voice_ble_ota_is_active();
+    const bool icon_active = voice_ble_home_icon_is_active();
     const bool ui_allows_start = app_ui_allows_recording_start();
-    if (s_recording || s_ota_updating || ota_active || !ble_ready || !ui_allows_start) {
+    if (s_recording || s_ota_updating || ota_active || icon_active || !ble_ready ||
+        !ui_allows_start) {
         ESP_LOGW(TAG,
-                 "start recording denied: recording=%d ota=%d ble_ota=%d ble_ready=%d ui_state=%d",
-                 s_recording, s_ota_updating, ota_active, ble_ready, s_app_ui_state);
+                 "start recording denied: recording=%d ota=%d ble_ota=%d icon=%d "
+                 "ble_ready=%d ui_state=%d",
+                 s_recording, s_ota_updating, ota_active, icon_active, ble_ready,
+                 s_app_ui_state);
         return 0;
     }
 
@@ -1542,6 +1554,26 @@ static void execute_control_cmd(const control_cmd_t *cmd)
         }
         (void)voice_ble_send_proto_info();
         break;
+    case CONTROL_CMD_HOME_ICON_BEGIN:
+        // 轻量路径（SPIRAM 分配 + 定时器），host 任务内联安全；size 缺失传 0
+        // 由 voice_ble 统一回 "size"。status 回执也在 voice_ble 内完成。
+        (void)voice_ble_home_icon_begin(cmd->has_number ? cmd->uvalue : 0);
+        break;
+    case CONTROL_CMD_HOME_ICON_END:
+        // CRC 校验后的 SPIFFS 写 + LVGL 换图是重活，移交 app 任务（host 栈
+        // 4096B 压穿教训，见 gateway_keymap_set 处注释）。
+        if (!cmd->has_number) {
+            ESP_LOGW(TAG, "home_icon_end missing crc32");
+            break;
+        }
+        s_home_icon_end_crc = cmd->uvalue;
+        s_home_icon_end_pending = true;
+        queue_app_event(APP_EVENT_HOME_ICON_APPLY);
+        break;
+    case CONTROL_CMD_HOME_ICON_RESET:
+        s_home_icon_reset_pending = true;
+        queue_app_event(APP_EVENT_HOME_ICON_APPLY);
+        break;
     case CONTROL_CMD_POWER_LOG_DUMP:
     case CONTROL_CMD_POWER_LOG_CLEAR:
     case CONTROL_CMD_POWER_LOG_TIME_ANCHOR:
@@ -1564,6 +1596,19 @@ static void ble_control_cb(const char *json)
         return;
     }
     execute_control_cmd(&cmd);
+}
+
+// ---- 运行时主页图标（Windows 托盘「更换设备图标」）----
+// voice_ble 校验 CRC 后在 app 任务内回调（APP_EVENT_HOME_ICON_APPLY 路径），
+// SPIFFS 写 + LVGL 换图/恢复都封装在 ui_status（组件内聚，main 只接线）。
+static esp_err_t home_icon_apply_cb(const uint8_t *data, uint32_t size)
+{
+    return ui_status_home_icon_apply(data, size);
+}
+
+static esp_err_t home_icon_reset_cb(void)
+{
+    return ui_status_home_icon_reset();
 }
 
 static uint32_t elapsed_button_ms(int64_t down_us)
@@ -2432,6 +2477,19 @@ static void app_event_task(void *arg)
                 send_gateway_keymap_report();
             }
             break;
+        case APP_EVENT_HOME_ICON_APPLY: {
+            // 主页图标 end/reset 落地（host 任务移交，见 ble_control_cb 生产者处
+            // 注释）。voice_ble_home_icon_* 内部完成 CRC 校验、SPIFFS 写（经
+            // ui_status 回调）与 status 回执。
+            if (s_home_icon_end_pending) {
+                s_home_icon_end_pending = false;
+                (void)voice_ble_home_icon_end(s_home_icon_end_crc);
+            } else if (s_home_icon_reset_pending) {
+                s_home_icon_reset_pending = false;
+                (void)voice_ble_home_icon_reset();
+            }
+            break;
+        }
         }
     }
 }
@@ -3897,6 +3955,7 @@ void app_main(void)
     voice_ble_set_connection_callback(ble_connection_cb);
     voice_ble_set_control_callback(ble_control_cb);
     voice_ble_set_ota_callback(ble_ota_cb);
+    voice_ble_set_icon_callbacks(home_icon_apply_cb, home_icon_reset_cb);
     // 网关：模式初始化与 HOGP 服务注入都必须在 voice_ble_init（NimBLE 注册窗口）之前。
     // 设备恒定工作在网关模式（向下兼容普通模式行为），历史上「冷启动按住主键翻转
     // 模式」的入口已随 gateway_mode_toggle 一并移除。

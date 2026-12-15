@@ -42,6 +42,10 @@ manifest.json 六组样本（共 48 条，规格出处 `Doc/Ref/protocol.md`）�
   - Windows `StateEvent` 无 `buttons`/`ui_states` 数组（device_info 样本只断言公共三字段）；
   - macOS `InteractionMode` 枚举缺 `hold_to_talk_instant` → 该控制样本只测 `hold_to_talk`；
   - `gateway_keymap_get` / `gateway_select_target` / `usb_auto_off_get` 仅 Windows 有构建器 → 不入公共样本。
+  - `home_icon_begin` / `home_icon_end` / `home_icon_reset`（运行时换主页图标）仅 Windows
+    有构建器（macOS 不实现图标替换，release_guard protocol-events 豁免表已声明 macOS 豁免）
+    → 不入公共样本；固件 control_rx 解析由
+    `firmware/components/voice_ble/test/control_cmd_contract_test.c::check_gates` 直接覆盖。
 
 ## 新增 fixture
 

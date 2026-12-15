@@ -27,7 +27,23 @@ VOICE_BLE_INC = os.path.join(VOICE_BLE, "include")
 CJSON_INC = os.path.join(VOICE_BLE, "test", "third_party", "cjson")
 # repo root = gateway/test -> gateway -> components -> firmware -> <root>
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
-VCVARS = r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
+# vcvars64 探测：与根目录 build_win.bat 的候选清单一致（本机无 2022 BuildTools）。
+_VCVARS_CANDIDATES = [
+    os.environ.get("VOICESTICK_VCVARS", ""),
+    r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
+    r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
+    r"C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
+    r"C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat",
+    r"D:\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat",
+    r"D:\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
+    r"D:\Microsoft Visual Studio\18\Professional\VC\Auxiliary\Build\vcvars64.bat",
+    r"D:\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat",
+    r"D:\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
+    r"D:\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat",
+    r"D:\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
+    r"D:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat",
+]
+VCVARS = next((p for p in _VCVARS_CANDIDATES if p and os.path.exists(p)), _VCVARS_CANDIDATES[1])
 
 # (name, sources, include_dirs)
 TARGETS = [

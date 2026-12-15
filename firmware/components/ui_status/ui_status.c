@@ -59,6 +59,94 @@ static esp_lcd_panel_handle_t s_panel;
 static lv_obj_t *s_screen;
 static lv_obj_t *s_top_label;
 static lv_obj_t *s_gateway_label;
+
+// ---- 运行时主页图标（BLE home_icon_*，见 ui_status.h）----
+// 持久化到 storage SPIFFS（power_log 已挂载 /spiffs，直接 fopen 复用，不再注册）。
+// s_custom_bg == 纯黑哨兵值表示「无自定义背景」——用户真选纯黑背景时文字配色按
+// 深色背景处理（bg_is_dark 判定），仅丢失「恢复出厂浅蓝」这一可由 reset 达成的语义。
+#define HOME_ICON_PATH "/spiffs/home_icon.bin"
+#define HOME_ICON_TMP_PATH "/spiffs/home_icon.tmp"
+#define HOME_ICON_MAX_BLOB (64 * 1024)
+
+typedef struct __attribute__((packed)) {
+    char magic[4];      // "VSI1"
+    uint8_t version;    // 1
+    uint8_t bg_rgb[3];  // 非息屏背景色（桌面端采样自图标边框）
+    uint16_t width;
+    uint16_t height;
+    uint32_t data_size; // 像素字节数（当前客户端 112*112*4 = 50176）
+} home_icon_header_t;   // 16B，总 blob = 16 + 50176 = 50192
+
+static lv_color_t s_custom_bg;
+static bool s_custom_bg_active;
+
+static bool home_icon_custom_bg_active(void)
+{
+    return s_custom_bg_active;
+}
+
+static bool home_icon_bg_is_dark(void)
+{
+    const uint32_t lum = ((uint32_t)s_custom_bg.red * 299 +
+                          (uint32_t)s_custom_bg.green * 587 +
+                          (uint32_t)s_custom_bg.blue * 114) / 1000;
+    return lum < 110;
+}
+
+// 校验 blob 头部与总长；通过则把像素交给 icons 组件并记录背景色（不触发重绘）。
+static esp_err_t home_icon_load_state(const uint8_t *blob, uint32_t size)
+{
+    if (!blob || size <= sizeof(home_icon_header_t) || size > HOME_ICON_MAX_BLOB) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    home_icon_header_t hdr;
+    memcpy(&hdr, blob, sizeof(hdr));
+    if (memcmp(hdr.magic, "VSI1", 4) != 0 || hdr.version != 1 ||
+        hdr.width != 112 || hdr.height != 112 ||
+        hdr.data_size != (uint32_t)(size - sizeof(hdr))) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    const esp_err_t err =
+        ui_status_icons_set_custom(blob + sizeof(hdr), hdr.data_size);
+    if (err != ESP_OK) {
+        return err;
+    }
+    s_custom_bg = lv_color_hex(((uint32_t)hdr.bg_rgb[0] << 16) |
+                               ((uint32_t)hdr.bg_rgb[1] << 8) | hdr.bg_rgb[2]);
+    s_custom_bg_active = true;
+    return ESP_OK;
+}
+
+// 启动恢复：ui_status_init 早期调用（power_log 已挂载 SPIFFS），仅装载状态，
+// 不触发重绘（后续 create_status_ui/render 链路自然使用新图标与背景色）。
+static void home_icon_load_persisted(void)
+{
+    FILE *f = fopen(HOME_ICON_PATH, "rb");
+    if (!f) {
+        return;  // 无自定义图标（默认路径，绝大多数启动）
+    }
+    uint8_t *blob = NULL;
+    long len = 0;
+    if (fseek(f, 0, SEEK_END) == 0 && (len = ftell(f)) > 0 &&
+        len <= (long)HOME_ICON_MAX_BLOB && fseek(f, 0, SEEK_SET) == 0) {
+        blob = malloc((size_t)len);
+        if (blob && fread(blob, 1, (size_t)len, f) == (size_t)len) {
+            const esp_err_t err = home_icon_load_state(blob, (uint32_t)len);
+            if (err == ESP_OK) {
+                ESP_LOGI(TAG, "home_icon restored from %s (%ld bytes)",
+                         HOME_ICON_PATH, len);
+            } else {
+                ESP_LOGW(TAG, "home_icon file invalid (err=%d), using default",
+                         (int)err);
+            }
+        } else {
+            ESP_LOGW(TAG, "home_icon file read failed, using default");
+        }
+    }
+    free(blob);
+    fclose(f);
+}
+
 static lv_obj_t *s_ble_dot;
 static lv_obj_t *s_imu_label;
 static lv_obj_t *s_status_label;
@@ -187,9 +275,17 @@ static void render_scene_locked(ui_status_icon_scene_t scene, const char *status
     const bool resting = scene == UI_STATUS_ICON_RESTING;
     const bool pairing = scene == UI_STATUS_ICON_PAIRING || scene == UI_STATUS_ICON_BOOT;
     const bool error = scene == UI_STATUS_ICON_ERROR;
-    lv_color_t bg = resting ? lv_color_hex(0x1b2430) : lv_color_hex(0xfff7ed);
-    lv_color_t text = resting ? lv_color_hex(0xe8eef7) : lv_color_hex(0x3f3440);
-    lv_color_t muted = resting ? lv_color_hex(0xa8bad2) : lv_color_hex(0x7f7180);
+    const bool dark_custom = !resting && home_icon_custom_bg_active() && home_icon_bg_is_dark();
+    lv_color_t bg = resting ? lv_color_hex(0x1b2430)
+                    : home_icon_custom_bg_active() ? s_custom_bg
+                                                   : lv_color_hex(0xd8e6f0);
+    // 深色自定义背景时文字切浅色系（沿用息屏配色），保证可读性
+    lv_color_t text = resting ? lv_color_hex(0xe8eef7)
+                       : dark_custom ? lv_color_hex(0xe8eef7)
+                                     : lv_color_hex(0x3f3440);
+    lv_color_t muted = resting ? lv_color_hex(0xa8bad2)
+                        : dark_custom ? lv_color_hex(0xa8bad2)
+                                      : lv_color_hex(0x7f7180);
     lv_color_t hint_color = resting ? lv_color_hex(0xdfe9f8) : muted;
     lv_color_t ble = error ? lv_color_hex(0xf97373) :
                      pairing ? lv_color_hex(0x8fb8ff) :
@@ -222,8 +318,16 @@ static void render_current_locked(void)
 static void create_status_ui(void)
 {
     s_screen = lv_display_get_screen_active(s_display);
-    lv_obj_set_style_bg_color(s_screen, lv_color_hex(0xfff7ed), 0);
-    lv_obj_set_style_text_color(s_screen, lv_color_hex(0x3f3440), 0);
+    // 初始背景：自定义图标背景优先，否则出厂浅蓝（深色判定由 render 链路兜底）
+    lv_obj_set_style_bg_color(s_screen,
+                              home_icon_custom_bg_active() ? s_custom_bg
+                                                           : lv_color_hex(0xd8e6f0),
+                              0);
+    lv_obj_set_style_text_color(s_screen,
+                                home_icon_custom_bg_active() && home_icon_bg_is_dark()
+                                    ? lv_color_hex(0xe8eef7)
+                                    : lv_color_hex(0x3f3440),
+                                0);
     lv_obj_set_style_pad_all(s_screen, 8, 0);
 
     s_top_label = lv_label_create(s_screen);
@@ -296,6 +400,9 @@ static void set_scene(ui_status_icon_scene_t scene, const char *status, const ch
 
 esp_err_t ui_status_init(void)
 {
+    // 启动恢复持久化主页图标（power_log 已挂载 storage SPIFFS；无文件时静默用默认）
+    home_icon_load_persisted();
+
     const ledc_timer_config_t backlight_timer = {
         .speed_mode = LCD_BACKLIGHT_LEDC_MODE,
         .duty_resolution = LEDC_TIMER_8_BIT,
@@ -737,6 +844,57 @@ void ui_status_set_orientation(bool upside_down)
     ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, mirror_x, mirror_y));
 
     _lock_release(&s_lvgl_lock);
+}
+
+// ---- 运行时主页图标公共入口（main.c home_icon_* 回调，app 任务内调用）----
+esp_err_t ui_status_home_icon_apply(const uint8_t *blob, uint32_t size)
+{
+    const esp_err_t err = home_icon_load_state(blob, size);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "home_icon apply rejected: size=%" PRIu32 " err=%d", size,
+                 (int)err);
+        return err;
+    }
+    // 持久化（.tmp + rename 断电一致）；写失败不回滚已生效的运行时状态——
+    // 重启后回落默认图标属于可接受的降级，status 回执为 "io"。
+    FILE *f = fopen(HOME_ICON_TMP_PATH, "wb");
+    if (!f) {
+        ESP_LOGW(TAG, "home_icon persist: open %s failed", HOME_ICON_TMP_PATH);
+        return ESP_FAIL;
+    }
+    const size_t written = fwrite(blob, 1, size, f);
+    const bool flush_ok = (written == size) && (fflush(f) == 0);
+    fclose(f);
+    if (!flush_ok || rename(HOME_ICON_TMP_PATH, HOME_ICON_PATH) != 0) {
+        remove(HOME_ICON_TMP_PATH);
+        ESP_LOGW(TAG, "home_icon persist failed (written=%u/%" PRIu32 ")",
+                 (unsigned)written, size);
+        return ESP_FAIL;
+    }
+    // 立即重绘（图标 + 非息屏背景色 + 文字配色）
+    _lock_acquire(&s_lvgl_lock);
+    if (s_ready) {
+        render_current_locked();
+    }
+    _lock_release(&s_lvgl_lock);
+    ESP_LOGI(TAG, "home_icon applied (%" PRIu32 " bytes, bg #%02X%02X%02X)", size,
+             s_custom_bg.red, s_custom_bg.green, s_custom_bg.blue);
+    return ESP_OK;
+}
+
+esp_err_t ui_status_home_icon_reset(void)
+{
+    remove(HOME_ICON_PATH);
+    ui_status_icons_clear_custom();
+    s_custom_bg_active = false;
+    s_custom_bg = lv_color_hex(0);
+    _lock_acquire(&s_lvgl_lock);
+    if (s_ready) {
+        render_current_locked();
+    }
+    _lock_release(&s_lvgl_lock);
+    ESP_LOGI(TAG, "home_icon reset to default");
+    return ESP_OK;
 }
 
 void ui_status_set_ota_progress(uint32_t written, uint32_t size)

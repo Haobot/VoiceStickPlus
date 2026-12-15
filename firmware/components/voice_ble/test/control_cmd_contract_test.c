@@ -62,6 +62,9 @@ static control_cmd_kind_t kind_from_contract(const cJSON *expect)
     if (strcmp(ev, "gateway_keymap_set") == 0) return CONTROL_CMD_GATEWAY_KEYMAP_SET;
     if (strcmp(ev, "gateway_keymap_get") == 0) return CONTROL_CMD_GATEWAY_KEYMAP_GET;
     if (strcmp(ev, "proto_negotiate") == 0) return CONTROL_CMD_PROTO_NEGOTIATE;
+    if (strcmp(ev, "home_icon_begin") == 0) return CONTROL_CMD_HOME_ICON_BEGIN;
+    if (strcmp(ev, "home_icon_end") == 0) return CONTROL_CMD_HOME_ICON_END;
+    if (strcmp(ev, "home_icon_reset") == 0) return CONTROL_CMD_HOME_ICON_RESET;
     return CONTROL_CMD_NONE;
 }
 
@@ -170,6 +173,22 @@ static void check_gates(void)
     CHECK(control_cmd_parse("{\"event\":\"proto_negotiate\"}", &cmd) &&
               cmd.kind == CONTROL_CMD_PROTO_NEGOTIATE && !cmd.has_number,
           "proto_negotiate without proto -> kind set, no number");
+    // 运行时主页图标：begin 缺 size 仍置 kind、has_number=false（执行侧统一回
+    // "size"）；end 的 crc32 走 uvalue。
+    CHECK(control_cmd_parse("{\"event\":\"home_icon_begin\",\"size\":50192}", &cmd) &&
+              cmd.kind == CONTROL_CMD_HOME_ICON_BEGIN && cmd.has_number &&
+              cmd.uvalue == 50192,
+          "home_icon_begin with size");
+    CHECK(control_cmd_parse("{\"event\":\"home_icon_begin\"}", &cmd) &&
+              cmd.kind == CONTROL_CMD_HOME_ICON_BEGIN && !cmd.has_number,
+          "home_icon_begin without size -> kind set, no number");
+    CHECK(control_cmd_parse("{\"event\":\"home_icon_end\",\"crc32\":3048217063}", &cmd) &&
+              cmd.kind == CONTROL_CMD_HOME_ICON_END && cmd.has_number &&
+              cmd.uvalue == 3048217063u,
+          "home_icon_end with crc32");
+    CHECK(control_cmd_parse("{\"event\":\"home_icon_reset\"}", &cmd) &&
+              cmd.kind == CONTROL_CMD_HOME_ICON_RESET,
+          "home_icon_reset");
     // ui_state 缺 state → NONE（原链 IsString(state) 门 fallthrough）。
     CHECK(control_cmd_parse("{\"event\":\"ui_state\",\"text\":\"x\"}", &cmd) &&
               cmd.kind == CONTROL_CMD_NONE,
