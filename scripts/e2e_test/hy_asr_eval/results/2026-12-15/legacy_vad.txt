@@ -1,0 +1,14 @@
+=== A: engine names (PCM) ===
+Hy-ASR-3.0-preview     short_01 -> ok cer=0.000 tail=296ms fp=508ms partials=4 text='今天天气不错。'
+hy-asr                 short_01 -> ERR(BrokenPipeError: [Errno 32] Broken pipe) cer=-1.000
+Hy-ASR                 short_01 -> ok cer=0.000 tail=276ms fp=505ms partials=4 text='今天天气不错。'
+
+=== B: needvad on Hy-ASR ===
+needvad=0 short_01     -> ok cer=0.000 tail=455ms fp=610ms partials=4 text='今天天气不错。'
+needvad=0 mix_01       -> ok cer=0.000 tail=312ms fp=510ms partials=9 text='用 Python 写一个 Hello World 程序。'
+needvad=0 long_02      -> ok cer=0.000 tail=363ms fp=523ms partials=25 text='这个项目的目标是构建一个端到端的语音输入测试系统，覆盖软硬件'
+needvad=0 verylong_01  -> ok cer=0.000 tail=420ms fp=415ms partials=58 text='我们计划在下个季度完成语音识别系统的全面升级，包括引入新的声'
+needvad=1 short_01     -> ok cer=0.000 tail=300ms fp=505ms partials=4 text='今天天气不错。'
+needvad=1 mix_01       -> ok cer=0.000 tail=369ms fp=509ms partials=9 text='用 Python 写一个 Hello World 程序。'
+needvad=1 long_02      -> ok cer=0.000 tail=375ms fp=520ms partials=25 text='这个项目的目标是构建一个端到端的语音输入测试系统，覆盖软硬件'
+needvad=1 verylong_01  -> ok cer=0.000 tail=444ms fp=526ms partials=56 text='我们计划在下个季度完成语音识别系统的全面升级，包括引入新的声'

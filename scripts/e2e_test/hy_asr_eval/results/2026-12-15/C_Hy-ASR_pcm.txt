@@ -1,0 +1,65 @@
+OK   short_01 r1 dur=1.94s cer=0.0000 first_partial=518ms tail=272ms partials=4
+     ref : 今天天气不错。
+     hyp : 今天天气不错。
+OK   short_02 r1 dur=2.02s cer=0.0000 first_partial=508ms tail=261ms partials=4
+     ref : 帮我打开浏览器。
+     hyp : 帮我打开浏览器。
+OK   mix_01 r1 dur=3.22s cer=0.0000 first_partial=512ms tail=276ms partials=9
+     ref : 用 python 写一个 hello world 程序。
+     hyp : 用 Python 写一个 Hello World 程序。
+OK   mix_02 r1 dur=4.46s cer=0.0000 first_partial=518ms tail=302ms partials=13
+     ref : 把 cpu 使用率报警阈值设为百分之八十。
+     hyp : 把 CPU 使用率报警阈值设为80%。
+OK   num_01 r1 dur=4.22s cer=0.0000 first_partial=516ms tail=314ms partials=15
+     ref : 我的手机号是一三八零零一三八零零零。
+     hyp : 我的手机号是13800138000。
+OK   num_02 r1 dur=3.26s cer=0.0000 first_partial=524ms tail=272ms partials=13
+     ref : 今天是二零二六年七月十五日。
+     hyp : 今天是2026年7月15日。
+OK   tech_01 r1 dur=5.09s cer=0.0000 first_partial=530ms tail=311ms partials=11
+     ref : 这个 API 的 SDK 需要支持 WebSocket 长连接。
+     hyp : 这个 API 的 SDK 需要支持 WebSocket 长连接。
+OK   tech_02 r1 dur=5.09s cer=0.0000 first_partial=1256ms tail=406ms partials=18
+     ref : 把 ASR 的 Opus 音频流封装成 Ogg 格式再发送。
+     hyp : 把 ASR 的 Opus 音频流封装成 OGG 格式再发送。
+OK   tech_03 r1 dur=4.73s cer=0.0000 first_partial=1759ms tail=289ms partials=15
+     ref : ESP32 通过 BLE 把音频数据发送到桌面端。
+     hyp : ESP32 通过 BLE 把音频数据发送到桌面端。
+OK   english_01 r1 dur=3.46s cer=0.0000 first_partial=1766ms tail=366ms partials=14
+     ref : The quick brown fox jumps over the lazy dog.
+     hyp : The quick brown fox jumps over the lazy dog.
+OK   english_02 r1 dur=4.18s cer=0.0000 first_partial=1757ms tail=379ms partials=16
+     ref : Please schedule a meeting with the engineering team tomorrow.
+     hyp : Please schedule a meeting with the engineering team tomorrow.
+OK   long_01 r1 dur=5.64s cer=0.0000 first_partial=520ms tail=325ms partials=18
+     ref : 请帮我把这段会议记录整理成要点，并发送给所有参会人员。
+     hyp : 请帮我把这段会议记录整理成要点，并发送给所有参会人员。
+OK   long_02 r1 dur=7.20s cer=0.0000 first_partial=524ms tail=338ms partials=25
+     ref : 这个项目的目标是构建一个端到端的语音输入测试系统，覆盖软硬件全链路。
+     hyp : 这个项目的目标是构建一个端到端的语音输入测试系统，覆盖软硬件全链路。
+OK   fast_01 r1 dur=4.08s cer=0.0000 first_partial=526ms tail=335ms partials=14
+     ref : 语音识别系统需要在保证准确率的同时尽可能降低延迟。
+     hyp : 语音识别系统需要在保证准确率的同时，尽可能降低延迟。
+OK   slow_01 r1 dur=3.55s cer=0.0000 first_partial=418ms tail=334ms partials=10
+     ref : 请把这份文件打印三份。
+     hyp : 请把这份文件打印三份。
+OK   noise_01 r1 dur=4.87s cer=0.0000 first_partial=523ms tail=312ms partials=15
+     ref : 在嘈杂环境下语音识别的准确率会明显下降。
+     hyp : 在嘈杂环境下，语音识别的准确率会明显下降。
+OK   noise_02 r1 dur=4.15s cer=0.0000 first_partial=616ms tail=412ms partials=13
+     ref : 请帮我查一下明天从北京到上海的高铁票。
+     hyp : 请帮我查一下明天从北京到上海的高铁票。
+OK   voice_01 r1 dur=4.06s cer=0.0000 first_partial=517ms tail=402ms partials=12
+     ref : 男声音色下的识别效果也需要单独验证。
+     hyp : 男声音色下的识别效果也需要单独验证。
+OK   punct_01 r1 dur=3.07s cer=0.0000 first_partial=521ms tail=299ms partials=8
+     ref : 好的，没问题，马上处理。
+     hyp : 好的，没问题，马上处理。
+OK   command_01 r1 dur=3.34s cer=0.0000 first_partial=518ms tail=328ms partials=10
+     ref : 新建一个文件夹并命名为测试。
+     hyp : 新建一个文件夹，并命名为测试。
+OK   verylong_01 r1 dur=16.08s cer=0.0000 first_partial=527ms tail=551ms partials=56
+     ref : 我们计划在下个季度完成语音识别系统的全面升级，包括引入新的声学模型、优化音频前处理流水线、增加对多方言的支持，并且要把端到端的识别延迟降低百分之三十以上。
+     hyp : 我们计划在下个季度完成语音识别系统的全面升级，包括引入新的声学模型，优化音频前处理流水线，增加对多方言的支持，并且要把端到端的识别延迟降低30%以上。
+
+== engine=Hy-ASR format=pcm: success=21/21 cer_mean=0.0000 tail_p50=325ms first_p50=523ms

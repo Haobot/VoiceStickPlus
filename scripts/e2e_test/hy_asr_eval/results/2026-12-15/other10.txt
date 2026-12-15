@@ -1,0 +1,10 @@
+command_02
+fast_02
+fast_03
+noise_03
+short_03
+slow_02
+tech_04
+verylong_02
+verylong_03
+voice_02
