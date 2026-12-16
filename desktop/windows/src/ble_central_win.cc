@@ -1012,10 +1012,6 @@ void BleCentralWin::SendHomeIcon(const std::string& device_id, ByteVector blob,
                               " 字节，实际 " + std::to_string(blob.size()) + "）");
         return;
     }
-    if (!session->ota_rx_characteristic) {
-        completion(false, "设备固件不支持图标替换，请先升级设备固件");
-        return;
-    }
     SendHomeIconAsync(std::move(session), std::move(blob), std::move(completion));
 }
 
@@ -1029,6 +1025,11 @@ winrt::fire_and_forget BleCentralWin::SendHomeIconAsync(
         DispatchToUiThread([cb, ok, msg = std::move(msg)]() mutable { cb(ok, msg); });
     };
     try {
+        if (!(co_await EnsureOtaCharacteristicsAsync(session, device_id))) {
+            finish(std::move(completion), false,
+                   "设备固件不支持图标替换，请先升级设备固件");
+            co_return;
+        }
         // B20 同款口径：检查后先拷局部句柄再用。
         const GattCharacteristic ota_rx = session->ota_rx_characteristic;
         const GattCharacteristic control = session->control_characteristic;
