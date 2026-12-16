@@ -88,6 +88,48 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM ---------------------------------------------------------------------------
+REM Ensure cmake/ninja are reachable: vcvars64 只在 VS 装了「C++ CMake 工具」组件
+REM 时才提供 cmake/ninja；多 VS 共存的机器上搜索顺序选中的版本可能没装该组件
+REM （本机 Community 在前且无该组件，2026-12-17 实测）。逐个已知安装位置探测
+REM 后 prepend 到 PATH，避免直接报 "cmake 不是内部或外部命令"。
+REM ---------------------------------------------------------------------------
+set "CMAKE_BIN_DIR="
+set "NINJA_BIN_DIR="
+where cmake >nul 2>&1 || for %%P in (
+    "%VS_INSTALL_PATH%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    "C:\Program Files (x86)\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    "C:\Program Files\CMake\bin"
+    "C:\Program Files (x86)\CMake\bin"
+) do if not defined CMAKE_BIN_DIR if exist "%%~P\cmake.exe" set "CMAKE_BIN_DIR=%%~P"
+if not defined CMAKE_BIN_DIR for /d %%D in ("C:\Espressif\tools\cmake\*") do if exist "%%~D\bin\cmake.exe" set "CMAKE_BIN_DIR=%%~D\bin"
+if defined CMAKE_BIN_DIR set "PATH=%CMAKE_BIN_DIR%;%PATH%"
+
+where ninja >nul 2>&1 || for %%P in (
+    "%VS_INSTALL_PATH%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+    "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+    "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+    "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+    "C:\Program Files (x86)\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+) do if not defined NINJA_BIN_DIR if exist "%%~P\ninja.exe" set "NINJA_BIN_DIR=%%~P"
+if not defined NINJA_BIN_DIR for /d %%D in ("C:\Espressif\tools\ninja\*") do if exist "%%~D\ninja.exe" set "NINJA_BIN_DIR=%%~D"
+if defined NINJA_BIN_DIR set "PATH=%NINJA_BIN_DIR%;%PATH%"
+
+if not defined CMAKE_BIN_DIR (
+    echo ERROR: cmake not found in vcvars64 environment or any known install location
+    >> "%LOG_FILE%" echo ERROR: cmake not found after vcvars64
+    exit /b 1
+)
+if not defined NINJA_BIN_DIR (
+    echo ERROR: ninja not found in vcvars64 environment or any known install location
+    >> "%LOG_FILE%" echo ERROR: ninja not found after vcvars64
+    exit /b 1
+)
+>> "%LOG_FILE%" echo Using CMake from %CMAKE_BIN_DIR%, Ninja from %NINJA_BIN_DIR%
+
 echo.
 REM ---------------------------------------------------------------------------
 REM [3.5/4] Ensure the C++/WinRT projection headers (winrt/base.h + Windows.*.h)
