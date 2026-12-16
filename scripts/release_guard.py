@@ -534,6 +534,22 @@ def check_protocol_events(root: Path) -> str | None:
             {"firmware", "win"},
             "win 电池窗查询；mac 依赖 power_mgmt 主动推送回推",
         ),
+        "home_icon_begin": (
+            {"firmware", "win"},
+            "win 托盘换图标；mac 未实现图标替换",
+        ),
+        "home_icon_end": (
+            {"firmware", "win"},
+            "win 托盘换图标；mac 未实现图标替换",
+        ),
+        "home_icon_reset": (
+            {"firmware", "win"},
+            "win 托盘恢复默认图标；mac 未实现图标替换",
+        ),
+        "home_icon_status": (
+            {"firmware", "win"},
+            "win 换图标回执消费方；mac 不消费",
+        ),
     }
     dynamic_prefix = {
         "remote_button_down": "remote_button_",

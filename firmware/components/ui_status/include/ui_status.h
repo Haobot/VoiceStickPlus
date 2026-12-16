@@ -41,3 +41,11 @@ void ui_status_set_ota_progress(uint32_t written, uint32_t size);
 void ui_status_set_ota_rebooting(void);
 void ui_status_set_error(const char *message);
 void ui_status_set_air_mouse(void);
+
+// ---- 运行时主页图标替换（Windows 托盘「更换设备图标」，2026-11-14）----
+// blob = VSI1 头（16B，见 Doc/Ref/protocol.md home_icon_* 章节）+ 112×112
+// ARGB8888 像素。apply 校验头部、持久化到 /spiffs/home_icon.bin（.tmp+rename
+// 断电一致）并立即生效（图标 + 非息屏背景色随头部 bg_rgb 变化，息屏深色保留），
+// 重启时自动恢复。reset 删除持久化文件并恢复内嵌默认（幂等，恒返 ESP_OK）。
+esp_err_t ui_status_home_icon_apply(const uint8_t *blob, uint32_t size);
+esp_err_t ui_status_home_icon_reset(void);

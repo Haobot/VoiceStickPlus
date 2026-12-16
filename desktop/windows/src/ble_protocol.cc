@@ -223,6 +223,11 @@ std::optional<StateEvent> BleProtocol::ParseStateEvent(std::span<const std::uint
         event.proto = JsonIntValue(json, "proto");
         event.min_proto = JsonIntValue(json, "min_proto");
     }
+    // 运行时主页图标替换回执：{"event":"home_icon_status","result":"ok"}。
+    // result 短码（ok/crc/size/io/timeout/busy），仅换图标传输的应答帧。
+    if (event.event == "home_icon_status") {
+        event.home_icon_result = JsonStringValue(json, "result");
+    }
     if (event.event == "gateway_keymap") {
         // A15：分片字段（缺省 = 旧式完整单帧）。固件格式为 "seq":N、"more":true/false。
         if (const auto seq = JsonU32Value(json, "seq")) {
@@ -377,6 +382,25 @@ ByteVector BleProtocol::UiStatePayload(std::string_view state, std::string_view 
 ByteVector BleProtocol::ProtoNegotiatePayload() {
     const auto json = std::string("{\"event\":\"proto_negotiate\",\"proto\":") +
                       std::to_string(kProtocolVersion) + "}";
+    return ByteVector(json.begin(), json.end());
+}
+
+ByteVector BleProtocol::HomeIconBeginPayload(std::uint32_t size) {
+    const auto json =
+        std::string("{\"event\":\"home_icon_begin\",\"size\":") +
+        std::to_string(size) + "}";
+    return ByteVector(json.begin(), json.end());
+}
+
+ByteVector BleProtocol::HomeIconEndPayload(std::uint32_t crc32) {
+    const auto json =
+        std::string("{\"event\":\"home_icon_end\",\"crc32\":") +
+        std::to_string(crc32) + "}";
+    return ByteVector(json.begin(), json.end());
+}
+
+ByteVector BleProtocol::HomeIconResetPayload() {
+    const std::string json = "{\"event\":\"home_icon_reset\"}";
     return ByteVector(json.begin(), json.end());
 }
 

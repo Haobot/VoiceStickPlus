@@ -102,16 +102,19 @@ REM ---------------------------------------------------------------------------
 echo [3.5/4] Ensuring C++/WinRT projection headers are available...
 >> "%LOG_FILE%" echo === C++/WinRT header generation ===
 set "GEN_WINRT_DIR=%SOURCE_DIR%\generated_winrt"
-set "PF_X86=%ProgramFiles(x86)%"
 if not exist "%GEN_WINRT_DIR%\winrt\base.h" (
     echo   - Generating C++/WinRT headers - winrt/base.h missing from SDK include...
-    set "CPPWINRT_EXE=!PF_X86!\Windows Kits\10\bin\10.0.26100.0\x64\cppwinrt.exe"
-    if not exist "!CPPWINRT_EXE!" (
-        echo ERROR: cppwinrt.exe not found at !CPPWINRT_EXE!
+    set "SDK_ROOT="
+    for %%D in ("%ProgramFiles(x86)%\Windows Kits\10" "%ProgramFiles%\Windows Kits\10" "D:\Windows Kits\10") do (
+        if not defined SDK_ROOT if exist "%%~D\bin\10.0.26100.0\x64\cppwinrt.exe" set "SDK_ROOT=%%~D"
+    )
+    if not defined SDK_ROOT (
+        echo ERROR: cppwinrt.exe not found under any Windows Kits 10.0.26100.0
         >> "%LOG_FILE%" echo ERROR: cppwinrt.exe not found
         exit /b 1
     )
-    "!CPPWINRT_EXE!" -in "!PF_X86!\Windows Kits\10\UnionMetadata\10.0.26100.0\Windows.winmd" -ref "!PF_X86!\Windows Kits\10\References\10.0.26100.0" -out "!GEN_WINRT_DIR!" >> "%SETUP_LOG%" 2>&1
+    echo   - Using Windows SDK from: !SDK_ROOT!
+    "!SDK_ROOT!\bin\10.0.26100.0\x64\cppwinrt.exe" -in "!SDK_ROOT!\UnionMetadata\10.0.26100.0\Windows.winmd" -ref "!SDK_ROOT!\References\10.0.26100.0" -out "!GEN_WINRT_DIR!" >> "%SETUP_LOG%" 2>&1
     if errorlevel 1 (
         echo ERROR: C++/WinRT header generation failed
         echo See build_setup.log for details

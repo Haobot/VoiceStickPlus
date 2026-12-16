@@ -149,6 +149,7 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kMenuWebsite)] = "Website";
     table[Index(StringId::kMenuCheckAppUpdates)] = "Check for App Updates...";
     table[Index(StringId::kMenuFlashTool)] = "Firmware Flash Tool...";
+    table[Index(StringId::kMenuCorpusTool)] = "Corpus Test Marker...";
     table[Index(StringId::kMenuRestoreLastInput)] = "Restore Last Input";
     table[Index(StringId::kMenuInteraction)] = "Interaction";
     table[Index(StringId::kMenuHoldToTalk)] = "Hold to Talk";
@@ -167,6 +168,8 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kMenuForgetDevice)] = "Forget Device";
     table[Index(StringId::kMenuUpdateFirmware)] = "Update Firmware...";
     table[Index(StringId::kMenuUpdateFirmwareFromFile)] = "Update Firmware from File...";
+    table[Index(StringId::kMenuHomeIconChange)] = "Change Home Icon...";
+    table[Index(StringId::kMenuHomeIconReset)] = "Restore Default Home Icon";
     table[Index(StringId::kMenuFirmwareUpToDate)] = "Firmware Up to Date";
     table[Index(StringId::kMenuHotkey)] = "Hotkey";
     table[Index(StringId::kMenuHotkeyEnabled)] = "Enable Hotkey";
@@ -194,6 +197,10 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kPairRetry)] = "Retry";
     table[Index(StringId::kPairStillScanning)] = "Still scanning... retrying Bluetooth scan";
     table[Index(StringId::kPairScanFailed)] = "Bluetooth scan failed.";
+    table[Index(StringId::kPairScanDeaf)] =
+        "No Bluetooth advertisements received at all. Make sure Bluetooth is on; "
+        "if it is, reboot the PC or disable/re-enable the Bluetooth adapter in "
+        "Device Manager, then reopen this dialog.";
     table[Index(StringId::kPairAlreadyPaired)] = "This device is already paired. Forget it first or wait for reconnect.";
     table[Index(StringId::kPairWaitingForName)] = "Waiting for device name. Move the Stick closer or enter its ID below.";
     table[Index(StringId::kPairSelectDeviceWithId)] = "Select a VoiceStick with a device ID";
@@ -312,6 +319,8 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kNotificationManualPairSavedBody)] = "Waiting for VS-%s to advertise.";
     table[Index(StringId::kNotificationFirmwareUpdatedTitle)] = "VoiceStick firmware updated";
     table[Index(StringId::kNotificationFirmwareUpdatedBody)] = "The device is rebooting into the new firmware.";
+    table[Index(StringId::kNotificationHomeIconDone)] = "Home icon updated";
+    table[Index(StringId::kNotificationHomeIconReset)] = "Home icon restored to default";
     table[Index(StringId::kNotificationAppUpdateTitle)] = "VoiceStick update available";
     table[Index(StringId::kNotificationAppUpdateBody)] = "A new version of VoiceStick is available. Click here to learn more.";
     table[Index(StringId::kOverlayListening)] = "Listening...";
@@ -819,6 +828,7 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kMenuWebsite)] = "官网";
     table[Index(StringId::kMenuCheckAppUpdates)] = "检查应用更新...";
     table[Index(StringId::kMenuFlashTool)] = "固件烧录工具…";
+    table[Index(StringId::kMenuCorpusTool)] = "语料标记工具…";
     table[Index(StringId::kMenuRestoreLastInput)] = "恢复上次输入";
     table[Index(StringId::kMenuInteraction)] = "交互方式";
     table[Index(StringId::kMenuHoldToTalk)] = "按住说话";
@@ -837,6 +847,8 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kMenuForgetDevice)] = "忘记设备";
     table[Index(StringId::kMenuUpdateFirmware)] = "更新固件...";
     table[Index(StringId::kMenuUpdateFirmwareFromFile)] = "从本地文件更新固件...";
+    table[Index(StringId::kMenuHomeIconChange)] = "更换主页图标...";
+    table[Index(StringId::kMenuHomeIconReset)] = "恢复默认主页图标";
     table[Index(StringId::kMenuFirmwareUpToDate)] = "固件已是最新";
     table[Index(StringId::kMenuHotkey)] = "热键";
     table[Index(StringId::kMenuHotkeyEnabled)] = "启用热键";
@@ -864,6 +876,9 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kPairRetry)] = "重试";
     table[Index(StringId::kPairStillScanning)] = "仍在扫描...正在重试蓝牙扫描";
     table[Index(StringId::kPairScanFailed)] = "蓝牙扫描失败。";
+    table[Index(StringId::kPairScanDeaf)] =
+        "收不到任何蓝牙广播。请确认电脑蓝牙已开启；若已开启，请重启电脑，"
+        "或在设备管理器中禁用再启用蓝牙适配器后重新打开本窗口。";
     table[Index(StringId::kPairAlreadyPaired)] = "该设备已配对，请先忘记设备或等待重新连接。";
     table[Index(StringId::kPairWaitingForName)] = "正在等待设备名。请将 Stick 靠近电脑，或在下方输入 ID。";
     table[Index(StringId::kPairSelectDeviceWithId)] = "请选择带设备 ID 的 VoiceStick";
@@ -978,6 +993,8 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kNotificationManualPairSavedBody)] = "正在等待 VS-%s 广播。";
     table[Index(StringId::kNotificationFirmwareUpdatedTitle)] = "VoiceStick 固件已更新";
     table[Index(StringId::kNotificationFirmwareUpdatedBody)] = "设备正在重启到新固件。";
+    table[Index(StringId::kNotificationHomeIconDone)] = "主页图标已更新";
+    table[Index(StringId::kNotificationHomeIconReset)] = "主页图标已恢复默认";
     table[Index(StringId::kNotificationAppUpdateTitle)] = "发现 VoiceStick 新版本";
     table[Index(StringId::kNotificationAppUpdateBody)] = "点击此处查看更新内容。";
     table[Index(StringId::kOverlayListening)] = "正在聆听...";

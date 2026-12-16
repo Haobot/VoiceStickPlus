@@ -190,6 +190,32 @@
         "usb_auto_off"
       ],
       "additionalProperties": false
+    },
+    "home_icon_begin": {
+      "type": "object",
+      "properties": {
+        "size": "integer"
+      },
+      "required": [
+        "size"
+      ],
+      "additionalProperties": false
+    },
+    "home_icon_end": {
+      "type": "object",
+      "properties": {
+        "crc32": "integer"
+      },
+      "required": [
+        "crc32"
+      ],
+      "additionalProperties": false
+    },
+    "home_icon_reset": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
     }
   }
 }

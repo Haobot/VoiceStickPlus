@@ -183,6 +183,11 @@ private:
     void ApplyOverlayStyle(const std::optional<std::string>& device_id);
     void StartFirmwareUpdate(const std::string& device_id);
     void StartFirmwareUpdateFromFile(const std::string& device_id);
+    // 运行时主页图标替换（Windows 托盘「更换设备图标」）：文件对话框选 .ico →
+    // WIC 解码 112×112 + 背景采样 → BLE 推送设备。仅 StickS3 显示入口。
+    void StartHomeIconChange(const std::string& device_id);
+    // 恢复默认主页图标：向设备发 home_icon_reset（固件删文件 + 恢复内嵌图标）。
+    void StartHomeIconReset(const std::string& device_id);
     // 用给定本地 bin 路径发起 BLE OTA：自动选已连接设备（device_id 为空时取第一个）。
     void StartOtaFromFile(const std::string& file_path,
                           const std::optional<std::string>& device_id);

@@ -18,6 +18,12 @@ IDI_TRAY_BATTERY_CHARGING ICON "icons/tray_battery_charging.ico"
 // 运行时 FindResource + SHCreateMemStream + GDI+ 解码）。
 IDR_XIAOMI_REMOTE_PNG RCDATA "xiaomi_remote_2pro.png"
 
+// Corpus marker tool page (tray menu entry; RCDATA embedded HTML, extracted at
+// runtime and opened in browser; audio is NOT packaged - loaded at runtime from
+// the debug-audio directory via a generated manifest).
+// Numeric id on purpose: keep this line independent of macro expansion.
+202 RCDATA "corpus_marker.html"
+
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION VOICESTICK_VERSION_RC
 PRODUCTVERSION VOICESTICK_VERSION_RC

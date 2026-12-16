@@ -110,3 +110,27 @@ esp_err_t voice_ble_send_battery_status(int level_percent, bool charging, bool u
 // 上报供电态（USB）自动关机开关状态（独立小帧 {"event":"power_mgmt","usb_auto_off":...}）。
 // BLE 连接建立与开关变更时发送，供桌面端电池监测窗口的勾选框同步。
 esp_err_t voice_ble_send_power_mgmt_status(bool usb_auto_off);
+
+// ---- 运行时主页图标替换（Windows 托盘「更换设备图标」，2026-11-14）----
+// 数据面：home_icon_begin 控制事件开账后，桌面端把 blob（VSI1 头 + 112×112 ARGB8888）
+// 以裸二进制分块直接写 ota_rx 特征；icon 会话激活期间 voice_ble 把这些写整包路由进
+// SPIRAM 缓冲（OTA 帧解析被旁路）。控制面 begin/end/reset 仍走 control_rx JSON →
+// main.c ble_control_cb → 下列 API。结果回执 home_icon_status 由 voice_ble 统一发送。
+//
+// apply 回调在 end 且 CRC32 校验通过后于 NimBLE host 任务内同步调用（main 在此写
+// SPIFFS + 更新 LVGL；esp_ota_write 在同一上下文有先例）。data 所有权仍在 voice_ble，
+// 回调返回后即释放——需要持有请自行拷贝。
+typedef esp_err_t (*voice_ble_icon_apply_cb_t)(const uint8_t *data, uint32_t size);
+typedef esp_err_t (*voice_ble_icon_reset_cb_t)(void);
+void voice_ble_set_icon_callbacks(voice_ble_icon_apply_cb_t apply,
+                                  voice_ble_icon_reset_cb_t reset);
+// icon 会话是否在传输中（录音/关机门控与 OTA 同型）。
+bool voice_ble_home_icon_is_active(void);
+// 开始接收会话。size 非法返回 ESP_ERR_INVALID_SIZE；OTA/另一会话进行中返回
+// ESP_ERR_INVALID_STATE；缓冲分配失败返回 ESP_ERR_NO_MEM。
+esp_err_t voice_ble_home_icon_begin(uint32_t size);
+// 结束并校验：长度不足/超出回 ESP_ERR_INVALID_SIZE，CRC32（poly 0xEDB88320，
+// 桌面端 zlib 算法同型）不符回 ESP_ERR_INVALID_CRC，应用回调失败透传其错误。
+esp_err_t voice_ble_home_icon_end(uint32_t crc32);
+// 删除持久化图标并恢复内嵌默认（应用回调由 main 提供）；传输中调用先丢弃会话。
+esp_err_t voice_ble_home_icon_reset(void);

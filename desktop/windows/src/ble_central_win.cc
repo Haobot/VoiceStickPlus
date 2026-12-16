@@ -2,6 +2,7 @@
 
 #include "app_config.h"
 #include "ble_protocol.h"
+#include "home_icon_codec.h"
 #include "log.h"
 #include "pair_device_helper.h"
 #include "xiaomi_atvv_protocol.h"
@@ -993,6 +994,199 @@ void BleCentralWin::CancelFirmwareUpdate() {
     FinishFirmwareUpdate(update_session, false, "Firmware update cancelled.");
 }
 
+// ---- 运行时主页图标替换（Windows 托盘「更换设备图标」，2026-11-14）----
+void BleCentralWin::SendHomeIcon(const std::string& device_id, ByteVector blob,
+                                 std::function<void(bool, std::string)> completion) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = sessions_by_device_id_.find(device_id);
+        if (it == sessions_by_device_id_.end()) {
+            completion(false, "设备未连接");
+            return;
+        }
+        session = it->second;
+    }
+    if (blob.size() != kHomeIconBlobSize) {
+        completion(false, "图标数据大小异常（期望 " + std::to_string(kHomeIconBlobSize) +
+                              " 字节，实际 " + std::to_string(blob.size()) + "）");
+        return;
+    }
+    SendHomeIconAsync(std::move(session), std::move(blob), std::move(completion));
+}
+
+winrt::fire_and_forget BleCentralWin::SendHomeIconAsync(
+    std::shared_ptr<DeviceSession> session, ByteVector blob,
+    std::function<void(bool, std::string)> completion) {
+    const std::string device_id = session->device.id;
+    // completion 统一经 UI 线程派发（与 UpdateFirmware 的完成回调同口径）。
+    const auto finish = [this](std::function<void(bool, std::string)> cb,
+                               const bool ok, std::string msg) {
+        DispatchToUiThread([cb, ok, msg = std::move(msg)]() mutable { cb(ok, msg); });
+    };
+    try {
+        if (!(co_await EnsureOtaCharacteristicsAsync(session, device_id))) {
+            finish(std::move(completion), false,
+                   "设备固件不支持图标替换，请先升级设备固件");
+            co_return;
+        }
+        // B20 同款口径：检查后先拷局部句柄再用。
+        const GattCharacteristic ota_rx = session->ota_rx_characteristic;
+        const GattCharacteristic control = session->control_characteristic;
+        const std::size_t max_pdu =
+            session->gatt_session ? session->gatt_session.MaxPduSize() : 247;
+        const std::size_t chunk_size = BleProtocol::OtaChunkSizeForPdu(max_pdu);
+        if (chunk_size == 0) {
+            finish(std::move(completion), false, "MTU 过小，无法传输图标");
+            co_return;
+        }
+        const std::uint32_t crc = HomeIconCrc32(blob.data(), blob.size());
+        LogBleLine("home_icon send begin VS-" + device_id +
+                   " size=" + std::to_string(blob.size()) +
+                   " chunk=" + std::to_string(chunk_size) +
+                   " crc=" + std::to_string(crc));
+
+        // 1) home_icon_begin（control_rx，带响应写保证送达）
+        {
+            DataWriter writer;
+            writer.WriteBytes(
+                BleProtocol::HomeIconBeginPayload(static_cast<std::uint32_t>(blob.size())));
+            const auto status = co_await control.WriteValueAsync(
+                writer.DetachBuffer(), GattWriteOption::WriteWithResponse);
+            if (status != GattCommunicationStatus::Success) {
+                finish(std::move(completion),
+                       false, "图标开始帧写入失败：" + GattStatusName(status));
+                co_return;
+            }
+        }
+
+        // 2) 二进制分块裸写 ota_rx（WriteWithoutResponse；固件在 icon 会话激活
+        // 期间把这些写整包吃进 SPIRAM，无进度回传契约，逐块 await 即天然节拍，
+        // 无需 OTA 的在途窗口机制）
+        for (std::size_t offset = 0; offset < blob.size(); offset += chunk_size) {
+            const auto chunk = std::span<const std::uint8_t>(
+                blob.data() + offset,
+                std::min(chunk_size, blob.size() - offset));
+            DataWriter writer;
+            writer.WriteBytes(chunk);
+            const auto status = co_await ota_rx.WriteValueAsync(
+                writer.DetachBuffer(), GattWriteOption::WriteWithoutResponse);
+            if (status != GattCommunicationStatus::Success) {
+                LogBleLine("home_icon chunk failed VS-" + device_id +
+                           " offset=" + std::to_string(offset) +
+                           " status=" + GattStatusName(status));
+                finish(std::move(completion), false,
+                       "图标数据写入失败（offset " + std::to_string(offset) + "）：" +
+                           GattStatusName(status));
+                co_return;
+            }
+        }
+
+        // 3) home_icon_end + 等固件回执（CRC 校验 + SPIFFS 写 + 换图在设备端完成）
+        {
+            {
+                std::lock_guard lock(mutex_);
+                session->home_icon_result.reset();
+            }
+            DataWriter writer;
+            writer.WriteBytes(BleProtocol::HomeIconEndPayload(crc));
+            const auto status = co_await control.WriteValueAsync(
+                writer.DetachBuffer(), GattWriteOption::WriteWithResponse);
+            if (status != GattCommunicationStatus::Success) {
+                finish(std::move(completion),
+                       false, "图标结束帧写入失败：" + GattStatusName(status));
+                co_return;
+            }
+            std::unique_lock lock(mutex_);
+            const bool got = session->home_icon_cv.wait_for(
+                lock, std::chrono::seconds(5),
+                [&] { return session->home_icon_result.has_value(); });
+            if (!got) {
+                finish(std::move(completion), false, "设备未响应图标写入确认（超时）");
+                co_return;
+            }
+            const std::string result = *session->home_icon_result;
+            if (result != "ok") {
+                // result 短码即固件失败原因（crc/size/io/timeout/busy）
+                finish(std::move(completion), false, "设备未接受图标（" + result + "）");
+                co_return;
+            }
+        }
+        LogBleLine("home_icon send done VS-" + device_id);
+        finish(std::move(completion), true, "图标已更新");
+    } catch (const winrt::hresult_error& error) {
+        finish(std::move(completion), false,
+               "BLE 写入异常：" + FormatHresult(error.code()));
+    } catch (...) {
+        finish(std::move(completion), false, "BLE 写入未知异常");
+    }
+}
+
+void BleCentralWin::SendHomeIconReset(const std::string& device_id,
+                                      std::function<void(bool, std::string)> completion) {
+    std::shared_ptr<DeviceSession> session;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = sessions_by_device_id_.find(device_id);
+        if (it == sessions_by_device_id_.end()) {
+            completion(false, "设备未连接");
+            return;
+        }
+        session = it->second;
+    }
+    if (!session->control_characteristic) {
+        completion(false, "设备固件不支持图标替换，请先升级设备固件");
+        return;
+    }
+    SendHomeIconResetAsync(std::move(session), std::move(completion));
+}
+
+winrt::fire_and_forget BleCentralWin::SendHomeIconResetAsync(
+    std::shared_ptr<DeviceSession> session,
+    std::function<void(bool, std::string)> completion) {
+    const std::string device_id = session->device.id;
+    const auto finish = [this](std::function<void(bool, std::string)> cb,
+                               const bool ok, std::string msg) {
+        DispatchToUiThread([cb, ok, msg = std::move(msg)]() mutable { cb(ok, msg); });
+    };
+    try {
+        const GattCharacteristic control = session->control_characteristic;
+        {
+            std::lock_guard lock(mutex_);
+            session->home_icon_result.reset();
+        }
+        DataWriter writer;
+        writer.WriteBytes(BleProtocol::HomeIconResetPayload());
+        const auto status = co_await control.WriteValueAsync(
+            writer.DetachBuffer(), GattWriteOption::WriteWithResponse);
+        if (status != GattCommunicationStatus::Success) {
+            finish(std::move(completion), false,
+                   "恢复指令写入失败：" + GattStatusName(status));
+            co_return;
+        }
+        std::unique_lock lock(mutex_);
+        const bool got = session->home_icon_cv.wait_for(
+            lock, std::chrono::seconds(5),
+            [&] { return session->home_icon_result.has_value(); });
+        if (!got) {
+            finish(std::move(completion), false, "设备未响应恢复确认（超时）");
+            co_return;
+        }
+        const std::string result = *session->home_icon_result;
+        if (result != "ok") {
+            finish(std::move(completion), false, "设备未接受恢复（" + result + "）");
+            co_return;
+        }
+        LogBleLine("home_icon reset done VS-" + device_id);
+        finish(std::move(completion), true, "已恢复默认图标");
+    } catch (const winrt::hresult_error& error) {
+        finish(std::move(completion), false,
+               "BLE 写入异常：" + FormatHresult(error.code()));
+    } catch (...) {
+        finish(std::move(completion), false, "BLE 写入未知异常");
+    }
+}
+
 void BleCentralWin::CancelPendingConnect(const std::string& device_id) {
     std::lock_guard lock(mutex_);
     cancelled_device_ids_.insert(device_id);
@@ -1134,6 +1328,14 @@ void BleCentralWin::HandleAdvertisement(const BluetoothLEAdvertisementWatcher&,
     // 任意广告包（不限配对设备）都是 watcher 存活证明，供 CheckScanHealth()
     // 检测 watcher 静默失效。
     last_adv_received_ms_.store(NowSteadyMs(), std::memory_order_relaxed);
+    // 任意广告到达即证明扫描未失明：清零失明升级状态（条件存储，广告风暴期
+    // 不做无谓写）。
+    if (scan_deaf_streak_.load(std::memory_order_relaxed) != 0 ||
+        scan_deaf_escalations_.load(std::memory_order_relaxed) != 0) {
+        scan_deaf_streak_.store(0, std::memory_order_relaxed);
+        scan_deaf_escalations_.store(0, std::memory_order_relaxed);
+        scan_deaf_guidance_emitted_.store(false, std::memory_order_relaxed);
+    }
     const auto identity = AdvertisementIdentityFrom(args.Advertisement());
     const auto bluetooth_address = args.BluetoothAddress();
     // 双通道发现：StickS3（VS- 名称/service UUID）与小米遥控器（名称白名单/ATVV UUID）。
@@ -2383,6 +2585,17 @@ winrt::fire_and_forget BleCentralWin::ConnectDeviceAsync(std::uint64_t bluetooth
                     }
                     LogBleLine("gateway status VS-" + device_id + " mode=" +
                                (*event->gateway_mode ? "gateway" : "normal"));
+                }
+                if (event->home_icon_result.has_value()) {
+                    // 主页图标替换回执：存会话供 SendHomeIconAsync 的 end 等待消费
+                    //（cv 等待方持 BleCentralWin::mutex_）。
+                    if (auto s = weak_session.lock()) {
+                        {
+                            std::lock_guard lock(mutex_);
+                            s->home_icon_result = *event->home_icon_result;
+                        }
+                        s->home_icon_cv.notify_all();
+                    }
                 }
                 DispatchToUiThread([this, device_id, e = std::move(*event)]() {
                     if (on_state_event) on_state_event(device_id, e);

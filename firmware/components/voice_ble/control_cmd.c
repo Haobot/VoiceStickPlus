@@ -227,6 +227,29 @@ bool control_cmd_parse(const char *json, control_cmd_t *out)
             out->value = proto_item->valueint;
             out->has_number = true;
         }
+    } else if (cJSON_IsString(event) &&
+               strcmp(event->valuestring, "home_icon_begin") == 0) {
+        // 运行时主页图标：{"event":"home_icon_begin","size":N}——size 为后续 ota_rx
+        // 裸写 blob 的总字节数；size 缺失/非数由执行侧按 size 非法回执。
+        out->kind = CONTROL_CMD_HOME_ICON_BEGIN;
+        const cJSON *size_item = cJSON_GetObjectItemCaseSensitive(root, "size");
+        if (cJSON_IsNumber(size_item) && size_item->valuedouble > 0 &&
+            size_item->valuedouble <= 0xFFFFFFFFu) {
+            out->uvalue = (uint32_t)size_item->valuedouble;
+            out->has_number = true;
+        }
+    } else if (cJSON_IsString(event) &&
+               strcmp(event->valuestring, "home_icon_end") == 0) {
+        out->kind = CONTROL_CMD_HOME_ICON_END;
+        const cJSON *crc_item = cJSON_GetObjectItemCaseSensitive(root, "crc32");
+        if (cJSON_IsNumber(crc_item) && crc_item->valuedouble >= 0 &&
+            crc_item->valuedouble <= 0xFFFFFFFFu) {
+            out->uvalue = (uint32_t)crc_item->valuedouble;
+            out->has_number = true;
+        }
+    } else if (cJSON_IsString(event) &&
+               strcmp(event->valuestring, "home_icon_reset") == 0) {
+        out->kind = CONTROL_CMD_HOME_ICON_RESET;
     }
     // 其余未知 event → kind 保持 NONE（静默忽略，等价原链 fallthrough）。
 

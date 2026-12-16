@@ -525,6 +525,17 @@ void PairDeviceDialog::StartScan() {
     received_token_ = watcher_.Received([this](const auto& watcher, const auto& args) {
         HandleAdvertisement(watcher, args);
     });
+    // watcher 被系统停止时不能无声无息：此前 watcher 被停（radio 坏状态
+    // error=1/9 等）后对话框只靠 15s 定时器盲重建，用户对着"仍在扫描"
+    // 干等。这里至少记录原因并置位，供 RestartScanIfNeeded 换故障指引文案。
+    stopped_token_ = watcher_.Stopped(
+        [this](const winrt::Windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementWatcher&,
+               const winrt::Windows::Devices::Bluetooth::Advertisement::BluetoothLEAdvertisementWatcherStoppedEventArgs& args) {
+            const auto error = args.Error();
+            LogBleLine("pair watcher stopped error=" + std::to_string(static_cast<int>(error)));
+            if (error == winrt::Windows::Devices::Bluetooth::BluetoothError::Success) return;
+            watcher_error_.store(true, std::memory_order_relaxed);
+        });
     try {
         watcher_.Start();
     } catch (const winrt::hresult_error& error) {
@@ -554,9 +565,11 @@ void PairDeviceDialog::StopScan() {
     if (!watcher_) return;
     try {
         watcher_.Received(received_token_);
+        watcher_.Stopped(stopped_token_);
         watcher_.Stop();
     } catch (...) {
     }
+    stopped_token_ = {};
     watcher_ = nullptr;
     LogBleLine("pair scan stopped received=" + std::to_string(received_advertisement_count_) +
                " candidates=" + std::to_string(candidate_count_));
@@ -574,8 +587,22 @@ void PairDeviceDialog::RestartScanIfNeeded() {
     ++scan_restart_count_;
     LogBleLine("pair scan restarting after empty window restart_count=" +
                std::to_string(scan_restart_count_));
-    SetWindowTextW(status_label_, TrW(StringId::kPairStillScanning, language_).c_str());
+    // 扫描失明暴露：watcher 被系统异常停止，或连续多个窗口期收到的广播总数
+    // 为 0（任意设备的广播都算）——这已经不是"设备没开机"，而是本机蓝牙栈
+    // 收不到广播。把"仍在扫描"换成可操作的故障指引，避免用户对着设备
+    // Pairing 屏和对话框同时干等（2026-09-05：received=0 持续 5 分钟）。
+    // 先重启扫描（StartScan 会把状态文案重置为"正在扫描"），再按失明判定
+    // 覆盖为故障指引文案，避免文案刚设置就被 StartScan 覆盖。
     StartScan();
+    const bool scan_deaf = received_advertisement_count_ == 0 && scan_restart_count_ >= 3;
+    if (watcher_error_.exchange(false, std::memory_order_relaxed) || scan_deaf) {
+        LogBleLine("pair scan deaf: " +
+                   std::string(scan_deaf ? "zero advertisements across " : "watcher stopped with error, zero advertisements across ") +
+                   std::to_string(scan_restart_count_) + " restart windows");
+        SetWindowTextW(status_label_, TrW(StringId::kPairScanDeaf, language_).c_str());
+    } else {
+        SetWindowTextW(status_label_, TrW(StringId::kPairStillScanning, language_).c_str());
+    }
 }
 
 void PairDeviceDialog::HandleAdvertisement(
