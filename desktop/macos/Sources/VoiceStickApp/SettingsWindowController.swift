@@ -198,7 +198,10 @@ final class SettingsWindowController: NSWindowController {
         let resourceRow = row(label: tr(.settingsResourceId), control: resourcePopup)
         self.resourceRow = resourceRow
         stack.addArrangedSubview(resourceRow)
-        // 腾讯引擎模型行（引擎说明挂在标签旁 ⓘ 的悬停 toolTip）。
+        // 腾讯引擎模型行（引擎说明挂在标签旁 ⓘ 的悬停 toolTip）。引擎名较长，
+        // 限制下拉宽度防止带 ⓘ 后整行超出可用宽度（截断由下拉框自行省略）。
+        tencentEnginePopup.widthAnchor.constraint(lessThanOrEqualToConstant: 350).isActive = true
+        tencentEnginePopup.cell?.lineBreakMode = .byTruncatingTail
         let tencentEngineRow = row(
             label: tr(.settingsTencentEngine), control: tencentEnginePopup,
             infoTip: tr(.settingsTencentEngineHint)
