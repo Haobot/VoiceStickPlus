@@ -81,6 +81,7 @@ macOS 桌面端另含 vendored `COpus` C target（xiph/opus v1.5.2，与 `deskto
 
 - Windows 桌面端修改构建通过后，自动重启 VoiceStick.exe 让改动生效（先结束运行中进程，启动后查 `%LOCALAPPDATA%\VoiceStick\VoiceStickApp.log`），无需用户另行指示。
 - 跑 Windows 单测前先结束运行中的 VoiceStick.exe：时序断言与真实应用并发时偶发失败且失败点漂移，易误判为代码回归（详见 `Doc/Expe/smart-hotword-pool-reclaim-2026-09-26.md`）。
+- 跑 Windows 测试前后备份并 md5 比对 `%APPDATA%\VoiceStick\config.toml`：集成测试的 `AppConfig::Load()` 会把迁移回写真实配置（2026-09-11 抹掉全部凭据、2026-12-17 改写引擎默认值）。另：**比对落盘文本的断言不能写死 LF**（Windows 落盘 `\n`→`\r\n`、binary 读保留 CRLF，判据=值断言绿+文本断言红+残留文件字节是 `\r\n`），修=断言前归一化行尾、勿改产品落盘行为。详见 `Doc/Expe/windows-test-assertion-lf-vs-crlf-2026-12-17.md` 与 `Doc/Expe/wechat-click-toggle-acceptance-defects-2026-09-11.md`。
 - `.gitignore` 整体忽略 `desktop/windows/`：提交 Windows 源码必须 `git add -f`，并用 `git ls-files <path>` 逐个验证新文件已被跟踪（教训：f75af4f5 曾因漏提交导致全新克隆无法构建）。
 - Windows 构建目录统一用 `desktop/windows/build-x64`；旧 `desktop/windows/build` 可能混入错误 VS/SDK 缓存。
 - 搜索仓库时排除 `website/node_modules/` 和 `firmware/build/`。
