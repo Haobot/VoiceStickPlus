@@ -1,7 +1,7 @@
 # VoiceStickFlash CLI（无头烧录）设计
 
 - 日期：2026-12-17
-- 状态：已批准（设计评审通过，待实施）
+> 状态：已实施（CLI 无头模式随 v2.6.0 发布，单测与构建验证见提交 17e9adb2）
 - 关联：`Doc/Plan/windows-com-flash-tool.md`（GUI 版原始设计，本为其 CLI 扩展）
 
 ## 1. 背景与目标
