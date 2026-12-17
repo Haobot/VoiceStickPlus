@@ -56,6 +56,11 @@ std::string NormalizeTencentAsrEngine(std::string_view raw) {
     return trimmed;
 }
 
+bool IsLegacyTencentAsrDefault(std::string_view configured, int file_config_version) {
+    return file_config_version < kConfigVersion &&
+           NormalizeTencentAsrEngine(configured) == kTencentAsrFallbackEngine;
+}
+
 bool TencentAsrRequiresPcm(std::string_view engine) {
     return NormalizeTencentAsrEngine(engine) == kTencentHyAsrEngine;
 }

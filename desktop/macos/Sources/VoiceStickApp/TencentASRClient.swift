@@ -18,7 +18,7 @@ import VoiceStickCore  // N1: OggOpusMuxer 下沉 Core 后需显式导入
 /// - 结束识别：文本帧 JSON（{"type":"end"}）
 /// - 识别结果：文本帧 JSON（slice_type 0=开始/1=中间/2=单句稳态；顶层 final=1 整段结束）
 ///
-/// Hy-ASR 专有的三件事（默认引擎 16k_zh 一概不走）：
+/// Hy-ASR 专有的三件事（其余引擎一概不走）：
 /// 1. 握手被拒 → 回退 16k_zh（本次会话）并进入冷却期（进程级，10 分钟内不再试）。
 /// 2. 单连接音频满 270s 滚动会话：挑一个句间停顿（本地能量判据）让旧连接发 end 收尾，
 ///    新连接接着发，文本跨连接拼接；等不到停顿则服务端稳态句结果到达时滚，290s 仍没有就强制滚。
@@ -288,13 +288,13 @@ final class TencentASRClient: ASRClient {
         return true
     }
 
-    /// 引擎被服务端拒绝且已回退：这次识别仍能出字，但用户得知道实际用的不是自己选的引擎。
+    /// 引擎被服务端拒绝且已回退：这次识别仍能出字，但用户得知道实际用的不是默认引擎。
     /// 复用 onUpgradeURL（引导去控制台）；冷却期内不会再试 Hy-ASR，所以至多 10 分钟提示一次。
     private func notifyEngineUnavailable(reason: String) {
         guard let url = URL(string: "https://console.cloud.tencent.com/asr") else { return }
         let message = "腾讯 Hy-ASR 引擎不可用（\(reason)），已自动改用 \(TencentAsrEngine.fallback)，"
             + "\(Int(TencentAsrEngine.hySuppressCooldown / 60)) 分钟内不再尝试。"
-            + "请到控制台确认已开通大模型实时识别，或把 tencent_engine_model_type 改回 16k_zh。"
+            + "请到控制台确认已开通大模型实时识别，或在设置的「腾讯引擎模型」里改回 \(TencentAsrEngine.fallback)。"
         DispatchQueue.main.async { [weak self] in
             self?.onUpgradeURL?(url, message)
         }

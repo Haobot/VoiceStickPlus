@@ -4,8 +4,9 @@
 // VoiceStickCore.TencentAsrEngine 同口径，单测见 tests/core_tests_tencent.cc）。
 //
 // 背景（2026-12-15 评估，数据见 scripts/e2e_test/hy_asr_eval/）：
-// - 现网默认 16k_zh 是通用引擎；腾讯最新实时引擎是 Hy-ASR（控制台标「大模型 2.0」，
+// - 旧默认 16k_zh 是通用引擎；腾讯最新实时引擎是 Hy-ASR（控制台标「大模型 2.0」，
 //   即 Hy ASR 3.0 的流式接口），识别率显著更好，但**只收 16k 单声道 PCM**。
+//   2026-12-17 用户自测确认后把默认引擎改为 Hy-ASR（旧配置迁移见 IsLegacyTencentAsrDefault）。
 // - 把配置直接改成 Hy-ASR 而不改代码 = 空结果且无报错（服务端收 Opus 不报错也不出字），
 //   所以引擎与上行格式必须由这里成对决定，不能各改各的。
 // - Hy-ASR 单会话音频 ≤5 分钟，长按/字幕没有上限，客户端必须滚动会话。
@@ -29,8 +30,12 @@ namespace voicestick {
 
 // 大模型 2.0 实时引擎的规范名。
 inline constexpr std::string_view kTencentHyAsrEngine = "Hy-ASR";
-// Hy-ASR 不可用（握手被拒）时的回退引擎：通用引擎收 Opus，现网同款链路。
+// Hy-ASR 不可用（握手被拒）时的回退引擎：通用引擎收 Opus，现网同款链路；
+// 也是 2026-12-17 之前的默认引擎（旧配置迁移见 IsLegacyTencentAsrDefault）。
 inline constexpr std::string_view kTencentAsrFallbackEngine = "16k_zh";
+// 配置文件的迁移版本（config_version 键：app 保存配置时写入，用户不用管）。
+// 1 = 默认引擎从 16k_zh 改为 Hy-ASR 的那一版；没有这个键的文件都由更早的版本写出。
+inline constexpr int kConfigVersion = 1;
 // Opus 直传（voice_format=10）与裸 PCM（voice_format=1，16k/单声道/16bit 小端）。
 inline constexpr std::string_view kTencentAsrOpusVoiceFormat = "10";
 inline constexpr std::string_view kTencentAsrPcmVoiceFormat = "1";
@@ -58,6 +63,12 @@ inline constexpr int kTencentAsrHySuppressCooldownSeconds = 600;
 // Hy-ASR-3.0-preview）收敛到规范名——服务端对小写 hy-asr 直接拒绝，而旧预览名
 // 当前仍被接受但随时可能下线。其余引擎名原样透传（未知名字交给服务端报错）。
 std::string NormalizeTencentAsrEngine(std::string_view raw);
+
+// 旧配置迁移：config_version 引入之前，app 每次保存配置（以及安装模板预置）都会把当时的
+// 默认引擎 16k_zh 原样写进文件——那是「没选过」，不是用户的选择。所以没有版本号的老文件里
+// 写着 16k_zh 时换用新默认值（加载后回写 config_version）；带版本号的文件里 16k_zh 一律
+// 视为用户明确选择，原样保留。更高版本号（更新的 app 写的）同样不迁移。
+bool IsLegacyTencentAsrDefault(std::string_view configured, int file_config_version);
 
 // 该引擎是否只收 PCM（Hy-ASR）。
 bool TencentAsrRequiresPcm(std::string_view engine);

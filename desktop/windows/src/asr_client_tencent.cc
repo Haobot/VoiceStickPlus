@@ -1671,7 +1671,7 @@ void AsrClientTencent::NotifyEngineUnavailable(const std::string& reason) {
     on_upgrade_url("https://console.cloud.tencent.com/asr",
                    "腾讯 Hy-ASR 引擎不可用（" + reason +
                        "），已自动改用 16k_zh，10 分钟内不再尝试。请到控制台确认已开通大模型"
-                       "实时识别，或把 tencent_engine_model_type 改回 16k_zh。");
+                       "实时识别，或在 config.toml 里把 tencent_engine_model_type 改回 16k_zh。");
 }
 
 // ============================================================

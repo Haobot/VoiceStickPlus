@@ -4,8 +4,9 @@ import Foundation
 /// Windows 见 `tencent_asr_engine.h`）。
 ///
 /// 背景（2026-12-15 评估，数据见 `scripts/e2e_test/hy_asr_eval/`）：
-/// - 现网默认 `16k_zh` 是通用引擎；腾讯最新实时引擎是 `Hy-ASR`（控制台标「大模型 2.0」，
+/// - 旧默认 `16k_zh` 是通用引擎；腾讯最新实时引擎是 `Hy-ASR`（控制台标「大模型 2.0」，
 ///   即 Hy ASR 3.0 的流式接口），识别率显著更好，但**只收 16k 单声道 PCM**。
+///   2026-12-17 用户自测确认后把默认引擎改为 `Hy-ASR`（旧配置迁移见 `isLegacyDefault`）。
 /// - 把配置直接改成 `Hy-ASR` 而不改代码 = 空结果且无报错（服务端收 Opus 不报错也不出字），
 ///   所以引擎与上行格式必须由这里成对决定，不能各改各的。
 /// - Hy-ASR 单会话音频 ≤5 分钟，长按/字幕没有上限，客户端必须滚动会话。
@@ -15,8 +16,13 @@ import Foundation
 public enum TencentAsrEngine {
     /// 大模型 2.0 实时引擎的规范名。
     public static let hy = "Hy-ASR"
-    /// Hy-ASR 不可用（握手被拒）时的回退引擎：通用引擎收 Opus，现网同款链路。
+    /// Hy-ASR 不可用（握手被拒）时的回退引擎：通用引擎收 Opus，现网同款链路；
+    /// 也是 2026-12-17 之前的默认引擎（旧配置迁移见 `isLegacyDefault`）。
     public static let fallback = "16k_zh"
+
+    /// 配置文件的迁移版本（`config_version` 键：app 保存配置时写入，用户不用管）。
+    /// 1 = 默认引擎从 `16k_zh` 改为 `Hy-ASR` 的那一版；没有这个键的文件都由更早的版本写出。
+    public static let configVersion = 1
 
     /// Opus 直传（voice_format=10）与裸 PCM（voice_format=1，16k/单声道/16bit 小端）。
     public static let opusVoiceFormat = "10"
@@ -42,11 +48,19 @@ public enum TencentAsrEngine {
     /// 用户在控制台开通/续费后最迟这段时间恢复；调大 = 少一次失败握手，调小 = 恢复更快。
     public static let hySuppressCooldown: TimeInterval = 600
 
+    /// 旧配置迁移：`config_version` 引入之前，app 每次保存配置都会把当时的默认引擎
+    /// `16k_zh` 原样写回文件——那是「没选过」，不是用户的选择。所以没有版本号的老文件里
+    /// 写着 `16k_zh` 时换用新默认值（加载后回写 `config_version`）；带版本号的文件里
+    /// `16k_zh` 一律视为用户明确选择，原样保留。更高版本号（更新的 app 写的）同样不迁移。
+    public static func isLegacyDefault(_ configured: String, fileConfigVersion: Int?) -> Bool {
+        (fileConfigVersion ?? 0) < configVersion && normalize(configured) == fallback
+    }
+
     /// 设置界面可选的引擎（顺序即下拉顺序；默认项恒为第一位，与 `AppConfig` 默认值一致）。
     public static let selectable: [(id: String, label: String)] = [
-        ("16k_zh", "16k_zh（默认，通用引擎）"),
-        ("16k_zh_en", "16k_zh_en（大模型 1.0）"),
-        ("Hy-ASR", "Hy-ASR（大模型 2.0，实验：需 PCM 上行，流量约 8 倍）")
+        ("Hy-ASR", "Hy-ASR（默认，大模型 2.0：识别最准，上行 PCM，流量约 8 倍）"),
+        ("16k_zh", "16k_zh（通用引擎，上行 Opus）"),
+        ("16k_zh_en", "16k_zh_en（大模型 1.0：普通话+粤语+英语+方言）")
     ]
 
     // MARK: - 回退冷却（进程级；客户端在各自串行队列上读写，这里再用锁兜底）

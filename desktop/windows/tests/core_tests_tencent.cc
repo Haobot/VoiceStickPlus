@@ -49,9 +49,9 @@ void TestTencentConfigRoundTrip() {
     assert(url.find("asr.cloud.tencent.com") != std::string::npos);
     assert(url.find("1234567890") != std::string::npos);
 
-    // 默认引擎模型
+    // 默认引擎模型：Hy-ASR（2026-12-17 起）。
     AppConfig defaults = AppConfig::Defaults();
-    assert(defaults.tencent_engine_model_type == "16k_zh");
+    assert(defaults.tencent_engine_model_type == "Hy-ASR");
 }
 
 void TestTencentCredentialsTrimmedOnLoad() {
@@ -518,7 +518,7 @@ void TestTencentShutdownForcesHandleCloseNotWebSocketClose() {
 // 方向 3：UpdateConfig 替换云端客户端时，旧客户端析构（可能 join 卡死的
 // WebSocket worker）必须移出调用线程——曾在 UI 线程同步析构致使其停摆。
 
-// ---- Hy-ASR（可选引擎，默认仍 16k_zh）。与 macOS TencentAsrEngineTests /
+// ---- Hy-ASR（默认引擎，16k_zh 仍是回退引擎）。与 macOS TencentAsrEngineTests /
 // SpeechEnergyGateTests 同向量。----
 
 namespace {
@@ -610,8 +610,19 @@ void TestTencentEngineNormalization() {
     const auto plain = TencentAsrEnginePlan("16k_zh_en");
     assert(plain.size() == 1 && plain[0] == "16k_zh_en");
 
-    // 默认值不变。
-    assert(AppConfig::Defaults().tencent_engine_model_type == "16k_zh");
+    // 默认值 = Hy-ASR；回退引擎仍是 16k_zh。
+    assert(kTencentAsrFallbackEngine == "16k_zh");
+    assert(AppConfig::Defaults().tencent_engine_model_type == "Hy-ASR");
+
+    // 旧配置迁移判定：没有 config_version 的文件里 16k_zh 是旧默认值（不是用户选择）。
+    assert(kConfigVersion == 1);
+    assert(IsLegacyTencentAsrDefault("16k_zh", 0));
+    assert(IsLegacyTencentAsrDefault(" 16k_zh ", 0));
+    assert(!IsLegacyTencentAsrDefault("16k_zh", 1));
+    assert(!IsLegacyTencentAsrDefault("16k_zh", 2));
+    assert(!IsLegacyTencentAsrDefault("Hy-ASR", 0));
+    assert(!IsLegacyTencentAsrDefault("", 0));
+    assert(!IsLegacyTencentAsrDefault("16k_zh_en", 0));
 }
 
 void TestTencentHySuppressionCooldown() {
@@ -880,7 +891,7 @@ void TestTencentHyUrlConstruction() {
     url = AsrClientTencent::BuildSignedUrl(config, "vid-2", "hy-asr");
     assert(url.find("engine_model_type=Hy-ASR") != std::string::npos);
     assert(url.find("voice_format=1&") != std::string::npos);
-    // 默认引擎的 URL 不变。
+    // 非 Hy 引擎的 URL 不变（上行 Opus）。
     config.tencent_engine_model_type = "16k_zh_en";
     url = AsrClientTencent::BuildSignedUrl(config, "vid-3");
     assert(url.find("engine_model_type=16k_zh_en") != std::string::npos);
@@ -905,9 +916,52 @@ void TestTencentEngineNormalizedOnLoad() {
     assert(write_and_load("tencent_engine_model_type = \"hy-asr\"") == "Hy-ASR");
     assert(write_and_load("tencent_engine_model_type = \"Hy-ASR-3.0-preview\"") == "Hy-ASR");
     assert(write_and_load("tencent_engine_model_type = \" 16k_zh_en \"") == "16k_zh_en");
-    assert(write_and_load("# no engine key") == "16k_zh");
+    assert(write_and_load("# no engine key") == "Hy-ASR");
     // 无引号的值不是合法 TOML → 走 legacy 逐行解析。
     assert(write_and_load("tencent_engine_model_type = hy-asr") == "Hy-ASR");
+}
+
+void TestTencentLegacyDefaultEngineMigration() {
+    // config_version 引入前落盘的 16k_zh 是旧默认值，不是用户选择：首次加载换成 Hy-ASR 并回写
+    // （见 IsLegacyTencentAsrDefault）；此后用户明确写回 16k_zh 会被尊重。
+    const auto temp = std::filesystem::temp_directory_path() /
+                      "voicestick_tencent_engine_migrate_test.toml";
+    const auto write = [&](const char* text) {
+        std::ofstream out(temp);
+        out << text;
+    };
+    std::filesystem::remove(temp);
+
+    write("asr_provider = \"tencent\"\ntencent_engine_model_type = \"16k_zh\"\n");
+    assert(AppConfig::Load(temp).tencent_engine_model_type == "Hy-ASR");
+    const std::string migrated_text = ReadTextFileForTest(temp);
+    assert(migrated_text.find("config_version = 1\n") != std::string::npos);
+    assert(migrated_text.find("tencent_engine_model_type = \"Hy-ASR\"") != std::string::npos);
+
+    // 带版本号的文件：16k_zh 是用户明确选择，原样保留、不回写。
+    write("config_version = 1\nasr_provider = \"tencent\"\ntencent_engine_model_type = \"16k_zh\"\n");
+    assert(AppConfig::Load(temp).tencent_engine_model_type == "16k_zh");
+    assert(ReadTextFileForTest(temp).starts_with("config_version = 1\n"));
+    // 带 BOM（记事本存出的 UTF-8）：版本号仍要认出来，不能把用户的选择当成旧默认值迁走。
+    write("\xEF\xBB\xBF" "config_version = 1\nasr_provider = \"tencent\"\n"
+          "tencent_engine_model_type = \"16k_zh\"\n");
+    assert(AppConfig::Load(temp).tencent_engine_model_type == "16k_zh");
+    assert(ReadTextFileForTest(temp).starts_with("\xEF\xBB\xBF" "config_version = 1\n"));
+
+    // 其他引擎、更高版本号都不迁移。
+    write("asr_provider = \"tencent\"\ntencent_engine_model_type = \"16k_zh_en\"\n");
+    assert(AppConfig::Load(temp).tencent_engine_model_type == "16k_zh_en");
+    write("config_version = 2\nasr_provider = \"tencent\"\ntencent_engine_model_type = \"16k_zh\"\n");
+    assert(AppConfig::Load(temp).tencent_engine_model_type == "16k_zh");
+
+    // legacy 逐行路径（无引号的值不是合法 TOML）：同样在内存里迁移。
+    write("asr_provider = tencent\ntencent_engine_model_type = 16k_zh\n");
+    assert(AppConfig::Load(temp).tencent_engine_model_type == "Hy-ASR");
+    // legacy 路径同样认原文里的 config_version：带版本号的 16k_zh 保留。
+    write("config_version = 1\nasr_provider = tencent\ntencent_engine_model_type = 16k_zh\n");
+    assert(AppConfig::Load(temp).tencent_engine_model_type == "16k_zh");
+
+    std::filesystem::remove(temp);
 }
 
 // Suite entry: core_tests.cc main() calls this once.
@@ -920,6 +974,7 @@ void RunTencentBatchTests() {
     TestTencentUrlConstruction();
     TestTencentHyUrlConstruction();
     TestTencentEngineNormalizedOnLoad();
+    TestTencentLegacyDefaultEngineMigration();
     TestTencentEngineNormalization();
     TestTencentHySuppressionCooldown();
     TestTencentRolloverLines();

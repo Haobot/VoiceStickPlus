@@ -8,7 +8,7 @@ import VoiceStickCore  // N1: XiaomiSettings 下沉 Core 后需显式导入
 ///   选中才显示模型目录/状态/下载按钮）、API Key/资源 ID（开发者模式可见；资源 ID 仅
 ///   Volcengine；本地选中时一并隐藏）、热词。
 ///   腾讯云的 API Key 框即 SecretId（对齐 Windows，SecretKey/AppId 只走 config.toml 手编），
-///   开发者模式下另见引擎模型下拉（16k_zh / 16k_zh_en / Hy-ASR；Windows 侧引擎暂只走 config.toml）。
+///   引擎模型下拉对所有用户可见（默认 Hy-ASR，可改回 16k_zh / 16k_zh_en；Windows 侧引擎只走 config.toml）。
 /// - 文本精修：LLM Base URL/API Key/Model（开发者模式），精修勾选与提示词（勾选可见）。
 /// - 输出：输出目标（开发者模式；macOS 无微信输入法项）。
 /// - 语音编辑：语音编辑指令开关 + 单独「删除」默认字数 + 边界说明（始终可见）。
@@ -637,7 +637,8 @@ final class SettingsWindowController: NSWindowController {
         let localSelected = localProviderSelected()
         apiKeyRow?.isHidden = !developerMode || localSelected
         resourceRow?.isHidden = !(developerMode && currentDisplayedProvider == .volcengine) || localSelected
-        let tencentEngineHidden = !(developerMode && currentDisplayedProvider == .tencent) || localSelected
+        // 引擎是默认值（Hy-ASR），必须让普通用户也能改回通用引擎，不再只限开发者模式。
+        let tencentEngineHidden = currentDisplayedProvider != .tencent || localSelected
         tencentEngineRow?.isHidden = tencentEngineHidden
         tencentEngineHintRow?.isHidden = tencentEngineHidden
         localModelRow?.isHidden = !localSelected

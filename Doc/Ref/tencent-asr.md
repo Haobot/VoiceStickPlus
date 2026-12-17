@@ -37,16 +37,17 @@ asr.cloud.tencent.com/asr/v2/<appid>?engine_model_type=...&expired=...&needvad=.
 
 | 值 | 说明 | 上行格式 |
 |----|------|---------|
-| `16k_zh` | 中文普通话通用模型（**默认值**，现网行为不变） | Opus |
-| `16k_zh_en` | **普方英大模型**（推荐）。普通话 + 粤语 + 英语 + 多种方言 | Opus |
+| `Hy-ASR` | 混元大模型实时识别（**默认值**，2026-12-17 起；见下文专节） | 裸 PCM |
+| `16k_zh` | 中文普通话通用模型（旧默认值；现为 Hy-ASR 被拒时的回退引擎） | Opus |
+| `16k_zh_en` | **普方英大模型**。普通话 + 粤语 + 英语 + 多种方言 | Opus |
 | `8k_zh` | 电话 8k 中文模型 | Opus |
 | `16k_multi_lang` | 多语种（15 种语言自动识别） | Opus |
-| `Hy-ASR` | 混元大模型实时识别（**实验性可选引擎**，见下文专节） | 裸 PCM |
 
 引擎名与上行格式成对（`engine_model_type` 决定 `voice_format`）：`Hy-ASR` 只收 PCM（`voice_format=1`），
 给它发 Opus 会得到空结果且不报错（2026-12-15 实测）。大小写变体与旧预览名 `Hy-ASR-3.0-preview`
 在加载配置时归一化为 `Hy-ASR`（服务端拒收小写 `hy-asr`）；其余引擎名原样透传。
-macOS 在开发者模式下于设置页提供引擎下拉；Windows 只能改 `config.toml` 的 `tencent_engine_model_type`。
+macOS 在设置页选腾讯时提供引擎下拉（Hy-ASR / 16k_zh / 16k_zh_en，对所有用户可见，不限开发者模式；
+其他引擎名改 `config.toml`）；Windows 只能改 `config.toml` 的 `tencent_engine_model_type`。
 
 ## WebSocket 协议
 
@@ -92,20 +93,38 @@ macOS 在开发者模式下于设置页提供引擎下拉；Windows 只能改 `c
 `4001` 也会在引擎不可用时出现：`Not support [engine_model_type: Hy-ASR]`（账号未开通大模型实时识别）。
 Hy-ASR 在握手确认之前收到任何 `code≠0` 都按「被拒」处理（见下文），不走整段失败。
 
-## Hy-ASR（混元大模型实时识别，实验性可选引擎）
+## Hy-ASR（混元大模型实时识别，默认引擎）
 
-腾讯混元大模型实时识别，对外引擎名 `Hy-ASR`。**默认引擎不变（`16k_zh`）**，要用需手动把
-`tencent_engine_model_type` 改成 `"Hy-ASR"`；是否换成默认值待 1~2 周自测后再定。
+腾讯混元大模型实时识别，对外引擎名 `Hy-ASR`。**2026-12-17 起为默认引擎**（此前默认 `16k_zh`；
+用户真机自测确认识别效果优于通用引擎后切换），`16k_zh` 保留为可选项与回退引擎。
 评估数据与结论（识别准确率、静音幻听、流量、延迟）：`scripts/e2e_test/hy_asr_eval/results/2026-12-15/SUMMARY.md`。
 双端同构：Windows `asr_client_tencent.cc` + `tencent_asr_engine.*` + `speech_energy_gate.*`，
 macOS `TencentASRClient.swift` + Core `TencentAsrEngine.swift` / `SpeechEnergyGate.swift`。
+
+### 旧配置迁移（默认值切换）
+
+两端的设置页保存都会把 `tencent_engine_model_type` 物化进 `config.toml`，所以光改代码默认值换不掉
+存量用户文件里的 `"16k_zh"`。做法是 app 维护的配置版本键 `config_version`（当前 `1`，保存配置时写入）：
+
+| 文件状态 | 加载结果 | 是否回写 |
+|----------|---------|---------|
+| 无 `config_version`（或 < 1）且引擎为 `"16k_zh"` | 视为旧默认值 → 换成 `"Hy-ASR"` | 回写整份配置并带上 `config_version = 1`（一次性） |
+| `config_version ≥ 1` 且引擎为 `"16k_zh"` | 用户选择，保留 | 否 |
+| 引擎为其他值（含键缺失、`Hy-ASR`） | 照常归一化/取默认 | 否 |
+| `config_version` 高于当前 app（降级安装） | 不迁移 | 否 |
+
+- 回写只发生在 TOML 解析成功的路径；逐行兜底解析（值没加引号的旧格式文件）是有损的，只在内存里迁移、不动文件。
+- 归一化先于迁移判定（`hy-asr` → `Hy-ASR` 不会被当成需要迁移的对象），判定只认归一化后的 `16k_zh`。
+- 判定函数：macOS `TencentAsrEngine.isLegacyDefault(_:fileConfigVersion:)`，Windows `IsLegacyTencentAsrDefault`。
+- 想留在通用引擎：macOS 设置页下拉选 `16k_zh`；Windows 手改 `tencent_engine_model_type = "16k_zh"` 并确保文件带 `config_version = 1`。
+- 账号未开通大模型实时识别时行为不变：握手确认之前被拒 → 回退 `16k_zh`（见下节），迁移后的用户无感降级、仍能出字。
 
 ### 上行
 
 - 只收裸 PCM：桌面端把设备上报的 Opus 帧本地解码（`AudioOpusDecoder`），按 40ms / 1280 字节一片上行；
   不足一片的零头在发 `end` 之前补发（滚动会话时补给旧连接）。流量约为 Opus 直传的 8 倍。
 - 设备每 40ms 出两帧 Opus（各 20ms），解码后恰好一片。通用引擎的封装函数 `ExtractTencentOpusFrame`
-  与默认引擎路径逐字节不变；PCM 上行另用 `ExtractTencentOpusPackets`（逐页逐 lacing 段拆包）。
+  与通用引擎（`16k_zh`）路径逐字节不变；PCM 上行另用 `ExtractTencentOpusPackets`（逐页逐 lacing 段拆包）。
 
 ### 握手与回退
 
@@ -197,12 +216,10 @@ asr_provider = "tencent"
 tencent_secret_id = "AKID..."
 tencent_secret_key = "..."
 tencent_appid = "1234567890"
-tencent_engine_model_type = "16k_zh_en"
+tencent_engine_model_type = "Hy-ASR"     # 默认：混元大模型实时识别（需在控制台开通；被拒自动回退 16k_zh）
+# 其他可选："16k_zh"（通用引擎）、"16k_zh_en"（普方英大模型）——均上行 Opus
 tencent_hotword_id = ""              # 可选，留空自动管理
 asr_hotwords = "小智,VoiceStick,语音输入"
-
-# 实验性：混元大模型实时识别（需在控制台开通；被拒自动回退 16k_zh）
-# tencent_engine_model_type = "Hy-ASR"
 ```
 
 ## 实现文件

@@ -574,6 +574,34 @@ XiaomiSettings ParseXiaomiSettings(const toml::table& table, const XiaomiSetting
     return settings;
 }
 
+// 从配置文件原文里取 config_version（没有/非法 = 0，即 config_version 引入前的旧文件）。
+// 逐行扫而不依赖 TOML 解析：legacy 逐行回退路径看不到未知键，同样要用它判断旧默认值迁移。
+// 句柄是函数内局部变量，返回前即关闭——随后的迁移回写要原子替换该文件，不能有占用句柄（B9）。
+int ConfigVersionInFile(const std::filesystem::path& path) {
+    std::ifstream input(path);
+    std::string line;
+    bool first_line = true;
+    while (std::getline(input, line)) {
+        if (first_line) {
+            first_line = false;
+            // 记事本存出的 UTF-8 可能带 BOM（toml++ 解析时会跳过它，这里得跟上），而 app 写出的
+            // 文件里 config_version 恒在首行：不剥掉就会把用户明确写的 16k_zh 误判成旧默认值。
+            constexpr std::string_view kUtf8Bom = "\xEF\xBB\xBF";
+            if (line.starts_with(kUtf8Bom)) line.erase(0, kUtf8Bom.size());
+        }
+        const std::string trimmed = Trim(line);
+        if (!trimmed.starts_with("config_version")) continue;
+        const auto eq = trimmed.find('=');
+        if (eq == std::string::npos) return 0;
+        // 去掉行内注释（config_version = 1  # …），IntValue 要求整串是整数。
+        std::string value = trimmed.substr(eq + 1);
+        const auto comment = value.find('#');
+        if (comment != std::string::npos) value.resize(comment);
+        return IntValue(Trim(value), 0);
+    }
+    return 0;
+}
+
 // 修复早期设置/引导对话框在 ASR 提供商切换时的字段映射 bug：Tencent SecretId
 // 被误写入 volcengine_api_key。触发回迁的条件：
 // - 当前提供商为 Tencent
@@ -608,6 +636,9 @@ AppConfig AppConfig::Load() {
 
 AppConfig AppConfig::Load(const std::filesystem::path& path) {
     AppConfig config = Defaults();
+    // 旧配置迁移要用的版本号：从原文取（两条解析路径共用，见 ConfigVersionInFile），
+    // 在打开下面的读句柄之前取好。
+    const int file_config_version = ConfigVersionInFile(path);
     std::ifstream input(path);
     if (!input) {
         // 首启无配置文件：也要预置热词分区并初始化活跃分类。
@@ -634,6 +665,13 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
         if (auto value = TomlTrimmedString(table, "tencent_appid")) config.tencent_appid = *value;
         if (auto value = TomlString(table, "tencent_engine_model_type")) {
             config.tencent_engine_model_type = NormalizeTencentAsrEngine(*value);
+        }
+        // 旧配置迁移：config_version 引入前落盘的 16k_zh 是旧默认值而非用户选择，换用新默认值
+        // 并回写（见 IsLegacyTencentAsrDefault）。
+        const bool needs_engine_default_migration_save = IsLegacyTencentAsrDefault(
+            config.tencent_engine_model_type, file_config_version);
+        if (needs_engine_default_migration_save) {
+            config.tencent_engine_model_type = std::string(kTencentHyAsrEngine);
         }
         if (auto value = TomlTrimmedString(table, "tencent_hotword_id")) config.tencent_hotword_id = *value;
         if (auto value = TomlTrimmedString(table, "llm_base_url")) config.llm_base_url = *value;
@@ -941,9 +979,8 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
         // 热词分区对齐：预置/迁移/活跃分类回退/投影同步（先于迁移保存，
         // 使旧 asr_hotwords 迁入默认分类的结果随迁移 Save 一并落盘）。
         NormalizeHotwordCategories(config);
-        if (MaybeRecoverTencentSecretId(config)) {
-            config.Save(path);
-        } else if (needs_wechat_trigger_migration_save) {
+        if (MaybeRecoverTencentSecretId(config) || needs_wechat_trigger_migration_save ||
+            needs_engine_default_migration_save) {
             config.Save(path);
         }
         return config;
@@ -954,6 +991,11 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
         // legacy 扁平格式无 trigger_mode 字段：从顶层 interaction_mode 继承并重置为 hold。
         legacy_config.wechat_input_method.trigger_mode = legacy_config.interaction_mode;
         legacy_config.interaction_mode = InteractionMode::kHoldToTalk;
+        // 旧配置迁移在 legacy 路径只在内存里生效、不为此回写：逐行解析读不全嵌套表，
+        // 拿它回写会丢配置（macOS 侧同策略）。
+        if (IsLegacyTencentAsrDefault(legacy_config.tencent_engine_model_type, file_config_version)) {
+            legacy_config.tencent_engine_model_type = std::string(kTencentHyAsrEngine);
+        }
         NormalizeHotwordCategories(legacy_config);
         if (MaybeRecoverTencentSecretId(legacy_config)) {
             legacy_config.Save(path);
@@ -1077,6 +1119,7 @@ void AppConfig::WriteTo(const std::filesystem::path& path) const {
         if (i != 0) paired << ",";
         paired << paired_device_ids[i];
     }
+    output << "config_version = " << kConfigVersion << "\n";
     output << "asr_provider = \"" << AsrProviderName(asr_provider) << "\"\n";
     output << "voicestick_api_key = \"" << TomlEscape(voicestick_api_key) << "\"\n";
     output << "voicestick_cloud_url = \"" << TomlEscape(voicestick_cloud_url) << "\"\n";

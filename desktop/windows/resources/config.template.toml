@@ -9,6 +9,10 @@
 #   scripts\build-msi.bat
 # build-msi.bat 会用该环境变量指向的真实配置覆盖本模板，密钥不进仓库。
 
+# 配置文件的迁移版本：app 保存配置时自动写入，无需手改。
+# （没有这一行的旧配置若引擎写着 "16k_zh"，首次加载会自动换成新默认值 "Hy-ASR" 并回写。）
+config_version = 1
+
 # ---- ASR 服务商：volcengine | tencent | voicestick_cloud（已从界面下线，仅供老配置兼容）----
 asr_provider = "tencent"
 
@@ -23,11 +27,11 @@ volcengine_api_key = ""
 tencent_secret_id = ""
 tencent_secret_key = ""
 tencent_appid = ""
-# 引擎模型：默认 "16k_zh"；"16k_zh_en" = 普方英大模型（普通话+粤语+英语+方言）；
-# "Hy-ASR" = 混元大模型实时识别（实验性可选引擎）：只收裸 PCM，桌面端本地解码后上行
-# （流量约为 Opus 的 8 倍）；被服务端拒绝时自动回退 16k_zh（10 分钟内不再试），
-# 单连接满 270s 自动滚动
-tencent_engine_model_type = "16k_zh"
+# 引擎模型：默认 "Hy-ASR" = 混元大模型实时识别（识别最准）：只收裸 PCM，桌面端本地解码后上行
+# （流量约为 Opus 的 8 倍）；需在腾讯云控制台开通大模型实时识别，被服务端拒绝时自动回退
+# 16k_zh（10 分钟内不再试），单连接满 270s 自动滚动。
+# 其他可选："16k_zh" = 通用引擎、"16k_zh_en" = 普方英大模型（普通话+粤语+英语+方言），均上行 Opus
+tencent_engine_model_type = "Hy-ASR"
 tencent_hotword_id = ""
 
 # ---- LLM 翻译/精修（OpenAI 兼容）----
