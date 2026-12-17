@@ -93,7 +93,9 @@ ctest --test-dir desktop\windows\build-x64 --output-on-failure -R voicestick_win
 
 `voicestick_windows_tests` 基于 `assert`，目前不支持按测试函数名过滤；新增核心测试时把 `Test...()` 函数加入 `desktop/windows/tests/core_tests.cc` 的 `main()`。`-R voicestick_integration_tests` 单独跑集成测试，需联网与 `volcengine_api_key`，无 key 时该测试返回 77 被 CTest 标记为 SKIP。
 
-⚠️ 集成测试会**写用户 config.toml**：`integration_tests.cc` 直接 `AppConfig::Load()` 用户文件，加载路径中 `MaybeRecoverTencentSecretId` 命中迁移或新增序列化字段时会 `Save()` 回写（2026-09-11 实证：跑集成测试把 `session_model` 行补写进了用户配置）。排查「配置莫名变化」时先对时间戳与测试运行时刻；根治需给集成测试换独立临时配置路径，尚未做。
+⚠️ 集成测试会**写用户 config.toml**：`integration_tests.cc` 直接 `AppConfig::Load()` 用户文件，加载路径中 `MaybeRecoverTencentSecretId` 命中迁移或新增序列化字段时会 `Save()` 回写（2026-09-11 实证：跑集成测试把 `session_model` 行补写进了用户配置；2026-12-17 实证：`config_version` 迁移把旧配置改写成新默认值）。排查「配置莫名变化」时先对时间戳与测试运行时刻。**2026-12-17 已改**：`integration_tests.cc` 复制真实 config 到临时副本再 `Load`，迁移只落副本（`2fd4f84c`），Load 路径不再污染用户配置；但 `AppConfig::Save()` 系列**仍无产品级路径注入缝**，其他测试/代码路径仍可能写真实 config，新增涉及 Save/SavePairedDevice* 的用例前先想这条（详见 `Doc/Expe/wechat-click-toggle-acceptance-defects-2026-09-11.md`）。
+
+⚠️ 测试断言**不能写死 LF**：Windows 上 `AppConfig::WriteTo` 走文本模式 `std::ofstream` 落盘会把 `\n` 转成 `\r\n`，而 `ReadTextFileForTest` 以 binary 读保留 CRLF——比对落盘文本内容的断言（`find`/`starts_with`）在 macOS 全绿、Windows 必红。断言前先归一化行尾（去 `\r`），**不要为让测试过而改产品落盘行为**。详见 `Doc/Expe/windows-test-assertion-lf-vs-crlf-2026-12-17.md`。
 
 运行应用：
 

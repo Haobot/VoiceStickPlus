@@ -931,30 +931,30 @@ void TestTencentLegacyDefaultEngineMigration() {
         std::ofstream out(temp);
         out << text;
     };
+    // Windows 上 WriteTo 用文本模式 std::ofstream 落盘会把 \n 转成 \r\n，而
+    // ReadTextFileForTest 以 std::ios::binary 读取保留 CRLF；断言里写死 LF 只在
+    // macOS（LF）成立。断言前把行尾归一成 \n，不动产品落盘行为。
+    const auto normalize_newlines = [](std::string text) {
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+        return text;
+    };
     std::filesystem::remove(temp);
 
     write("asr_provider = \"tencent\"\ntencent_engine_model_type = \"16k_zh\"\n");
     assert(AppConfig::Load(temp).tencent_engine_model_type == "Hy-ASR");
-    // ReadTextFileForTest 是二进制读取：Windows 上 AppConfig 用文本模式 ofstream 落盘，
-    // 换行会写成 CRLF（macOS 为 LF），断言前归一化行尾以同时兼容两端。
-    auto normalized = [](std::string text) {
-        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-        return text;
-    };
-    const std::string migrated_text = normalized(ReadTextFileForTest(temp));
+    const std::string migrated_text = normalize_newlines(ReadTextFileForTest(temp));
     assert(migrated_text.find("config_version = 1\n") != std::string::npos);
     assert(migrated_text.find("tencent_engine_model_type = \"Hy-ASR\"") != std::string::npos);
 
     // 带版本号的文件：16k_zh 是用户明确选择，原样保留、不回写。
     write("config_version = 1\nasr_provider = \"tencent\"\ntencent_engine_model_type = \"16k_zh\"\n");
     assert(AppConfig::Load(temp).tencent_engine_model_type == "16k_zh");
-    assert(normalized(ReadTextFileForTest(temp)).starts_with("config_version = 1\n"));
+    assert(normalize_newlines(ReadTextFileForTest(temp)).starts_with("config_version = 1\n"));
     // 带 BOM（记事本存出的 UTF-8）：版本号仍要认出来，不能把用户的选择当成旧默认值迁走。
     write("\xEF\xBB\xBF" "config_version = 1\nasr_provider = \"tencent\"\n"
           "tencent_engine_model_type = \"16k_zh\"\n");
     assert(AppConfig::Load(temp).tencent_engine_model_type == "16k_zh");
-    assert(normalized(ReadTextFileForTest(temp))
-               .starts_with("\xEF\xBB\xBF" "config_version = 1\n"));
+    assert(normalize_newlines(ReadTextFileForTest(temp)).starts_with("\xEF\xBB\xBF" "config_version = 1\n"));
 
     // 其他引擎、更高版本号都不迁移。
     write("asr_provider = \"tencent\"\ntencent_engine_model_type = \"16k_zh_en\"\n");

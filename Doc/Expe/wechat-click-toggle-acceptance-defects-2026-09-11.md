@@ -74,3 +74,36 @@ d4fbfd13 部署后用户仍报零音频。日志证明链路已全通（`capturi
 - WeType 诊断日志的会话生命周期要**两个进程联合读**：pid=voice 服务记 `abort reason=…`（finished_without_text=静音自行终止，composition_commit_timeout=提交卡死），pid=TSF 宿主记 `start_received`/`receive`（收到的识别文本）/`terminated composition`+`host_termination`；只有 `start_received` 而永无 terminated = composition 挂死。
 - 600ms 宽限是"音频存活窗口"的第一个估计值，真机复验后若仍有 commit 卡死优先调大它；副作用是停止路径同步阻塞事件线程 600ms，期间新按键会延迟处理。
 
+## 追加（2026-12-17）：上文遗留项预测成真——integration_tests 回写真实用户 config
+
+上文「遗留/观察项」第 45 行写明："`integration_tests.cc` 的 `AppConfig::Load()` 经 `MaybeRecoverTencentSecretId` 迁移保存仍会规范式回写用户 config"。本次 Hy-ASR 默认引擎 Windows 端验证期间（2026-12-17）**实际发生**，且比"内容保真/mtime 变化"更严重——是 `config_version` 迁移把用户旧配置改写了。
+
+### 症状与判据
+
+- 跑 CTest 期间（09:39:38）用户 `%APPDATA%\VoiceStick\config.toml` 被改写：原「无 `config_version` + `tencent_engine_model_type = "16k_zh"`」旧配置 → `config_version = 1` + `tencent_engine_model_type = "Hy-ASR"`。
+- 判据：**跑 Windows 测试前后 config.toml 的 mtime 变了 = 被测试写过**；内容对不对是另一回事，mtime 变就是污染（与本节 2026-09-11 的 md5 比对法同一思路）。
+- 污染链路：`integration_tests.cc:720` 无参 `AppConfig::Load()` → `Load(ConfigPath())` → 命中 `IsLegacyTencentAsrDefault` 迁移 → `Save(ConfigPath())` 写回**真实**配置。
+
+### 修复（2fd4f84c）
+
+测试侧隔离：把真实 config **复制到临时副本**再 `AppConfig::Load(test_config)`，迁移只落在副本上；火山 key 从副本读取，值与真配置一致；两处 `return` 前清理临时文件。
+
+```cpp
+const std::filesystem::path test_config =
+    std::filesystem::temp_directory_path() / "voicestick_integration_test_config.toml";
+std::filesystem::remove(test_config);  // 清掉上次残留
+if (std::filesystem::exists(real_config)) {
+    std::filesystem::copy_file(real_config, test_config);
+}
+AppConfig config = AppConfig::Load(test_config);
+```
+
+**注意范围**：这是「integration_tests 的 Load 路径」隔离，**不是**上文第 38 行说的产品级路径注入缝根治。`AppConfig::Save()` 系列仍无路径注入缝，其他测试/代码路径仍可能写真实 config。
+
+### 遗留（仍欠）
+
+- `AppConfig` 落盘路径注入缝（构造时注入 ConfigPath 或 portable 重定向）**仍未做**——产品级根治，见上文第 38 行。
+- `VoiceStickCoordinator` 的侧车 JSON（`hotword_evicted.json`、`default_device_switch_state.json`）走 `ConfigSnapshot()->ConfigPath().parent_path()`，仍写真实配置目录旁；属运行时正常行为，但测试跑集成用例时会留下文件。影响远小于改写 config.toml 本体，暂不处理。
+- `2fd4f84c` 的修复**未经 Windows CTest 复验**（macOS 侧两测试文件链依赖 `<windows.h>` 无法编译），需在 Windows 机上重跑确认。
+
+

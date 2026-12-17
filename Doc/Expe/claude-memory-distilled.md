@@ -478,7 +478,7 @@ Qt 迁移暂缓；优先"随包带 VB-CABLE 原始 zip+首启自动装驱动+自
 
 2026-07-15 完成 L0/L1/L3/L4 闭环（方案 `Doc/Plan/windows-e2e-test-plan.md`，后续 `Doc/Plan/windows-e2e-next-steps.md`）。资产：12 条语料（pcm/ogg/txt）+ `scripts/e2e_test/` 脚本 + `voicestick_integration_tests` CMake 目标。
 
-### 6.1 L1 集成测试四个坑（`desktop/windows/tests/integration_tests.cc`）
+### 6.1 L1 集成测试五个坑（`desktop/windows/tests/integration_tests.cc`）
 
 真实火山 AsrClientWin+FakeBleCentral 注入语料 ogg→ASR→Paste→CER 断言，12 条全通过：
 
@@ -486,6 +486,9 @@ Qt 迁移暂缓；优先"随包带 VB-CABLE 原始 zip+首启自动装驱动+自
 2. **帧间必须 40ms 节流**：一次性灌入全部 Opus 帧致 ASR WebSocket 突发拥堵，partial 不完整且 final 不返回。FakeAsrClient 不涉及时序，单测发现不了——**真实 ASR 测试必须模拟实时节奏**。
 3. **button_down 到 button_up ≥ 0.5s**（`kMinimumRecordingDurationSeconds`），否则 `HandlePrimaryButtonUp`(行 1114) 触发 CancelShortRecording 不启动 ASR。
 4. **AsrClientWin 不在 voicestick_core**（外壳层），integration_tests 需单独编入 `src/asr_client_win.cc`（链接 voicestick_core+winhttp+bcrypt）。
+5. **无参 `AppConfig::Load()` 会写真实用户 config**（2026-12-17 实证）：走 `ConfigPath()`，命中 `config_version` 迁移即 `Save()` 回写 `%APPDATA%\VoiceStick\config.toml`（把用户旧配置改写成新默认值）。**必须复制真实 config 到临时副本再 `Load(test_config)`**，迁移只落副本；跑测试前后对 config.toml 做 md5/mtime 比对是防回归硬验证。产品级 `Save()` 路径注入缝仍欠，见 `Doc/Expe/wechat-click-toggle-acceptance-defects-2026-09-11.md`。
+
+另（跨测试套件通用）：**比对落盘文本内容的断言不能写死 LF**——Windows 上 `WriteTo` 文本模式落盘转 `\r\n`、`ReadTextFileForTest` binary 读保留 CRLF，macOS 全绿 Windows 必红；断言前归一化行尾，勿改产品落盘行为。详见 `Doc/Expe/windows-test-assertion-lf-vs-crlf-2026-12-17.md`。
 
 CER：UTF-8 按字符拆分+编辑距离 DP；数字/中英混合语料 CER 不稳改用关键实体包含判定（case-insensitive）。无 key 时 return 77（CTest SKIP）。增量编译：`vcvars64.bat + cmake --build --target voicestick_integration_tests`（<10s，避免 build_win.bat 6 分钟全量）。
 
@@ -662,3 +665,4 @@ targeted 替换在 Chromium 系目标（Electron AXTextArea/浏览器 textarea�
 - **资源持有类对象绝不进 weak + 生产构造测试盲区（2026-10-29）**：macOS 本地 ASR 上线即卡 listening——引擎只被 ctx weak 持有，start 返回即释放，sendOggOpusChunk 守卫静默丢音频；状态机单测全走 engineOverride 注入零覆盖该路径。判据=回放 DebugAudio 会话（Tools/AsrReplayCli）零回调、日志零记录。另：git 走代理被断时用 SwiftPM 全局缓存镜像 + GIT_CONFIG_COUNT 注入 insteadOf 离线构建（mirror 目录带 .git、base 不带）。详见 `Doc/Expe/local-llm-alignment-task-shape-lessons-2026-10-28.md` 追加二。
 - **语音输入 targeted 替换「命中却零变化」（2026-10-29）**：AX 选区/光标写入在 Chromium 系目标经 renderer 异步生效，写后立即读回必拿旧值 → 验证式注入误判「读回不符」放弃；修=读回/终验小步轮询。律：**平台写成功 ≠ 已落地**，带验证的注入必须轮询确认；验收必须覆盖 Electron/浏览器目标。判据：`voice_targeted action=...` 后零日志=执行环节静默失败（Windows <950abd4 旧二进制同样适用，新版有 readback retry/mismatch/result=ok）。详见 `Doc/Expe/targeted-replace-chromium-ax-async-write-2026-10-29.md`。
 - **发布轨道与 CHANGELOG 对账（2026-11-04）**：main 分支 + Mac 直接 gh 建 Release（预签名轨道废弃）；Windows 长无信号 ≠ 失败（6h20m 停滞仍完成），绝不代做对方职责；build-macos.sh 原地盖源 Info.plist 版本戳（构建后 checkout 恢复）。CHANGELOG 归段唯一标准=`git tag --contains` 最早 tag；条目定位用核心文件首笔历史（`--diff-filter=A`），message grep 不可靠；「入库版本」≠「分发版本」按分发归段；发布时 Unreleased 随手毕业 + tag/段列表 diff 对账（本次挖出：两流浪 Unreleased、v2.4.10 段错位、v2.4.0~2.4.6 整线缺段、v2.3.8 伪段）。详见 `Doc/Expe/release-250-dual-machine-direct-gh-2026-11-04.md` 与 `Doc/Expe/changelog-structure-reconciliation-2026-11-04.md`。
+- **Windows 测试自身两个坑（2026-12-17，Hy-ASR 验证抓出）**：①**比对落盘文本的断言写死 LF 必红**——`WriteTo` 文本模式落盘转 `\r\n`、`ReadTextFileForTest` binary 读保留 CRLF，判据=「值断言绿 + 文本断言红 + 残留临时文件字节是 \r\n」（不是产品缺陷，修=断言前归一化行尾，勿改落盘行为），macOS 2500/2500 全绿仍漏掉此红；②**`integration_tests` 无参 `AppConfig::Load()` 会迁移回写真实用户 config**（把旧配置改写成新默认值），修=复制临时副本再 Load，跑测试前后 md5/mtime 比对 config.toml 是硬验证（产品级 `Save()` 路径注入缝仍欠）。详见 `Doc/Expe/windows-test-assertion-lf-vs-crlf-2026-12-17.md` 与 `Doc/Expe/wechat-click-toggle-acceptance-defects-2026-09-11.md` 追加节。
