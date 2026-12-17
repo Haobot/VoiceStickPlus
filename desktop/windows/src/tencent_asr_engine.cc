@@ -56,6 +56,10 @@ std::string NormalizeTencentAsrEngine(std::string_view raw) {
     return trimmed;
 }
 
+std::vector<std::string_view> SelectableTencentAsrEngines() {
+    return {kTencentHyAsrEngine, kTencentAsrFallbackEngine, "16k_zh_en"};
+}
+
 bool IsLegacyTencentAsrDefault(std::string_view configured, int file_config_version) {
     return file_config_version < kConfigVersion &&
            NormalizeTencentAsrEngine(configured) == kTencentAsrFallbackEngine;

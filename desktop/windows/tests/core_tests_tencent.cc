@@ -6,6 +6,7 @@
 #include "speech_energy_gate.h"
 #include "tencent_asr_engine.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -934,19 +935,26 @@ void TestTencentLegacyDefaultEngineMigration() {
 
     write("asr_provider = \"tencent\"\ntencent_engine_model_type = \"16k_zh\"\n");
     assert(AppConfig::Load(temp).tencent_engine_model_type == "Hy-ASR");
-    const std::string migrated_text = ReadTextFileForTest(temp);
+    // ReadTextFileForTest 是二进制读取：Windows 上 AppConfig 用文本模式 ofstream 落盘，
+    // 换行会写成 CRLF（macOS 为 LF），断言前归一化行尾以同时兼容两端。
+    auto normalized = [](std::string text) {
+        text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+        return text;
+    };
+    const std::string migrated_text = normalized(ReadTextFileForTest(temp));
     assert(migrated_text.find("config_version = 1\n") != std::string::npos);
     assert(migrated_text.find("tencent_engine_model_type = \"Hy-ASR\"") != std::string::npos);
 
     // 带版本号的文件：16k_zh 是用户明确选择，原样保留、不回写。
     write("config_version = 1\nasr_provider = \"tencent\"\ntencent_engine_model_type = \"16k_zh\"\n");
     assert(AppConfig::Load(temp).tencent_engine_model_type == "16k_zh");
-    assert(ReadTextFileForTest(temp).starts_with("config_version = 1\n"));
+    assert(normalized(ReadTextFileForTest(temp)).starts_with("config_version = 1\n"));
     // 带 BOM（记事本存出的 UTF-8）：版本号仍要认出来，不能把用户的选择当成旧默认值迁走。
     write("\xEF\xBB\xBF" "config_version = 1\nasr_provider = \"tencent\"\n"
           "tencent_engine_model_type = \"16k_zh\"\n");
     assert(AppConfig::Load(temp).tencent_engine_model_type == "16k_zh");
-    assert(ReadTextFileForTest(temp).starts_with("\xEF\xBB\xBF" "config_version = 1\n"));
+    assert(normalized(ReadTextFileForTest(temp))
+               .starts_with("\xEF\xBB\xBF" "config_version = 1\n"));
 
     // 其他引擎、更高版本号都不迁移。
     write("asr_provider = \"tencent\"\ntencent_engine_model_type = \"16k_zh_en\"\n");
@@ -964,6 +972,23 @@ void TestTencentLegacyDefaultEngineMigration() {
     std::filesystem::remove(temp);
 }
 
+void TestTencentSelectableEngines() {
+    // 设置页「腾讯引擎模型」下拉的候选与顺序，与 macOS TencentAsrEngine.selectable
+    // 的 id 同口径（Windows 显示文案由本地化表决定）：默认项恒为第一位且就是
+    // AppConfig 默认引擎，普通用户可在这里改回通用引擎。
+    const auto engines = SelectableTencentAsrEngines();
+    assert(engines.size() == 3);
+    assert(engines[0] == kTencentHyAsrEngine);
+    assert(engines[1] == "16k_zh");
+    assert(engines[2] == "16k_zh_en");
+    // 下拉首项 == 新配置默认引擎：保证「默认 HY-ASR」在界面上与配置一致。
+    assert(engines[0] == AppConfig::Defaults().tencent_engine_model_type);
+    // 候选里的名字上行格式成对：Hy-ASR 只收 PCM，其余引擎收 Opus。
+    assert(TencentAsrRequiresPcm(engines[0]));
+    assert(!TencentAsrRequiresPcm(engines[1]));
+    assert(!TencentAsrRequiresPcm(engines[2]));
+}
+
 // Suite entry: core_tests.cc main() calls this once.
 void RunTencentBatchTests() {
     TestTencentProviderSelection();
@@ -975,6 +1000,7 @@ void RunTencentBatchTests() {
     TestTencentHyUrlConstruction();
     TestTencentEngineNormalizedOnLoad();
     TestTencentLegacyDefaultEngineMigration();
+    TestTencentSelectableEngines();
     TestTencentEngineNormalization();
     TestTencentHySuppressionCooldown();
     TestTencentRolloverLines();

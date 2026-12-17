@@ -64,6 +64,11 @@ inline constexpr int kTencentAsrHySuppressCooldownSeconds = 600;
 // 当前仍被接受但随时可能下线。其余引擎名原样透传（未知名字交给服务端报错）。
 std::string NormalizeTencentAsrEngine(std::string_view raw);
 
+// 设置界面「腾讯引擎模型」下拉可选的引擎（顺序即下拉顺序；默认项恒为第一位，
+// 与 AppConfig 默认值一致）。与 macOS VoiceStickCore.TencentAsrEngine.selectable
+// 的 id 顺序同口径；显示文案由各端本地化层决定（Windows: kSettingsTencentEngine*）。
+std::vector<std::string_view> SelectableTencentAsrEngines();
+
 // 旧配置迁移：config_version 引入之前，app 每次保存配置（以及安装模板预置）都会把当时的
 // 默认引擎 16k_zh 原样写进文件——那是「没选过」，不是用户的选择。所以没有版本号的老文件里
 // 写着 16k_zh 时换用新默认值（加载后回写 config_version）；带版本号的文件里 16k_zh 一律

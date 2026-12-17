@@ -46,8 +46,9 @@ asr.cloud.tencent.com/asr/v2/<appid>?engine_model_type=...&expired=...&needvad=.
 引擎名与上行格式成对（`engine_model_type` 决定 `voice_format`）：`Hy-ASR` 只收 PCM（`voice_format=1`），
 给它发 Opus 会得到空结果且不报错（2026-12-15 实测）。大小写变体与旧预览名 `Hy-ASR-3.0-preview`
 在加载配置时归一化为 `Hy-ASR`（服务端拒收小写 `hy-asr`）；其余引擎名原样透传。
-macOS 在设置页选腾讯时提供引擎下拉（Hy-ASR / 16k_zh / 16k_zh_en，对所有用户可见，不限开发者模式；
-其他引擎名改 `config.toml`）；Windows 只能改 `config.toml` 的 `tencent_engine_model_type`。
+双端在设置页选腾讯时都提供「腾讯引擎模型」下拉（Hy-ASR / 16k_zh / 16k_zh_en，对所有用户可见，
+不限开发者模式；其他引擎名改 `config.toml` 的 `tencent_engine_model_type`）。Windows 设置页的
+「资源 ID」行只对火山引擎保留（开发者模式可见），腾讯云下由「腾讯引擎模型」替代。
 
 ## WebSocket 协议
 
@@ -116,7 +117,7 @@ macOS `TencentASRClient.swift` + Core `TencentAsrEngine.swift` / `SpeechEnergyGa
 - 回写只发生在 TOML 解析成功的路径；逐行兜底解析（值没加引号的旧格式文件）是有损的，只在内存里迁移、不动文件。
 - 归一化先于迁移判定（`hy-asr` → `Hy-ASR` 不会被当成需要迁移的对象），判定只认归一化后的 `16k_zh`。
 - 判定函数：macOS `TencentAsrEngine.isLegacyDefault(_:fileConfigVersion:)`，Windows `IsLegacyTencentAsrDefault`。
-- 想留在通用引擎：macOS 设置页下拉选 `16k_zh`；Windows 手改 `tencent_engine_model_type = "16k_zh"` 并确保文件带 `config_version = 1`。
+- 想留在通用引擎：双端设置页「腾讯引擎模型」下拉选 `16k_zh`（经设置页保存会自动写入 `config_version = 1`）；手改 `tencent_engine_model_type = "16k_zh"` 时须确保文件带 `config_version = 1`。
 - 账号未开通大模型实时识别时行为不变：握手确认之前被拒 → 回退 `16k_zh`（见下节），迁移后的用户无感降级、仍能出字。
 
 ### 上行

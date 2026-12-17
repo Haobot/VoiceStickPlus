@@ -10,7 +10,7 @@ namespace voicestick {
 namespace {
 
 constexpr std::size_t kStringCount =
-    static_cast<std::size_t>(StringId::kVoiceWinCommandCut) + 1;
+    static_cast<std::size_t>(StringId::kSettingsTencentEngineUnset) + 1;
 
 using StringTable = std::array<std::string_view, kStringCount>;
 
@@ -700,6 +700,20 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kVoiceWinCommandCopy)] = "Copy shortcut sent";
     table[Index(StringId::kVoiceWinCommandPaste)] = "Paste shortcut sent";
     table[Index(StringId::kVoiceWinCommandCut)] = "Cut shortcut sent";
+    table[Index(StringId::kSettingsTencentEngine)] = "Tencent Engine Model";
+    table[Index(StringId::kSettingsTencentEngineHint)] =
+        "Hy-ASR (large-model, the default) is the most accurate but uploads raw PCM (about "
+        "8× the traffic of Opus) and needs the large-model real-time ASR service enabled on "
+        "your Tencent Cloud account; if the server rejects it, the app falls back to 16k_zh "
+        "automatically. 16k_zh / 16k_zh_en upload Opus. Set other engine names via "
+        "tencent_engine_model_type in config.toml.";
+    table[Index(StringId::kSettingsTencentEngineHy)] =
+        "Hy-ASR (default, large-model 2.0, PCM)";
+    table[Index(StringId::kSettingsTencentEngine16kZh)] =
+        "16k_zh (general engine, Opus)";
+    table[Index(StringId::kSettingsTencentEngine16kZhEn)] =
+        "16k_zh_en (large-model 1.0, zh/yue/en)";
+    table[Index(StringId::kSettingsTencentEngineUnset)] = "(not set)";
     return table;
 }
 
@@ -1333,6 +1347,18 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kVoiceWinCommandCopy)] = "已发送复制";
     table[Index(StringId::kVoiceWinCommandPaste)] = "已发送粘贴";
     table[Index(StringId::kVoiceWinCommandCut)] = "已发送剪切";
+    table[Index(StringId::kSettingsTencentEngine)] = "腾讯引擎模型";
+    table[Index(StringId::kSettingsTencentEngineHint)] =
+        "默认 Hy-ASR（大模型）识别最准，但上行裸 PCM（流量约为 Opus 的 8 倍），且需在腾讯云"
+        "控制台开通大模型实时识别；被服务端拒绝时自动回退 16k_zh。16k_zh / 16k_zh_en 上行 "
+        "Opus。其他引擎名请在 config.toml 的 tencent_engine_model_type 里改。";
+    table[Index(StringId::kSettingsTencentEngineHy)] =
+        "Hy-ASR（默认，大模型 2.0，上行 PCM）";
+    table[Index(StringId::kSettingsTencentEngine16kZh)] =
+        "16k_zh（通用引擎，上行 Opus）";
+    table[Index(StringId::kSettingsTencentEngine16kZhEn)] =
+        "16k_zh_en（大模型 1.0：普/粤/英/方言）";
+    table[Index(StringId::kSettingsTencentEngineUnset)] = "（未设置）";
     return table;
 }
 

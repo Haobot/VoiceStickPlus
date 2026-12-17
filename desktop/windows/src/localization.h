@@ -659,6 +659,14 @@ enum class StringId {
     kVoiceWinCommandCopy,           // "Copy shortcut sent" / "已发送复制"
     kVoiceWinCommandPaste,          // "Paste shortcut sent" / "已发送粘贴"
     kVoiceWinCommandCut,            // "Cut shortcut sent" / "已发送剪切"
+    // 腾讯引擎模型（设置页「语音识别」区，选腾讯云时显示；文案对齐 macOS
+    // settingsTencentEngine*）：只能在末尾追加，kStringCount 哨兵与中英双表同步更新。
+    kSettingsTencentEngine,         // "Tencent Engine Model" / "腾讯引擎模型"
+    kSettingsTencentEngineHint,     // 默认 Hy-ASR / 流量 / 自动回退说明
+    kSettingsTencentEngineHy,       // 下拉项：Hy-ASR（默认，大模型 2.0）
+    kSettingsTencentEngine16kZh,    // 下拉项：16k_zh（通用引擎，上行 Opus）
+    kSettingsTencentEngine16kZhEn,  // 下拉项：16k_zh_en（大模型 1.0）
+    kSettingsTencentEngineUnset,    // "（未设置）" / "(not set)"
 };
 
 // 返回 UTF-8 本地化文本

@@ -61,7 +61,6 @@ final class SettingsWindowController: NSWindowController {
     private var localModelRow: NSStackView?
     private var localModelsDirRow: NSStackView?
     private var localStatusRow: NSStackView?
-    private var localModelsDirHintRow: NSStackView?
     // 本地文本精修（provider=local 时的条件区块；checkbox 与「文本精修」区块的
     // refineButton 同步——两者绑同一顶层 refine_enabled）。
     private let localRefineButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
@@ -78,7 +77,6 @@ final class SettingsWindowController: NSWindowController {
     private var apiKeyRow: NSStackView?
     private var resourceRow: NSStackView?
     private var tencentEngineRow: NSStackView?
-    private var tencentEngineHintRow: NSStackView?
     private var refinePromptRow: NSStackView?
     private var llmBaseURLRow: NSStackView?
     private var llmAPIKeyRow: NSStackView?
@@ -90,7 +88,6 @@ final class SettingsWindowController: NSWindowController {
     private var imuDebugRow: NSStackView?
     private var hotwordCandidateSectionTitle: NSView?
     private var hotwordCandidateRow: NSStackView?
-    private var hotwordCandidateHintRow: NSView?
     private var audioSectionTitle: NSView?
     private var debugAudioRow: NSStackView?
     private var debugDirRow: NSStackView?
@@ -201,13 +198,13 @@ final class SettingsWindowController: NSWindowController {
         let resourceRow = row(label: tr(.settingsResourceId), control: resourcePopup)
         self.resourceRow = resourceRow
         stack.addArrangedSubview(resourceRow)
-        // 腾讯引擎模型行 + 说明（显隐见 updateVisibility）。
-        let tencentEngineRow = row(label: tr(.settingsTencentEngine), control: tencentEnginePopup)
+        // 腾讯引擎模型行（引擎说明挂在标签旁 ⓘ 的悬停 toolTip）。
+        let tencentEngineRow = row(
+            label: tr(.settingsTencentEngine), control: tencentEnginePopup,
+            infoTip: tr(.settingsTencentEngineHint)
+        )
         self.tencentEngineRow = tencentEngineRow
         stack.addArrangedSubview(tencentEngineRow)
-        let tencentEngineHint = hintRow(tr(.settingsTencentEngineHint))
-        tencentEngineHintRow = tencentEngineHint
-        stack.addArrangedSubview(tencentEngineHint)
         // 本地语音识别（离线）条件行（显隐见 updateVisibility；顺序对齐 Windows：
         // provider → 密钥/资源 → 模型 → 模型目录 → 状态+下载 → 热词）。
         localModelPopup.removeAllItems()
@@ -228,7 +225,10 @@ final class SettingsWindowController: NSWindowController {
         localModelsDirField.widthAnchor.constraint(equalToConstant: 240).isActive = true
         localDirControl.addArrangedSubview(localModelsDirField)
         localDirControl.addArrangedSubview(localBrowseButton)
-        let localModelsDirRow = row(label: tr(.settingsLocalModelsDir), control: localDirControl)
+        let localModelsDirRow = row(
+            label: tr(.settingsLocalModelsDir), control: localDirControl,
+            infoTip: tr(.settingsLocalModelsDirHint)
+        )
         self.localModelsDirRow = localModelsDirRow
         stack.addArrangedSubview(localModelsDirRow)
         downloadModelsButton.title = tr(.settingsDownloadModels)
@@ -247,9 +247,6 @@ final class SettingsWindowController: NSWindowController {
         let localStatusRow = row(label: "", control: localStatusControl)
         self.localStatusRow = localStatusRow
         stack.addArrangedSubview(localStatusRow)
-        let localHint = hintRow(tr(.settingsLocalModelsDirHint))
-        localModelsDirHintRow = localHint
-        stack.addArrangedSubview(localHint)
         // 本地文本精修（对齐 Windows 本地区块：复选框 + 模型状态）。
         localRefineButton.title = tr(.settingsLocalRefine)
         localRefineButton.target = self
@@ -265,11 +262,15 @@ final class SettingsWindowController: NSWindowController {
         self.localRefineRow = localRefineRow
         stack.addArrangedSubview(localRefineRow)
         configureMultiline(textView: hotwordsTextView, scrollView: hotwordsScrollView, height: 78)
-        stack.addArrangedSubview(row(label: tr(.settingsHotwords), control: hotwordsScrollView))
-        stack.addArrangedSubview(hintRow(tr(.settingsHotwordsHint)))
+        stack.addArrangedSubview(row(
+            label: tr(.settingsHotwords), control: hotwordsScrollView,
+            infoTip: tr(.settingsHotwordsHint)
+        ))
 
         // ===== 热词候选（有候选才显示，对齐 Windows 布局 lambda 判定）=====
-        let candidateTitle = sectionTitle(tr(.settingsSectionHotwordCandidates))
+        let candidateTitle = sectionTitle(
+            tr(.settingsSectionHotwordCandidates), infoTip: tr(.settingsHotwordCandidatesHint)
+        )
         hotwordCandidateSectionTitle = candidateTitle
         stack.addArrangedSubview(candidateTitle)
         candidatePopup.target = self
@@ -291,9 +292,6 @@ final class SettingsWindowController: NSWindowController {
         let candidateRow = row(label: "", control: candidateControl)
         hotwordCandidateRow = candidateRow
         stack.addArrangedSubview(candidateRow)
-        let candidateHint = hintRow(tr(.settingsHotwordCandidatesHint))
-        hotwordCandidateHintRow = candidateHint
-        stack.addArrangedSubview(candidateHint)
 
         // ===== 文本精修 =====
         stack.addArrangedSubview(sectionTitle(tr(.settingsSectionRefine)))
@@ -328,7 +326,9 @@ final class SettingsWindowController: NSWindowController {
         stack.addArrangedSubview(outputRow)
 
         // ===== 语音编辑（Doc/Plan/voice-edit-commands.md §9.2；默认开，非开发者模式也可见）=====
-        stack.addArrangedSubview(sectionTitle(tr(.settingsSectionVoiceEdit)))
+        stack.addArrangedSubview(sectionTitle(
+            tr(.settingsSectionVoiceEdit), infoTip: tr(.settingsVoiceEditHint)
+        ))
         voiceEditButton.title = tr(.settingsVoiceEditEnabled)
         voiceEditButton.target = self
         voiceEditButton.action = #selector(voiceEditToggled)
@@ -366,7 +366,6 @@ final class SettingsWindowController: NSWindowController {
         let alignRow = row(label: "", control: alignControl)
         voiceEditAlignRow = alignRow
         stack.addArrangedSubview(alignRow)
-        stack.addArrangedSubview(hintRow(tr(.settingsVoiceEditHint)))
 
         // ===== 系统 =====
         let systemTitle = sectionTitle(tr(.settingsSectionSystem))
@@ -640,11 +639,9 @@ final class SettingsWindowController: NSWindowController {
         // 引擎是默认值（Hy-ASR），必须让普通用户也能改回通用引擎，不再只限开发者模式。
         let tencentEngineHidden = currentDisplayedProvider != .tencent || localSelected
         tencentEngineRow?.isHidden = tencentEngineHidden
-        tencentEngineHintRow?.isHidden = tencentEngineHidden
         localModelRow?.isHidden = !localSelected
         localModelsDirRow?.isHidden = !localSelected
         localStatusRow?.isHidden = !localSelected
-        localModelsDirHintRow?.isHidden = !localSelected
         localRefineRow?.isHidden = !localSelected
         voiceEditAlignRow?.isHidden = voiceEditButton.state != .on
         llmBaseURLRow?.isHidden = !developerMode
@@ -673,7 +670,6 @@ final class SettingsWindowController: NSWindowController {
         let hasCandidates = candidatePopup.numberOfItems > 0
         hotwordCandidateSectionTitle?.isHidden = !hasCandidates
         hotwordCandidateRow?.isHidden = !hasCandidates
-        hotwordCandidateHintRow?.isHidden = !hasCandidates
 
         updateApplyTrialButton()
     }
@@ -1140,14 +1136,21 @@ final class SettingsWindowController: NSWindowController {
         }
     }
 
-    private func sectionTitle(_ title: String) -> NSTextField {
+    private func sectionTitle(_ title: String, infoTip: String? = nil) -> NSView {
         let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 13, weight: .semibold)
         label.textColor = .secondaryLabelColor
-        return label
+        guard let infoTip else { return label }
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 6
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(infoIcon(infoTip))
+        return row
     }
 
-    private func row(label: String, control: NSView) -> NSStackView {
+    private func row(label: String, control: NSView, infoTip: String? = nil) -> NSStackView {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -1159,28 +1162,34 @@ final class SettingsWindowController: NSWindowController {
         if control is NSTextField || control is NSPopUpButton || control is NSStackView || control is NSScrollView {
             control.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
         }
-        row.addArrangedSubview(labelView)
+        if let infoTip {
+            // 说明挂到标签旁 ⓘ 的悬停 toolTip，不再占用页面行。
+            let labelColumn = NSStackView()
+            labelColumn.orientation = .horizontal
+            labelColumn.alignment = .centerY
+            labelColumn.spacing = 4
+            labelColumn.addArrangedSubview(labelView)
+            labelColumn.addArrangedSubview(infoIcon(infoTip))
+            row.addArrangedSubview(labelColumn)
+        } else {
+            row.addArrangedSubview(labelView)
+        }
         row.addArrangedSubview(control)
         return row
     }
 
-    private func hintRow(_ text: String) -> NSStackView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 12
-
-        let spacer = NSView()
-        spacer.widthAnchor.constraint(equalToConstant: 120).isActive = true
-
-        let label = NSTextField(labelWithString: text)
-        label.textColor = .secondaryLabelColor
-        label.font = .systemFont(ofSize: 11)
-        label.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
-
-        row.addArrangedSubview(spacer)
-        row.addArrangedSubview(label)
-        return row
+    /// 说明入口 ⓘ：悬停显示完整说明（替代原先直接铺在页面上的 hintRow 文本）。
+    private func infoIcon(_ tip: String) -> NSView {
+        let configuration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        let symbol = NSImage(systemSymbolName: "info.circle", accessibilityDescription: tip)?
+            .withSymbolConfiguration(configuration)
+        symbol?.isTemplate = true
+        let imageView = NSImageView(image: symbol ?? NSImage(size: NSSize(width: 16, height: 16)))
+        imageView.contentTintColor = .secondaryLabelColor
+        imageView.toolTip = tip
+        imageView.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        imageView.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        return imageView
     }
 }
 
