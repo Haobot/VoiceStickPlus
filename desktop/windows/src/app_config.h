@@ -350,7 +350,8 @@ struct AppConfig {
     std::string tencent_secret_id;
     std::string tencent_secret_key;
     std::string tencent_appid;
-    std::string tencent_engine_model_type = "16k_zh";
+    // 默认引擎 Hy-ASR（2026-12-17 起；能力与回退见 tencent_asr_engine.h）。
+    std::string tencent_engine_model_type = "Hy-ASR";
     std::string tencent_hotword_id;
     std::string llm_base_url = "https://api.openai.com/v1";
     std::string llm_api_key;

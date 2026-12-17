@@ -1,0 +1,62 @@
+{
+ "clips": 14,
+ "total_seconds": 52.1,
+ "variants": {
+  "zh_prod": {
+   "label": "现网 16k_zh 无热词",
+   "ok": 14,
+   "empty": 0,
+   "tail_p50_ms": 116,
+   "tail_max_ms": 142,
+   "first_partial_p50_ms": 779
+  },
+  "zh_hw": {
+   "label": "16k_zh + 热词",
+   "ok": 14,
+   "empty": 0,
+   "tail_p50_ms": 112,
+   "tail_max_ms": 210,
+   "first_partial_p50_ms": 762
+  },
+  "hy_base": {
+   "label": "Hy-ASR 无热词",
+   "ok": 14,
+   "empty": 0,
+   "tail_p50_ms": 301,
+   "tail_max_ms": 471,
+   "first_partial_p50_ms": 925
+  },
+  "hy_hw": {
+   "label": "Hy-ASR + 热词",
+   "ok": 14,
+   "empty": 0,
+   "tail_p50_ms": 339,
+   "tail_max_ms": 421,
+   "first_partial_p50_ms": 900
+  }
+ },
+ "pairs": [
+  {
+   "x": "zh_prod",
+   "y": "zh_hw",
+   "comparable": 14,
+   "identical_after_normalization": 13,
+   "differing": 1
+  },
+  {
+   "x": "zh_prod",
+   "y": "hy_base",
+   "comparable": 14,
+   "identical_after_normalization": 7,
+   "differing": 7
+  },
+  {
+   "x": "hy_base",
+   "y": "hy_hw",
+   "comparable": 14,
+   "identical_after_normalization": 11,
+   "differing": 3
+  }
+ ],
+ "note": "真实按键语音的聚合统计；不含文件名、设备号与任何转写"
+}

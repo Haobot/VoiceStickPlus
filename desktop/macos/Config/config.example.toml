@@ -1,6 +1,9 @@
+# config_version：配置文件的迁移版本，app 保存配置时自动写入，无需手改。
+# （没有这一行的旧配置若引擎写着 "16k_zh"，首次加载会自动换成新默认值 Hy-ASR 并回写。）
+config_version = 1
 # asr_provider = "voicestick_cloud"   # VoiceStick Cloud
 # asr_provider = "volcengine"         # 火山引擎（默认）
-# asr_provider = "tencent"            # 腾讯云 ASR（普方英大模型）
+# asr_provider = "tencent"            # 腾讯云 ASR（默认引擎 Hy-ASR，见下方 tencent_engine_model_type）
 asr_provider = "volcengine"
 voicestick_api_key = ""
 voicestick_cloud_url = "wss://api.xiaozhi.me/voicestick/asr/"
@@ -9,7 +12,11 @@ volcengine_api_key = "your_volcengine_asr_api_key"
 # tencent_secret_id = "AKID..."
 # tencent_secret_key = "..."
 # tencent_appid = "1234567890"
-# tencent_engine_model_type = "16k_zh_en"   # 普方英大模型（普通话+粤语+英语+方言）
+# tencent_engine_model_type = "Hy-ASR"      # 默认：混元大模型实时识别（识别最准）。只收裸 PCM，桌面端本地
+#                                            # 解码后上行（流量约为 Opus 的 8 倍）；需在腾讯云控制台开通大模型
+#                                            # 实时识别，被服务端拒绝时自动回退 16k_zh（10 分钟内不再试），
+#                                            # 单连接满 270s 自动滚动。其他可选："16k_zh"（通用引擎）、
+#                                            # "16k_zh_en"（普方英大模型：普通话+粤语+英语+方言），均上行 Opus
 # tencent_hotword_id = ""                    # 可选，热词表 VocabId；为空时自动创建
 llm_base_url = "https://api.openai.com/v1"
 llm_api_key = "your_openai_compatible_llm_api_key"

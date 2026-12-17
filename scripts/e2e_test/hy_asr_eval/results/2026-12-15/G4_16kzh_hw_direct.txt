@@ -1,0 +1,62 @@
+OK   hw_01 r1 dur=4.42s cer=0.0000 first_partial=694ms tail=95ms partials=9
+     ref : 我们用 Opus 编码器压缩麦克风采集的音频。
+     hyp : 我们用opus编码器压缩麦克风采集的音频。
+OK   hw_02 r1 dur=5.18s cer=0.0000 first_partial=779ms tail=169ms partials=10
+     ref : Opus 在低码率下的音质比 AAC 更适合语音通话。
+     hyp : Opus在低码率下的音质比AAC更适合语音通话。
+OK   hw_03 r1 dur=4.49s cer=0.1111 first_partial=757ms tail=94ms partials=9
+     ref : 最终把音频封装成 Ogg 容器格式再上传。
+     hyp : 最终把音频封装成OC容器格式再上传。
+OK   hw_04 r1 dur=4.73s cer=0.0000 first_partial=707ms tail=98ms partials=9
+     ref : ESP32 通过 BLE 把音频数据发送到桌面端。
+     hyp : ESP 32通过ble把音频数据发送到桌面端。
+OK   hw_05 r1 dur=4.61s cer=0.2381 first_partial=783ms tail=125ms partials=9
+     ref : 固件升级只走 BLE OTA 通道，不再用 WiFi。
+     hyp : 顾剑升级直走bota通道，不再用WiFi。
+OK   hw_06 r1 dur=4.68s cer=0.0000 first_partial=703ms tail=110ms partials=9
+     ref : 这块开发板搭载的是 ESP32-S3 芯片。
+     hyp : 这块开发板搭载的是ESP 32S3芯片。
+OK   hw_07 r1 dur=4.75s cer=0.0000 first_partial=723ms tail=127ms partials=9
+     ref : 桌面端通过 WebSocket 把音频流推给识别服务。
+     hyp : 桌面端通过web socket把音频流推给识别服务。
+OK   hw_08 r1 dur=4.46s cer=0.0000 first_partial=715ms tail=123ms partials=9
+     ref : WebSocket 连接断开后客户端会自动重连。
+     hyp : Web socket连接断开后，客户端会自动重连。
+OK   hw_09 r1 dur=4.78s cer=0.0000 first_partial=782ms tail=188ms partials=9
+     ref : VoiceStick 支持按住说话和点按说话两种模式。
+     hyp : Voice stick支持按住说话和点按说话两种模式。
+OK   hw_10 r1 dur=4.18s cer=0.0952 first_partial=687ms tail=103ms partials=9
+     ref : 这个仓库的开发规范写在 CLAUDE.md 里面。
+     hyp : 这个仓库的开发规范写在cloud。MD里面。
+OK   hw_11 r1 dur=4.56s cer=0.0000 first_partial=747ms tail=83ms partials=9
+     ref : 修改协议后要同步更新 AGENTS.md 文档。
+     hyp : 修改协议后要同步更新agents，MD. 文档。
+OK   hw_12 r1 dur=4.25s cer=0.0588 first_partial=704ms tail=107ms partials=9
+     ref : 固件基于 ESP-IDF 五点五版本开发。
+     hyp : 固件基于ESP、IDF 5.5版本开发。
+OK   hw_13 r1 dur=3.84s cer=0.0000 first_partial=753ms tail=142ms partials=8
+     ref : Windows 端用 WinSparkle 实现自动更新。
+     hyp : Windows端用win sparkle实现自动更新。
+OK   hw_14 r1 dur=4.68s cer=0.0000 first_partial=735ms tail=128ms partials=9
+     ref : 虚拟声卡 VB-CABLE 把音频路由给微信输入法。
+     hyp : 虚拟声卡VB cable, 把音频路由给微信输入法。
+OK   hw_15 r1 dur=4.27s cer=0.0000 first_partial=769ms tail=151ms partials=8
+     ref : 蛙泳冠军覃海洋在巴黎奥运会夺得金牌。
+     hyp : 蛙泳冠军覃海洋在巴黎奥运会夺得金牌。
+OK   hw_16 r1 dur=3.41s cer=0.1538 first_partial=734ms tail=131ms partials=7
+     ref : 覃海洋的成绩刷新了亚洲纪录。
+     hyp : 秦海的成绩刷新了亚洲纪录。
+OK   hw_17 r1 dur=4.06s cer=0.0588 first_partial=743ms tail=149ms partials=8
+     ref : 这家店的蜜制叉烧比秘制酱料更受欢迎。
+     hyp : 这家店的秘制叉烧比秘制酱料更受欢迎。
+OK   hw_18 r1 dur=3.82s cer=0.0000 first_partial=756ms tail=95ms partials=8
+     ref : 疯狂星期四被网友们简称为疯四。
+     hyp : 疯狂星期四被网友们简称为疯四。
+OK   hw_19 r1 dur=3.53s cer=0.1429 first_partial=730ms tail=136ms partials=7
+     ref : 德基的疯四活动每周四都有优惠。
+     hyp : 德基的封祀活动每周四都有优惠。
+OK   hw_20 r1 dur=3.10s cer=0.0833 first_partial=713ms tail=111ms partials=7
+     ref : 这部小说的女主角名叫逐玉。
+     hyp : 这部小说的女主角名叫竹玉。
+
+== engine=16k_zh format=ogg hw_mode=direct_small: success=20/20 cer_mean=0.0471 tail_p50=125ms first_p50=735ms

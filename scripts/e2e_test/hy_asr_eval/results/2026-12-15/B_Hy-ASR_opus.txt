@@ -1,0 +1,5 @@
+FAIL short_01 r1 err=empty transcript server_errors=[]
+FAIL tech_03 r1 err=empty transcript server_errors=[]
+FAIL mix_01 r1 err=empty transcript server_errors=[]
+
+== engine=Hy-ASR format=ogg hw_mode=baseline: success=0/3

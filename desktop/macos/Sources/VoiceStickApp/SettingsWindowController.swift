@@ -7,7 +7,8 @@ import VoiceStickCore  // N1: XiaomiSettings 下沉 Core 后需显式导入
 ///   末位「本地语音识别（离线）」虚项——选中=local_asr.enabled 且 asrProvider 保留云端值，
 ///   选中才显示模型目录/状态/下载按钮）、API Key/资源 ID（开发者模式可见；资源 ID 仅
 ///   Volcengine；本地选中时一并隐藏）、热词。
-///   腾讯云的 API Key 框即 SecretId（对齐 Windows，SecretKey/AppId 只走 config.toml 手编）。
+///   腾讯云的 API Key 框即 SecretId（对齐 Windows，SecretKey/AppId 只走 config.toml 手编），
+///   引擎模型下拉对所有用户可见（默认 Hy-ASR，可改回 16k_zh / 16k_zh_en；Windows 侧引擎只走 config.toml）。
 /// - 文本精修：LLM Base URL/API Key/Model（开发者模式），精修勾选与提示词（勾选可见）。
 /// - 输出：输出目标（开发者模式；macOS 无微信输入法项）。
 /// - 语音编辑：语音编辑指令开关 + 单独「删除」默认字数 + 边界说明（始终可见）。
@@ -24,6 +25,10 @@ final class SettingsWindowController: NSWindowController {
     private let apiKeyField = NSSecureTextField()
     private let applyTrialAPIKeyButton = NSButton(title: "", target: nil, action: nil)
     private let resourcePopup = NSPopUpButton()
+    // 腾讯引擎模型（provider=腾讯云 且开发者模式时可见；macOS 独有，Windows 暂只走 config.toml）。
+    private let tencentEnginePopup = NSPopUpButton()
+    /// 下拉各项对应的引擎 ID（可选引擎 + 配置了列表外引擎时追加的原值）。
+    private var tencentEngineIDs: [String] = []
     private let hotwordsTextView = NSTextView()
     private let hotwordsScrollView = NSScrollView()
     // 热词候选（用户数据飞轮 P0-2，对齐 Windows SettingsDialog 候选块：列表 + 加入/忽略；
@@ -72,6 +77,8 @@ final class SettingsWindowController: NSWindowController {
     private let stack = NSStackView()
     private var apiKeyRow: NSStackView?
     private var resourceRow: NSStackView?
+    private var tencentEngineRow: NSStackView?
+    private var tencentEngineHintRow: NSStackView?
     private var refinePromptRow: NSStackView?
     private var llmBaseURLRow: NSStackView?
     private var llmAPIKeyRow: NSStackView?
@@ -194,6 +201,13 @@ final class SettingsWindowController: NSWindowController {
         let resourceRow = row(label: tr(.settingsResourceId), control: resourcePopup)
         self.resourceRow = resourceRow
         stack.addArrangedSubview(resourceRow)
+        // 腾讯引擎模型行 + 说明（显隐见 updateVisibility）。
+        let tencentEngineRow = row(label: tr(.settingsTencentEngine), control: tencentEnginePopup)
+        self.tencentEngineRow = tencentEngineRow
+        stack.addArrangedSubview(tencentEngineRow)
+        let tencentEngineHint = hintRow(tr(.settingsTencentEngineHint))
+        tencentEngineHintRow = tencentEngineHint
+        stack.addArrangedSubview(tencentEngineHint)
         // 本地语音识别（离线）条件行（显隐见 updateVisibility；顺序对齐 Windows：
         // provider → 密钥/资源 → 模型 → 模型目录 → 状态+下载 → 热词）。
         localModelPopup.removeAllItems()
@@ -424,6 +438,28 @@ final class SettingsWindowController: NSWindowController {
         ])
     }
 
+    /// 重建腾讯引擎下拉项：可选引擎；配置了列表外的引擎名时原样保留为一项，
+    /// 保存时不被悄悄改写成别的引擎。
+    private func rebuildTencentEnginePopupItems() {
+        tencentEngineIDs = TencentAsrEngine.selectable.map(\.id)
+        var titles = TencentAsrEngine.selectable.map(\.label)
+        let engine = config.tencentEngineModelType
+        if !tencentEngineIDs.contains(engine) {
+            tencentEngineIDs.append(engine)
+            titles.append(engine.isEmpty ? tr(.settingsTencentEngineUnset) : engine)
+        }
+        tencentEnginePopup.removeAllItems()
+        tencentEnginePopup.addItems(withTitles: titles)
+    }
+
+    /// 下拉当前选中的引擎 ID（显示名随界面语言变，按索引映射而不是比对标题）。
+    private func selectedTencentEngineID() -> String {
+        let index = tencentEnginePopup.indexOfSelectedItem
+        return tencentEngineIDs.indices.contains(index)
+            ? tencentEngineIDs[index]
+            : config.tencentEngineModelType
+    }
+
     private func configureResourcePopup() {
         resourcePopup.addItems(withTitles: AppConfig.supportedResourceIDs)
     }
@@ -508,6 +544,9 @@ final class SettingsWindowController: NSWindowController {
             providerPopup.selectItem(at: providerPopup.numberOfItems - 1)
         }
         apiKeyField.stringValue = apiKey(for: config.asrProvider)
+        rebuildTencentEnginePopupItems()
+        tencentEnginePopup.selectItem(
+            at: tencentEngineIDs.firstIndex(of: config.tencentEngineModelType) ?? 0)
         if let modelIndex = LocalAsrModel.availableCases.firstIndex(of: config.localAsr.model) {
             localModelPopup.selectItem(at: modelIndex)
         }
@@ -598,6 +637,10 @@ final class SettingsWindowController: NSWindowController {
         let localSelected = localProviderSelected()
         apiKeyRow?.isHidden = !developerMode || localSelected
         resourceRow?.isHidden = !(developerMode && currentDisplayedProvider == .volcengine) || localSelected
+        // 引擎是默认值（Hy-ASR），必须让普通用户也能改回通用引擎，不再只限开发者模式。
+        let tencentEngineHidden = currentDisplayedProvider != .tencent || localSelected
+        tencentEngineRow?.isHidden = tencentEngineHidden
+        tencentEngineHintRow?.isHidden = tencentEngineHidden
         localModelRow?.isHidden = !localSelected
         localModelsDirRow?.isHidden = !localSelected
         localStatusRow?.isHidden = !localSelected
@@ -893,7 +936,12 @@ final class SettingsWindowController: NSWindowController {
         updatedConfig.tencentSecretID = config.tencentSecretID
         updatedConfig.tencentSecretKey = config.tencentSecretKey
         updatedConfig.tencentAppid = config.tencentAppid
-        updatedConfig.tencentEngineModelType = config.tencentEngineModelType
+        let tencentEngine = selectedTencentEngineID()
+        if tencentEngine != config.tencentEngineModelType, tencentEngine == TencentAsrEngine.hy {
+            // 重新选了 Hy-ASR：清掉它被拒后的冷却期，下一次识别立刻重试。
+            TencentAsrEngine.clearHySuppression()
+        }
+        updatedConfig.tencentEngineModelType = tencentEngine
         updatedConfig.tencentHotwordID = config.tencentHotwordID
         updatedConfig.llmBaseURL = llmBaseURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         updatedConfig.llmAPIKey = llmAPIKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)

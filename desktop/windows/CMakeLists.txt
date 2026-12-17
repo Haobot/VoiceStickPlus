@@ -184,6 +184,9 @@ add_library(voicestick_core STATIC
     src/voice_edit_anchor.cc
     src/app_config.cc
     src/asr_protocol.cc
+    # 腾讯实时 ASR 引擎能力表（纯逻辑，零 Win32）与 PCM 上行的能量门控
+    src/tencent_asr_engine.cc
+    src/speech_energy_gate.cc
     src/audio_opus_decoder.cc
     src/audio_opus_encoder.cc
     src/audio_enhancer.cc
@@ -541,7 +544,7 @@ add_executable(voicestick_windows_tests
     tests/core_tests_coordinator6.cc
     # N8 cut10: xiaomi usage-tap batch (8 tests)
     tests/core_tests_xiaomi_usage_tap.cc
-    # N8 cut11: tencent ASR batch (15 tests)
+    # N8 cut11: tencent ASR batch (17 tests)
     tests/core_tests_tencent.cc
     # N8 cut12: device/input misc batch (59 tests)
     tests/core_tests_device_misc.cc

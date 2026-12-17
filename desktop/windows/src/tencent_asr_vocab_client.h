@@ -30,6 +30,28 @@ public:
     /// UTF-8 多字节序列（CJK 等）。
     static bool IsValidHotwordChars(std::string_view word);
 
+    // ---- TC3 签名与请求头（纯函数；公开以便单元测试用固定向量对拍）----
+
+    /// 返回完整 Authorization 头值。签名原文里的 x-tc-action 必须是小写（腾讯云规范
+    /// 请求只认小写头名与小写值）；这与请求头里 Action 的原始大小写是两回事。
+    static std::string Tc3Signature(const std::string& secret_id,
+                                    const std::string& secret_key,
+                                    const std::string& service,
+                                    const std::string& host,
+                                    const std::string& action,
+                                    const std::string& payload,
+                                    const std::string& timestamp);
+
+    /// 组装腾讯云 API 3.0 请求头块（每行 CRLF 结尾，可直接喂 WinHttpAddRequestHeaders）。
+    ///
+    /// X-TC-Action 的值必须是 Action 的**原始大小写**（腾讯云对 Action 大小写敏感，发小写
+    /// 得到 InvalidAction）。2026-12-15 修复：此前这里发的是 Lower(action)，热词表自动
+    /// 同步自上线起从未生效（macOS Core `TencentTC3Signer` 同步修，测试向量两端同组）。
+    static std::string BuildRequestHeaders(std::string_view authorization,
+                                           std::string_view action,
+                                           std::string_view timestamp,
+                                           std::string_view version);
+
 private:
     struct HotWordEntry {
         std::string word;
@@ -39,13 +61,6 @@ private:
     // ---- TC3 签名 ----
     static std::string HmacSha256(std::string_view key, std::string_view message);
     static std::string Sha256Hex(std::string_view message);
-    static std::string Tc3Signature(const std::string& secret_id,
-                                     const std::string& secret_key,
-                                     const std::string& service,
-                                     const std::string& host,
-                                     const std::string& action,
-                                     const std::string& payload,
-                                     const std::string& timestamp);
 
     // ---- REST API ----
     std::string CallApi(const std::string& action, const std::string& payload);

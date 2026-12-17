@@ -5,6 +5,8 @@
 // interaction/encoder/buttons/output 转换器因依赖 App 域类型（KeySpec 等）暂留 AppConfig。
 
 public struct ConfigFile: Decodable {
+    /// 配置文件的迁移版本（app 保存时写入；缺失 = 2026-12 之前的版本写出的文件）。
+    public var config_version: Int?
     public var asr_provider: String?
     public var voicestick_api_key: String?
     public var voicestick_cloud_url: String?
