@@ -41,7 +41,8 @@
     "steps": {
       "usb": "用 USB-C 连接 StickS3 和电脑。",
       "boot": "如果连接失败，按住侧边复位键直到内部绿色 LED 闪烁，再松开。",
-      "flash": "点击开始烧录，选择 StickS3 的 USB 串口。"
+      "flash": "点击开始烧录，选择 StickS3 的 USB 串口。",
+      "run": "下载完成后，短按侧边复位键，设备开机运行。"
     },
     "button": {
       "start": "开始烧录",

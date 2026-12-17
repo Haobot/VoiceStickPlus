@@ -41,7 +41,8 @@
     "steps": {
       "usb": "Connect the StickS3 to your computer with USB-C.",
       "boot": "If connection fails, hold the side reset button until the internal green LED blinks, then release it.",
-      "flash": "Click start and choose the StickS3 USB serial port."
+      "flash": "Click start and choose the StickS3 USB serial port.",
+      "run": "After the download completes, briefly press the side reset button to power on the device."
     },
     "button": {
       "start": "Start flashing",
