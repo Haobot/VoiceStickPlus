@@ -48,4 +48,27 @@ struct RenameVirtualMicCliRequest {
 std::optional<RenameVirtualMicCliRequest> ParseRenameVirtualMicArgs(
     int argc, const wchar_t* const argv[]);
 
+// 命令行触发的无头烧录请求（VoiceStickFlash CLI 模式）。
+// 设计文档：Doc/Plan/voicestick-flash-cli.md。
+struct FlashCliRequest {
+    std::string file_path;               // 固件 bin 路径（UTF-8）
+    std::optional<std::string> port;     // 显式串口（如 "COM5"）；nullopt=自动探测
+    std::string mode = "full";           // full|app|erase（缺省整包，对齐 GUI）
+    int baud = 921600;                   // 缺省对齐 GUI（FlashOptions 字段默认 460800 是历史值）
+};
+
+// ParseFlashCliArgs 三态结果：无 CLI 意图（走 GUI）/ 合法请求 / 参数错误。
+// has_intent=false → 调用方走原 GUI 路径；
+// has_intent=true 且 valid=false → 参数错误，退出码取 error_code（约定 2）。
+struct FlashCliParseResult {
+    bool has_intent = false;
+    bool valid = false;
+    int error_code = 2;
+    FlashCliRequest request;
+};
+
+// 解析 argv 中的 --file/--port/--mode/--baud（顺序无关，argv[0] 为程序名）。
+// 出现任一已知选项即视为有 CLI 意图；--file 缺值/必填缺失/取值非法 → valid=false。
+FlashCliParseResult ParseFlashCliArgs(int argc, const wchar_t* const argv[]);
+
 } // namespace voicestick

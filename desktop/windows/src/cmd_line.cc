@@ -129,4 +129,50 @@ std::optional<RenameVirtualMicCliRequest> ParseRenameVirtualMicArgs(
     return std::nullopt;
 }
 
+FlashCliParseResult ParseFlashCliArgs(int argc, const wchar_t* const argv[]) {
+    FlashCliParseResult result;
+    bool saw_file = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::wstring token = argv[i];
+        // 任一已知选项缺值/取值非法：保留 has_intent，valid=false，error_code 默认 2。
+        if (token == L"--file") {
+            result.has_intent = true;
+            if (i + 1 >= argc || !argv[i + 1][0]) return result;
+            ++i;
+            result.request.file_path = WideToUtf8(argv[i]);
+            if (result.request.file_path.empty()) return result;
+            saw_file = true;
+        } else if (token == L"--port") {
+            result.has_intent = true;
+            if (i + 1 >= argc || !argv[i + 1][0]) return result;
+            ++i;
+            result.request.port = WideToUtf8(argv[i]);
+            if (result.request.port->empty()) return result;
+        } else if (token == L"--mode") {
+            result.has_intent = true;
+            if (i + 1 >= argc || !argv[i + 1][0]) return result;
+            ++i;
+            const std::wstring mode = argv[i];
+            if (mode != L"full" && mode != L"app" && mode != L"erase") return result;
+            result.request.mode = WideToUtf8(mode.c_str());
+        } else if (token == L"--baud") {
+            result.has_intent = true;
+            if (i + 1 >= argc || !argv[i + 1][0]) return result;
+            ++i;
+            int value = 0;
+            for (const wchar_t c : std::wstring(argv[i])) {
+                if (c < L'0' || c > L'9') return result;
+                value = value * 10 + static_cast<int>(c - L'0');
+                if (value > 10000000) return result;  // 防溢出 + 明显非法
+            }
+            if (value <= 0) return result;
+            result.request.baud = value;
+        }
+    }
+    if (!result.has_intent) return result;  // 无已知选项 → 调用方走 GUI 路径
+    if (!saw_file) return result;           // 有意图但缺必填 --file → 参数错误
+    result.valid = true;
+    return result;
+}
+
 } // namespace voicestick

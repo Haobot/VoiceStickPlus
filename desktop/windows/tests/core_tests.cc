@@ -2729,6 +2729,86 @@ void TestParseOtaCliArgs() {
     }
 }
 
+void TestParseFlashCliArgs() {
+    using namespace voicestick;
+    // 无任何 CLI 参数 -> 无意图（GUI 路径）。
+    {
+        const wchar_t* argv[] = {L"VoiceStickFlash.exe"};
+        auto r = ParseFlashCliArgs(1, argv);
+        assert(!r.has_intent);
+        assert(!r.valid);
+    }
+    // 仅 --file：缺省生效（port 自动、mode full、baud 921600）。
+    {
+        const wchar_t* argv[] = {L"VoiceStickFlash.exe", L"--file", L"C:/fw.bin"};
+        auto r = ParseFlashCliArgs(3, argv);
+        assert(r.has_intent);
+        assert(r.valid);
+        assert(r.request.file_path == "C:/fw.bin");
+        assert(!r.request.port.has_value());
+        assert(r.request.mode == "full");
+        assert(r.request.baud == 921600);
+    }
+    // 全参数 + 乱序。
+    {
+        const wchar_t* argv[] = {L"VoiceStickFlash.exe",
+                                 L"--baud", L"460800",
+                                 L"--mode", L"app",
+                                 L"--port", L"COM5",
+                                 L"--file", L"C:/fw.bin"};
+        auto r = ParseFlashCliArgs(9, argv);
+        assert(r.has_intent);
+        assert(r.valid);
+        assert(r.request.file_path == "C:/fw.bin");
+        assert(r.request.port.has_value());
+        assert(*r.request.port == "COM5");
+        assert(r.request.mode == "app");
+        assert(r.request.baud == 460800);
+    }
+    // --file 缺值 -> 意图有但参数错，退出码 2。
+    {
+        const wchar_t* argv[] = {L"VoiceStickFlash.exe", L"--file"};
+        auto r = ParseFlashCliArgs(2, argv);
+        assert(r.has_intent);
+        assert(!r.valid);
+        assert(r.error_code == 2);
+    }
+    // --mode 非法 -> 2。
+    {
+        const wchar_t* argv[] = {L"VoiceStickFlash.exe", L"--file", L"C:/fw.bin",
+                                 L"--mode", L"bogus"};
+        auto r = ParseFlashCliArgs(5, argv);
+        assert(r.has_intent);
+        assert(!r.valid);
+        assert(r.error_code == 2);
+    }
+    // --port 缺值 -> 2。
+    {
+        const wchar_t* argv[] = {L"VoiceStickFlash.exe", L"--file", L"C:/fw.bin",
+                                 L"--port"};
+        auto r = ParseFlashCliArgs(4, argv);
+        assert(r.has_intent);
+        assert(!r.valid);
+        assert(r.error_code == 2);
+    }
+    // --baud 非数字 -> 2。
+    {
+        const wchar_t* argv[] = {L"VoiceStickFlash.exe", L"--file", L"C:/fw.bin",
+                                 L"--baud", L"fast"};
+        auto r = ParseFlashCliArgs(5, argv);
+        assert(r.has_intent);
+        assert(!r.valid);
+        assert(r.error_code == 2);
+    }
+    // 中文路径宽字符保留（与 ParseOtaCliArgs 同口径）。
+    {
+        const wchar_t* argv[] = {L"VoiceStickFlash.exe", L"--file", L"C:/固件.bin"};
+        auto r = ParseFlashCliArgs(3, argv);
+        assert(r.valid);
+        assert(r.request.file_path == "C:/固件.bin");
+    }
+}
+
 void TestParseRenameVirtualMicArgs() {
     using namespace voicestick;
     // 无 --rename-virtual-mic。
@@ -7677,6 +7757,7 @@ int main() {
     TestCoordinatorSyncsInteractionSettingsPerDeviceOverride();
     TestCoordinatorUpdateFirmwareFromFile();
     TestParseOtaCliArgs();
+    TestParseFlashCliArgs();
     TestParseRenameVirtualMicArgs();
     TestVirtualMicRenamerHelpers();
     TestCoordinatorHotkeyWithoutConnectionShowsWakeHint();
@@ -7851,6 +7932,7 @@ int main() {
     printf(">> TestOtaMaxInFlightBytes\n"); fflush(stdout);
     printf(">> cluster: D6 OTA chunk size for PDU\n"); fflush(stdout);
     printf(">> TestParseOtaCliArgs\n"); fflush(stdout);
+    printf(">> TestParseFlashCliArgs\n"); fflush(stdout);
     printf(">> cluster: coordinator hotkey/click/tap\n"); fflush(stdout);
     printf(">> cluster: B3 wechat start failure rolls back default capture\n"); fflush(stdout);
     RunCoordinatorBatchTests();  // N8 cut3: suite in core_tests_coordinator.cc

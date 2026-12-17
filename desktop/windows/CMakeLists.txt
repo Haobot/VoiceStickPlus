@@ -499,6 +499,7 @@ endif()
 # 详见 Doc/Plan/windows-com-flash-tool.md。
 add_executable(VoiceStickFlash WIN32
     src/flash_tool_main.cc
+    src/flash_tool_cli.cc
     src/flash_tool_dialog.cc
     resources/flash_tool.rc
 )
