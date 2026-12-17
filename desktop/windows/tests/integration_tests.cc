@@ -717,7 +717,17 @@ int main() {
     const std::filesystem::path corpus_dir = "scripts/e2e_test/corpus";
 
     // 加载 config.toml（火山 key），关闭精修/翻译测纯 ASR。
-    AppConfig config = AppConfig::Load();
+    // 测试隔离：AppConfig::Load() 无参版走 ConfigPath()，需要迁移时会把 config_version
+    // 等回写到真实 %APPDATA%\VoiceStick\config.toml（2026-12-17 实测已污染过用户配置）。
+    // 先复制到临时副本再 Load，迁移只落在副本上；火山 key 从副本读取，值与真配置一致。
+    const std::filesystem::path test_config =
+        std::filesystem::temp_directory_path() / "voicestick_integration_test_config.toml";
+    std::filesystem::remove(test_config);  // 清掉上次残留
+    const std::filesystem::path real_config = AppConfig::ConfigPath();
+    if (std::filesystem::exists(real_config)) {
+        std::filesystem::copy_file(real_config, test_config);
+    }
+    AppConfig config = AppConfig::Load(test_config);
     config.asr_provider = AsrProvider::kVolcengine;
     config.refine_enabled = false;
     config.default_output_profile.target = OutputTarget::kFocusedApp;
@@ -725,6 +735,7 @@ int main() {
 
     if (config.volcengine_api_key.empty()) {
         std::printf("SKIP: config.toml 无 volcengine_api_key（L1 需真实火山凭据）\n");
+        std::filesystem::remove(test_config);
         return 77;  // CTest SKIP_RETURN_CODE
     }
 
@@ -807,5 +818,6 @@ int main() {
     const int total_fail = fail + xiaomi_fail;
     std::printf("=== 集成测试总计: L1 %d/%d 失败 + 小米 %d 失败 ===\n",
                 fail, pass + fail, xiaomi_fail);
+    std::filesystem::remove(test_config);
     return total_fail == 0 ? 0 : 1;
 }
