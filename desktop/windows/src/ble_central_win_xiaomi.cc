@@ -393,13 +393,22 @@ winrt::fire_and_forget BleCentralWin::UpdateFirmwareAsync(
             FinishFirmwareUpdate(update_session, false, "The connected firmware does not expose BLE OTA.");
             co_return;
         }
+        // 断连清理（CloseSession）会把 session 上的特征置空，而本协程与断连回调
+        // 并发运行：先拷局部句柄再用（SendHomeIconAsync 同款口径），成员随后被清
+        // 也只影响 session 不影响在途传输；拷到空即断连已发生，干净失败。
+        // 2026-12-17 真机崩溃根因：直接用成员，断连置空后下一次分块写
+        // WriteValueAsync 解引用空指针（0xc0000005 @ WriteValueAsync+0x85）。
+        const GattCharacteristic ota_rx = session->ota_rx_characteristic;
+        if (!ota_rx) {
+            FinishFirmwareUpdate(update_session, false, "Device disconnected during firmware update.");
+            co_return;
+        }
 
         auto write_payload = [&](const ByteVector& payload, GattWriteOption option)
             -> winrt::Windows::Foundation::IAsyncOperation<GattCommunicationStatus> {
-            return session->ota_rx_characteristic.WriteValueAsync(BufferFromBytes(payload), option);
+            return ota_rx.WriteValueAsync(BufferFromBytes(payload), option);
         };
-        const bool ota_supports_write_without_response =
-            HasWriteWithoutResponse(session->ota_rx_characteristic);
+        const bool ota_supports_write_without_response = HasWriteWithoutResponse(ota_rx);
 
         LogBleLine("OTA begin VS-" + update_session->device_id +
                    " transfer=" + std::to_string(update_session->transfer_id) +
@@ -605,6 +614,9 @@ void BleCentralWin::FinishFirmwareUpdate(std::shared_ptr<FirmwareUpdateSession> 
                                          bool success,
                                          const std::string& message) {
     if (!update_session) return;
+    // 一切收尾（含断连 HandleDeviceDisconnected、取消、停滞超时）都要让在途写
+    // 循环尽快停手，否则协程会继续对已关闭的链路写入（与置空特征的清理并发）。
+    update_session->cancel_requested = true;
     {
         std::lock_guard lock(mutex_);
         if (firmware_update_session_ != update_session) return;
