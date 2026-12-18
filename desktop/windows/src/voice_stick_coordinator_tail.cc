@@ -10,6 +10,8 @@
 #include "voice_edit_anchor.h"
 #include "voice_targeted_edit.h"
 #include "voice_targeted_domain.h"
+#include "spoken_punctuation.h"
+#include "punctuation_hotwords.h"
 #include "utf8_grapheme.h"
 #include "xiaomi_buttons.h"
 
@@ -423,6 +425,15 @@ std::vector<std::string> VoiceStickCoordinator::RankedHotwordsForAsr() {
         // 会话活跃时实现侧自动回退托盘（同 RecordAndNotifyHotwordCandidates 模式）。
         ui_->ShowTimedMessage(body, 3000);
     }
+    // 标点名分层垫底（2026-12-18，F1/F12）：在裁剪与「用户热词被裁」通知
+    // 之后追加——标点名只吃剩余额度，装不下自然丢，且不会混进丢词通知
+    //（通知只列用户自己的词）。再裁一次保持 corpus 预算（用户词在前恒保留，
+    // 腾讯词表通道容量大、无此预算但多装无害）。
+    if (ConfigSnapshot()->punctuation_hotwords_enabled) {
+        auto with_punct = LayeredPunctuationHotwords(fitted, true);
+        with_punct = AsrProtocol::FitHotwordsToCorpusBudget(with_punct);
+        fitted.swap(with_punct);
+    }
     return fitted;
 }
 
@@ -714,7 +725,11 @@ void VoiceStickCoordinator::CompletePendingPaste(const std::string& raw_text, bo
     // （句中插入）时去掉注入文本末尾一个句号。读不到字段原样注入（零行为变化）。
     // 处理点在本入口 = 送 Paste / RecordLastInjection / usage 事件之前（记录一致）。
     // TODO(win): 待 Windows 机编译+CTest 验证（UIA 读取在 UI 线程的路径不变）。
-    const std::string text = ApplyMidlinePeriodStrip(raw_text);
+    // 独词标点安全网（幂等）：TransformText 正常路径已在上游转换，这里兜
+    //「finalizing watchdog 回退粘 ASR 原文」等旁路——非独词/纯符号一律
+    // nullopt 直通，零行为变化；语音编辑替换/撤销直调 Paste 不经过本入口。
+    const std::string text =
+        ApplyMidlinePeriodStrip(SpokenPunctuationOnlySymbol(raw_text).value_or(raw_text));
     const bool should_press_enter = ConfigSnapshot()->auto_enter;
     // 负信号采集（P1-1）：确认动作 + 暂停态停留时长（自动路径无停留 = nullopt）。
     std::optional<double> dwell;
@@ -758,6 +773,28 @@ void VoiceStickCoordinator::CompletePendingPaste(const std::string& raw_text, bo
     // 语音编辑（Doc §4 原则 2）：唯一粘贴 chokepoint 记录本次注入；Paste 无回执仍记录
     //（UIA 不可读时靠 L1/短时间窗兜底，可读时 L1 校验兜底）。
     RecordLastInjection(text, should_press_enter);
+    // 裸词成对符号（书名号→《》 等，IsSpokenPunctuationPairSymbol）：粘贴后
+    // 光标回移一格落到对中间，与 macOS completePendingPaste 同口径。仅未自动
+    // 回车时有意义；150ms 延迟避开 Ctrl+V 落字（Chromium 系目标异步落字，
+    // 最坏退化为光标停在对右侧）；voice_edit_generation_ 守卫防延迟期间新注入
+    // 把 Left 打进新上下文（RecordLastInjection 递增；worker 只带捕获值、
+    // 比较只在 UI 线程，与退格注入同款模式）。
+    if (!should_press_enter && IsSpokenPunctuationPairSymbol(text)) {
+        const auto generation = voice_edit_generation_;
+        std::thread([this, alive = alive_, generation, len = text.size()]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            if (!alive->load()) return;
+            RunOnUiThread([this, generation, len]() {
+                if (is_shutdown_ || generation != voice_edit_generation_) return;
+                LogCoordinatorLine("pair caret: move left after injection len=" +
+                                   std::to_string(len));
+                KeySpec left;
+                left.vk = VK_LEFT;
+                left.display_text = "Left";
+                input_injector_->SendKeyCombo(left);
+            });
+        }).detach();
+    }
 }
 
 

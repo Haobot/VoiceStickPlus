@@ -2034,7 +2034,8 @@ public final class VoiceStickCoordinator {
         guard !cycle.asrStarted else { return true }
         let useDefiniteSegments = shouldUseDefiniteSegments(for: outputProfile(for: cycle.deviceID))
         guard cycle.asr.start(options: ASRSessionOptions(
-            hotwords: config.asrHotwords,
+            hotwords: PunctuationHotwords.layered(config.asrHotwords,
+                                                  enabled: config.punctuationHotwordsEnabled),
             dialogContext: recentDialogContext(),
             resultType: useDefiniteSegments ? .single : .full,
             showUtterances: useDefiniteSegments
@@ -2133,7 +2134,8 @@ public final class VoiceStickCoordinator {
         let profile = outputProfile(for: activeDeviceID)
         let useDefiniteSegments = shouldUseDefiniteSegments(for: profile)
         guard asr.start(options: ASRSessionOptions(
-            hotwords: config.asrHotwords,
+            hotwords: PunctuationHotwords.layered(config.asrHotwords,
+                                                  enabled: config.punctuationHotwordsEnabled),
             dialogContext: recentDialogContext(),
             resultType: useDefiniteSegments ? .single : .full,
             showUtterances: useDefiniteSegments
@@ -3001,7 +3003,12 @@ public final class VoiceStickCoordinator {
         // beginEditTracking 之前，历史库 injected 回填在后——三处记录一致，避免
         // 「记录的文本和字段里的不一致」重新制造 field_mismatch。翻译模式产物以
         // 句号结尾是正常语义，本逻辑同样适用（判定只看插入位置，不看模式）。
-        let text = applyMidlinePeriodStrip(rawText)
+        // 独词标点安全网（幂等，与 Windows CompletePendingPaste 同口径）：
+        // 上游 finishWithFinalText/showSubtitleText 已转换，这里兜未来任何旁路
+        // 粘原文的路径——非独词/纯符号一律 nil 直通，零行为变化；语音编辑
+        // 替换/撤销直调 paste 不经过本入口，不会被误转。
+        let punctText = SpokenPunctuation.symbolIfSoleUtterance(rawText) ?? rawText
+        let text = applyMidlinePeriodStrip(punctText)
         NSLog("Complete pending paste text_len=%d auto_enter=%d accessibility_trusted=%d midline_stripped=%d",
               text.utf8.count, config.autoEnter ? 1 : 0, (isProcessTrusted?() ?? false) ? 1 : 0,
               text != rawText ? 1 : 0)
@@ -3040,6 +3047,22 @@ public final class VoiceStickCoordinator {
             // 缺这条只能去翻系统前台切换日志才能定位。
             NSLog("voice_edit record: len=%d app=%@", text.count,
                   lastInjection?.appID ?? "nil")
+        }
+        // 裸词成对符号（书名号→《》 等，SpokenPunctuation.pairSymbols）：
+        // 粘贴后光标回移一格落到对中间。仅未自动回车时有意义（回车后光标已
+        // 在下一行）；延迟发送避开 Cmd+V 落字处理（Chromium 系目标 paste 经
+        // IPC 异步落字，立即发 Left 可能抢在落字前——最坏退化为光标停在对
+        // 右侧，与无回移同效）；generation 守卫防延迟期间新注入把 Left 打进
+        // 新上下文（与语音编辑轮询同款守卫）。
+        if !shouldPressEnter, SpokenPunctuation.isPairSymbol(text),
+           isProcessTrusted?() ?? false {
+            let generation = voiceEditGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, self.voiceEditGeneration == generation else { return }
+                NSLog("pair caret: move left after injection len=%d", text.utf8.count)
+                self.inputInjector.sendKeyCombo(
+                    KeySpec(keyCode: 123, mediaKey: nil, displayText: "Left"))
+            }
         }
         // 新注入清追问 pending 与撤销锚点（批次 2：pending 只等待对上一条指令的
         // 应答；新注入后字段必不等于编辑后状态，撤销记录一并作废）。

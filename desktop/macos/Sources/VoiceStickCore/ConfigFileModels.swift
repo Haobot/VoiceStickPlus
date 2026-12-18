@@ -30,6 +30,7 @@ public struct ConfigFile: Decodable {
     public var translation_target: String?
     public var resource_id: String?
     public var asr_hotwords: String?
+    public var punctuation_hotwords_enabled: Bool?
     public var paired_device_ids: String?
     public var device_theme_colors: String?
     public var device_overlay_positions: String?

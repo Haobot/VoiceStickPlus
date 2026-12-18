@@ -1,5 +1,9 @@
 # CHANGELOG.md
 
+## Unreleased
+
+- 新增（macOS + Windows）：**标点语音输入覆盖修复**（F1/F12 收官）——① 裸词成对符号：单独说「书名号/引号/双引号/单引号/括号」直接上屏整对符号（《》/“”/‘’/（））且粘贴后光标回移一格落到对中间（替代旧「方向歧义不映射、原样注入中文词」设计）；② 标点名进 ASR 热词（`punctuation_hotwords_enabled` 默认开，分层垫底：用户热词在前、31 个标点名吃剩余额度，火山 80-token 裁剪先丢标点、腾讯进自动词表）——双 Provider 采样实证热词纠正「破折号→或者好」「左引号→锁影号」「逗点→豆点」等全部语言模型漂移；③ 首字同音归一补 豆→逗、据→句（精确同音；非同音的「六点」明确不收）；④ Windows 边缘噪声空白集对齐 macOS（U+3000/NBSP 等）与 finalizing watchdog 回退粘原文前的幂等独词转换（macOS 同口径安全网）；⑤ macOS 火山 corpus 补 80-token 预算裁剪（对齐 Windows，此前未裁剪）。采样工具 `probe_spoken_punctuation.py` 扩为 31 词全量 + `--with-hotwords` 复测（基线/热词双轮数据回填 backlog F1）。验证：macOS `VoiceStickTests` 2535/2535 全绿、Windows 纯逻辑 clang 本地实跑同向量全绿（MSVC + CTest 待 Windows 机）、probe 终验双 Provider 全量 31 词 **31/31 全命中（0 ASR 失败）**；真人语音验收待做。
+
 ## v2.6.0
 
 完整发布轮（固件 2.6.0 + Windows MSI，2026-12-17 发布；GitHub Release / COS 国内源 / 网页+AppCast 三渠道同步；macOS 安装包未随本轮构建，macOS 侧代码改动见各条标注）。本版包含固件 2.6.0（运行时自定义主页图标），设备 OTA 自动提示升级，建议 app 与固件一起升。

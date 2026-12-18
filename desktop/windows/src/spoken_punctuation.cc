@@ -65,6 +65,23 @@ void AppendCodepoint(std::string& out, std::uint32_t cp) {
 // ASR 常在词后补“。”；波浪号 〜～ 在 Unicode 分类里是符号不是标点，须
 // 显式列入。与 macOS SpokenPunctuation.edgeNoiseScalars 同集合。
 
+// 空白判定与 macOS scalar.properties.isWhitespace（Unicode White_Space）对齐：
+// ASCII 空白 + 0085/00A0/1680/2000-200A/2028/2029/202F/205F/3000。
+// 旧实现只覆盖 ASCII + 2000-200F：U+3000 表意空格、NBSP 等漏剥曾造成双端
+// 判定分叉（「分号　」macOS 命中、Windows 直通）；200B-200F 非 White_Space，
+// 为与 macOS 严格同集合不再视为噪声。
+bool IsUnicodeWhitespace(std::uint32_t cp) {
+    if (cp < 0x80) return std::isspace(static_cast<int>(cp)) != 0;
+    switch (cp) {
+        case 0x0085: case 0x00A0: case 0x1680:  // NEL NBSP Ogham
+        case 0x2028: case 0x2029:               // LS PS
+        case 0x202F: case 0x205F: case 0x3000:  // NNBSP MMSP 表意空格
+            return true;
+        default:
+            return cp >= 0x2000 && cp <= 0x200A;  // quad..hair space
+    }
+}
+
 bool IsEdgeNoise(std::uint32_t cp) {
     switch (cp) {
         // ASCII 标点
@@ -88,14 +105,15 @@ bool IsEdgeNoise(std::uint32_t cp) {
         case 0xff5e: case 0x301c:  // ～ 〜
             return true;
         default:
-            return cp < 0x80 ? std::isspace(static_cast<int>(cp)) != 0
-                             : (cp >= 0x2000 && cp <= 0x200f);
+            return IsUnicodeWhitespace(cp);
     }
 }
 
 // ---- 标点名 → 符号 ----
-// 成对符号只收“左/右”显式说法（裸“引号”“括号”方向歧义，不映射）；
-// 英文标点名不收（ASR 为中文引擎）。与 macOS symbolsByName 同表。
+// 成对符号收“左/右”显式说法；裸“引号”“双引号”“单引号”“括号”“书名号”
+// 映射为整对符号（注入后光标回移一格落到对中间，见
+// IsSpokenPunctuationPairSymbol）。英文标点名不收（ASR 为中文引擎）。
+// 与 macOS symbolsByName 同表。
 
 struct SpokenPunctuationEntry {
     std::string_view name;
@@ -122,16 +140,33 @@ constexpr SpokenPunctuationEntry kSpokenPunctuationTable[] = {
     {"右括号", "）"},
     {"左书名号", "《"},
     {"右书名号", "》"},
+    // 裸词 → 成对符号（2026-12-18 用户拍板，F1/F12）：独词场景裸说方向词
+    // 几乎必然想要符号，原样注入中文词被报「书名号没法直接输入」。2026-12-18
+    // 基线采样实测 5 个裸词 ASR 全部识别正确、只差映射层。精确查表先于
+    // 同音归一，显式「左/右」说法优先级不变。
+    {"书名号", "《》"}, {"引号", "“”"},
+    {"双引号", "“”"},  {"单引号", "‘’"},
+    {"括号", "（）"},
     // 空格（2026-12-10 用户需求 F12「空格」）：整轮只说「空格」→ 产出一个半角空格。
     // 与「逗号」同取舍：句中出现的「空格」不转（非独词直通）。
     {"空格", " "},
 };
 
-// 左/右 的同音字归一（只作用于标点名候选的首字；与 macOS SpokenPunctuation.swift
-// 同集合）。2026-12-10 采样实测（scripts/e2e_test/probe_spoken_punctuation.py，
-// 腾讯 ASR 回放 TTS 语音）：「左括号」被听成「做括号」、「左书名号」被听成
-//「做书名号」——方向词一错，整条映射就落空。
-std::uint32_t NormalizeDirectionHomophone(std::uint32_t cp) {
+// 成对符号集合（裸词映射的产物）：注入后需把光标回移一格落到对中间
+//（complete_pending_paste 处理）。省略号「……」是既有多字符符号、非成对
+// 结构，不在此列。与 macOS SpokenPunctuation.pairSymbols 同集合。
+constexpr std::string_view kPairSymbols[] = {"《》", "“”", "‘’", "（）"};
+
+// 首字同音归一（只作用于标点名候选的首字；与 macOS SpokenPunctuation.swift
+// firstCharHomophones 同集合）。归一后候选必须仍恰好是一个表内标点名，
+// 否则直通——「豆沙包」归一成「逗沙包」不在表里，不受影响。采样证据
+//（scripts/e2e_test/probe_spoken_punctuation.py，TTS 回放）：
+// - 2026-12-10：「左括号」→「做括号」、「左书名号」→「做书名号」（方向词）
+// - 2026-12-18 基线：「逗点」→「豆点」（腾讯）、「句点」→「据点」（双端，
+//   精确同音 dòu/jù）——非方向词的同音误听，一并收录。
+// 非同音误听不收（如火山「逗点」→「六点」）：六/逗不同音且「六点」是
+// 常用词，归一会把「六点」独词误杀成逗号。
+std::uint32_t NormalizeFirstCharHomophone(std::uint32_t cp) {
     switch (cp) {
         // 左 (zuǒ)：做/佐/座/昨
         case 0x505A: case 0x4F50: case 0x5EA7: case 0x662A:
@@ -139,6 +174,12 @@ std::uint32_t NormalizeDirectionHomophone(std::uint32_t cp) {
         // 右 (yòu)：又/佑/幼/柚
         case 0x53C8: case 0x4F51: case 0x5E7C: case 0x67DA:
             return 0x53F3;
+        // 逗 (dòu)：豆
+        case 0x8C46:
+            return 0x9017;
+        // 句 (jù)：据
+        case 0x636E:
+            return 0x53E5;
         default:
             return cp;
     }
@@ -165,9 +206,9 @@ std::optional<std::string> SpokenPunctuationOnlySymbol(std::string_view text) {
     for (const auto& entry : kSpokenPunctuationTable) {
         if (name == entry.name) return std::string(entry.symbol);
     }
-    // 同音归一后重试（仅首字；见 NormalizeDirectionHomophone 注释）：候选整体必须
-    // 归一后仍恰好是一个标点名，句中出现的方向词同音字不会被改写。
-    const std::uint32_t normalized_first = NormalizeDirectionHomophone(cps[start]);
+    // 同音归一后重试（仅首字；见 NormalizeFirstCharHomophone 注释）：候选整体必须
+    // 归一后仍恰好是一个标点名，句中出现的同音字不会被改写。
+    const std::uint32_t normalized_first = NormalizeFirstCharHomophone(cps[start]);
     if (normalized_first != cps[start]) {
         std::string normalized;
         AppendCodepoint(normalized, normalized_first);
@@ -177,6 +218,25 @@ std::optional<std::string> SpokenPunctuationOnlySymbol(std::string_view text) {
         }
     }
     return std::nullopt;
+}
+
+bool IsSpokenPunctuationPairSymbol(std::string_view text) {
+    for (const auto& pair : kPairSymbols) {
+        if (text == pair) return true;
+    }
+    return false;
+}
+
+const std::vector<std::string>& SpokenPunctuationAllNames() {
+    static const std::vector<std::string> names = [] {
+        std::vector<std::string> out;
+        out.reserve(std::size(kSpokenPunctuationTable));
+        for (const auto& entry : kSpokenPunctuationTable) {
+            out.emplace_back(entry.name);
+        }
+        return out;
+    }();
+    return names;
 }
 
 } // namespace voicestick

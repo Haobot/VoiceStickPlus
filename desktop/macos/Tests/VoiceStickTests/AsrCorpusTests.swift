@@ -47,4 +47,22 @@ func runAsrCorpusTests() {
         ASRCorpus.contextJSON(hotwords: ["  "], dialogContext: ["\n"]),
         "corpus：纯空白返回 nil"
     )
+
+    // ---- 预算裁剪（2026-12-18 补齐，与 Windows AsrProtocol::FitHotwordsToCorpusBudget 同口径）----
+    checkEqual(ASRCorpus.estimateTokens("杜甫"), 2, "corpus 估算：两汉字 = 2 tokens")
+    checkEqual(ASRCorpus.estimateTokens("Claude"), 2, "corpus 估算：6 ASCII = (6+2)/3 = 2")
+    checkEqual(ASRCorpus.estimateTokens(""), 0, "corpus 估算：空词 = 0")
+    checkEqual(ASRCorpus.estimateTokens("VoiceStick"), 4, "corpus 估算：10 ASCII = (10+2)/3")
+    // 装不下先丢后面的（用户词在前恒保留——分层注入的预算纪律）。
+    let many = (1...50).map { "词\($0)" }  // 每词 2 tokens，50 词 = 100 > 80
+    let fitted = ASRCorpus.fitToCorpusBudget(many)
+    check(fitted.count == 40, "corpus 裁剪：80 budget / 2 per word = 40 kept")
+    checkEqual(fitted.first, "词1", "corpus 裁剪：保序，头部用户词保留")
+    checkEqual(fitted.last, "词40", "corpus 裁剪：尾部截断")
+    // 单词超上限（11 汉字 = 11 tokens > 10）跳过但继续装后续小词。
+    let tooLong = String(repeating: "长", count: 11)
+    let mixed = [tooLong, "短词"]
+    checkEqual(ASRCorpus.fitToCorpusBudget(mixed).last, "短词", "corpus 裁剪：超单词上限跳过不中止")
+    checkEqual(ASRCorpus.fitToCorpusBudget(mixed).count, 1, "corpus 裁剪：超限词不入表")
+    check(ASRCorpus.fitToCorpusBudget([]).isEmpty, "corpus 裁剪：空表恒空")
 }

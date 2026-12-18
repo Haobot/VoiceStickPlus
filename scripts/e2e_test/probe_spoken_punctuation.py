@@ -15,6 +15,7 @@ spoken_punctuation.cc 的真实实现算映射结果。
     python3 probe_spoken_punctuation.py                     # 腾讯（本机默认）
     python3 probe_spoken_punctuation.py --provider volcengine
     python3 probe_spoken_punctuation.py --only 左括号,右括号,空格
+    python3 probe_spoken_punctuation.py --with-hotwords     # 标点名进热词后复测
 
 退出码：0 = 采样完成（结果里可能有不识别项，那是被诊断的对象）；
         2 = 环境缺失（无 say/ffmpeg/clang++/凭据）或 ASR 全部失败——不伪造结果。
@@ -38,10 +39,21 @@ from asr_bench import tencent, volcengine  # noqa: E402
 REPO_ROOT = HERE.parent.parent
 MAC_CONFIG = Path.home() / "Library/Application Support/VoiceStick/config.toml"
 
-# 与 core_tests_spoken_punctuation.cc 同一批判定向量（含对照组逗号/问号）。
+# 全量覆盖：与 SpokenPunctuation.swift symbolsByName / spoken_punctuation.cc
+# kSpokenPunctuationTable 同步的 26 个映射名 + 5 个裸词对照（裸词在 Step 2
+# 裸词成对修复前按设计不映射，行内 mapped="-" 属预期，看 final 列即可）。
 DEFAULT_PHRASES = [
-    "空格", "左括号", "右括号", "左书名号", "右书名号",
-    "破折号", "左引号", "右引号", "逗号", "问号",
+    # 点号与常用名
+    "逗号", "逗点", "句号", "句点", "问号",
+    "叹号", "感叹号", "惊叹号", "顿号", "冒号", "分号",
+    # 符号名
+    "省略号", "破折号", "波浪号", "间隔号", "空格",
+    # 成对（显式方向）
+    "左引号", "左双引号", "右引号", "右双引号",
+    "左单引号", "右单引号", "左括号", "右括号",
+    "左书名号", "右书名号",
+    # 裸词对照
+    "书名号", "引号", "双引号", "单引号", "括号",
 ]
 
 
@@ -84,6 +96,24 @@ def synthesize(phrase: str, out_dir: Path) -> Path:
     if not (ogg.exists() and ogg.stat().st_size > 0):
         raise RuntimeError("ogg 为空")
     return ogg
+
+
+# 引擎↔上行格式配对，与 hy_asr_eval/common.py fmt_for 同口径：Hy-ASR 只收
+# 16k 单声道 PCM（voice_format=1），其余引擎 Opus 直传（voice_format=10）。
+# 服务端收错格式不报错也不出字（tencent_asr_engine.h:10），必须本地配对。
+PCM_ONLY_ENGINES = {"Hy-ASR"}
+
+
+def pcm_from_ogg(ogg: Path) -> Path:
+    """Ogg Opus → 裸 s16le 16k mono PCM（PCM-only 引擎上行用）。"""
+    pcm = ogg.with_suffix(".pcm")
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(ogg),
+         "-f", "s16le", "-ac", "1", "-ar", "16000", str(pcm)],
+        check=True, capture_output=True)
+    if not (pcm.exists() and pcm.stat().st_size > 0):
+        raise RuntimeError("pcm 为空")
+    return pcm
 
 
 def duration_seconds(ogg: Path) -> float:
@@ -141,11 +171,24 @@ def map_text(mapper: Path, text: str) -> str:
     return line.split("\t")[-1]
 
 
+def tencent_hotword_list(words: list[str], weight: int = 10) -> str:
+    """腾讯临时热词表格式："词|权重" 逗号分隔（与 run_hotword_bench 同格式）。
+
+    weight=10（词表同步同档，未到 11 超级热词档）。注意腾讯 WS 同传
+    hotword_id 与 hotword_list 时只有 hotword_list 生效——本工具只传
+    list、不传 id，测的就是「标点名进热词」这一杠杆本身。
+    """
+    clean = [w for w in words if "|" not in w and "," not in w]
+    return ",".join(f"{w}|{weight}" for w in clean[:128])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="标点独词 ASR 采样")
     parser.add_argument("--provider", default="tencent",
                         choices=["tencent", "volcengine"])
     parser.add_argument("--only", default="", help="逗号分隔的词表子集")
+    parser.add_argument("--with-hotwords", action="store_true",
+                        help="把本次词表作为热词传入 ASR（复测热词注入效果）")
     parser.add_argument("--keep-audio", action="store_true",
                         help="保留合成音频（默认用后即删）")
     args = parser.parse_args()
@@ -166,6 +209,15 @@ def main() -> int:
     mapper = build_mapper()
 
     phrases = [p.strip() for p in args.only.split(",") if p.strip()] or DEFAULT_PHRASES
+    # 热词 = 本次被测词表本身（与桌面端「标点名全量进热词」同口径）。
+    hotword_kwargs: dict = {}
+    if args.with_hotwords:
+        if args.provider == "tencent":
+            hotword_kwargs["hotword_list"] = tencent_hotword_list(phrases)
+        else:
+            from asr_bench import hotword_select
+            hotword_kwargs["hotwords"] = hotword_select.fit_token_budget(phrases)
+    tencent_engine = cfg.get("tencent_engine_model_type", "16k_zh_en")
     out_dir = Path(tempfile.mkdtemp(prefix="punct_probe_"))
     rows = []
     asr_failures = 0
@@ -178,15 +230,21 @@ def main() -> int:
             continue
         dur = duration_seconds(ogg)
         if args.provider == "tencent":
+            engine = tencent_engine
+            audio_path = ogg
+            audio_format = "ogg"
+            if engine in PCM_ONLY_ENGINES:
+                audio_path = pcm_from_ogg(ogg)
+                audio_format = "pcm"
             result = tencent.run_clip(
-                ogg, secret_id=cfg["tencent_secret_id"],
+                audio_path, secret_id=cfg["tencent_secret_id"],
                 secret_key=cfg["tencent_secret_key"], appid=cfg["tencent_appid"],
-                engine=cfg.get("tencent_engine_model_type", "16k_zh_en"),
-                duration_s=dur, clip_id=phrase, reference=phrase)
+                engine=engine, duration_s=dur, clip_id=phrase, reference=phrase,
+                audio_format=audio_format, **hotword_kwargs)
         else:
             result = volcengine.run_clip(
                 ogg, api_key=cfg["volcengine_api_key"], duration_s=dur,
-                clip_id=phrase, reference=phrase)
+                clip_id=phrase, reference=phrase, **hotword_kwargs)
         if not result.success:
             asr_failures += 1
             rows.append({"phrase": phrase, "ok": False,
@@ -199,7 +257,12 @@ def main() -> int:
     if not args.keep_audio:
         shutil.rmtree(out_dir, ignore_errors=True)
 
-    print("provider=%s  样本=%d  ASR失败=%d" % (args.provider, len(rows), asr_failures))
+    engine_tag = ""
+    if args.provider == "tencent":
+        engine_tag = "  engine=%s" % tencent_engine
+    print("provider=%s%s%s  样本=%d  ASR失败=%d" % (
+        args.provider, engine_tag, "  热词=开" if args.with_hotwords else "",
+        len(rows), asr_failures))
     header = "%-8s %-18s %-8s %s" % ("词", "ASR final", "映射结果", "判定")
     print(header)
     for row in rows:

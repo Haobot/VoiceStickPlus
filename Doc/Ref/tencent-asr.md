@@ -197,6 +197,8 @@ Windows 在 `%LOCALAPPDATA%\VoiceStick\VoiceStickApp.log`（`TASR`），macOS �
 2. 如存在则更新，否则新建
 3. 将返回的 VocabId 用于本次 ASR 会话
 
+**标点名注入（2026-12-18，`punctuation_hotwords_enabled` 默认开）**：会话热词在用户 `asr_hotwords` 之后垫底追加全量标点名（分号/破折号/书名号等 31 个），经上述词表同步一并进 `VoiceStick-Hotwords`，提升低频标点名识别、治语言模型漂移（采样实证见 `Doc/Plan/user-feedback-backlog.md` F1 2026-12-18 块）。要点：注入走**词表同步**而非 URL `hotword_list` 临时表——腾讯 WS 同传 `hotword_id` 与 `hotword_list` 时只有 `hotword_list` 生效，叠参会把用户词表整个 shadow 掉；用户自管 `tencent_hotword_id` 时跳过注入（控制台词表不代改，需要的用户可自行把标点名加进控制台词表）；开关关闭后词表内容在下次启动的同步中移除。**引擎自动标点边界**：腾讯引擎自动产出的标点稳定为 ，。？！等常用类，分号/书名号/破折号不在其列（2026-12-18 TTS 全量采样），持续口述中需要这些符号时走标点独词路径（单独说标点名）。
+
 ### 手动管理
 
 用户可在腾讯云控制台 [语音识别 > 热词表](https://console.cloud.tencent.com/asr/vocab) 创建热词表，

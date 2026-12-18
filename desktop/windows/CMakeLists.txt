@@ -207,6 +207,7 @@ add_library(voicestick_core STATIC
     src/text_refiner.cc
     src/local_refinement_client.cc
     src/spoken_punctuation.cc
+    src/punctuation_hotwords.cc
     src/correction_pairs.cc
     src/usage_events.cc
     src/session_history.cc

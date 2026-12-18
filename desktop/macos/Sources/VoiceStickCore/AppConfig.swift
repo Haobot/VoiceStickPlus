@@ -30,6 +30,10 @@ public struct AppConfig {
     public var uiLanguage: UiLanguage
     public var resourceID: String
     public var asrHotwords: [String]
+    /// 标点名进 ASR 热词（分层垫底，PunctuationHotwords；对齐 Windows
+    /// punctuation_hotwords_enabled，默认开）：治 ASR 对低频标点名的语言模型
+    /// 漂移（破折号→或者好等，2026-12-18 采样实证热词可纠正）。关闭回落旧行为。
+    public var punctuationHotwordsEnabled: Bool = true
     public var pairedDeviceIDs: [String]
     public var deviceThemeColors: [String: OverlayThemeColor]
     public var deviceOverlayPositions: [String: OverlayPosition]
@@ -185,6 +189,7 @@ public struct AppConfig {
             uiLanguage: .system,
             resourceID: supportedResourceIDs[0],
             asrHotwords: [],
+            punctuationHotwordsEnabled: true,
             pairedDeviceIDs: [],
             deviceThemeColors: [:],
             deviceOverlayPositions: [:],
@@ -274,6 +279,8 @@ public struct AppConfig {
             uiLanguage: uiLanguageValue(file.ui_language, default: defaults.uiLanguage),
             resourceID: resourceIDValue(file.resource_id, default: defaults.resourceID),
             asrHotwords: hotwordList(file.asr_hotwords ?? ""),
+            punctuationHotwordsEnabled: file.punctuation_hotwords_enabled
+                ?? defaults.punctuationHotwordsEnabled,
             pairedDeviceIDs: deviceIDList(file.paired_device_ids ?? ""),
             deviceThemeColors: deviceThemeColorMap(file.device_theme_colors ?? ""),
             deviceOverlayPositions: deviceOverlayPositionMap(file.device_overlay_positions ?? ""),
@@ -401,6 +408,7 @@ public struct AppConfig {
         ui_language = "\(uiLanguage.rawValue)"
         resource_id = "\(resourceID.tomlEscaped)"
         asr_hotwords = "\(asrHotwords.joined(separator: ",").tomlEscaped)"
+        punctuation_hotwords_enabled = \(punctuationHotwordsEnabled.tomlValue)
         paired_device_ids = "\(pairedDeviceIDs.joined(separator: ",").tomlEscaped)"
         device_theme_colors = "\(deviceThemeColorText.tomlEscaped)"
         device_overlay_positions = "\(deviceOverlayPositionText.tomlEscaped)"
@@ -520,6 +528,8 @@ public struct AppConfig {
             uiLanguage: uiLanguageValue(values["ui_language"], default: defaults.uiLanguage),
             resourceID: resourceIDValue(values["resource_id"], default: defaults.resourceID),
             asrHotwords: hotwordList(values["asr_hotwords"] ?? ""),
+            punctuationHotwordsEnabled: boolValue(values["punctuation_hotwords_enabled"],
+                                                  default: defaults.punctuationHotwordsEnabled),
             pairedDeviceIDs: deviceIDList(values["paired_device_ids"] ?? ""),
             deviceThemeColors: deviceThemeColorMap(values["device_theme_colors"] ?? ""),
             deviceOverlayPositions: deviceOverlayPositionMap(values["device_overlay_positions"] ?? ""),

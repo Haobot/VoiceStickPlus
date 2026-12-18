@@ -390,6 +390,10 @@ struct AppConfig {
     UiLanguage ui_language = UiLanguage::kSystem;
     std::string resource_id = "volc.seedasr.sauc.duration";
     std::vector<std::string> asr_hotwords;
+    // 标点名进 ASR 热词（分层垫底，punctuation_hotwords.{h,cc}；对齐 macOS
+    // punctuation_hotwords_enabled，默认开）：治 ASR 对低频标点名的语言模型
+    // 漂移（破折号→或者好等，2026-12-18 采样实证热词可纠正）。关闭回落旧行为。
+    bool punctuation_hotwords_enabled = true;
     // 热词分区存储（事实源）：所有分类独立保存于 config.toml 的
     // hotword_categories（JSON 编码）；asr_hotwords 始终等于活跃分类的 words
     // （投影，供 ASR/精修/统计等下游零改动消费，并保持老版本兼容）。

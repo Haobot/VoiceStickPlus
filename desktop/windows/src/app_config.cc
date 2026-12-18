@@ -397,6 +397,9 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "ui_language") config.ui_language = UiLanguageFromName(value);
     if (key == "resource_id") config.resource_id = value;
     if (key == "asr_hotwords") config.asr_hotwords = ParseHotwordList(value);
+    if (key == "punctuation_hotwords_enabled") {
+        config.punctuation_hotwords_enabled = BoolValue(value, config.punctuation_hotwords_enabled);
+    }
     if (key == "hotword_categories") config.hotword_categories = ParseHotwordCategories(value);
     if (key == "active_hotword_category") config.active_hotword_category = value;
     if (key == "paired_device_ids") config.paired_device_ids = ParseDeviceIdList(value);
@@ -695,6 +698,9 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
         if (auto value = TomlString(table, "ui_language")) config.ui_language = UiLanguageFromName(*value);
         if (auto value = TomlString(table, "resource_id")) config.resource_id = *value;
         if (auto value = TomlString(table, "asr_hotwords")) config.asr_hotwords = ParseHotwordList(*value);
+        if (auto value = TomlBool(table, "punctuation_hotwords_enabled")) {
+            config.punctuation_hotwords_enabled = *value;
+        }
         if (auto value = TomlString(table, "hotword_categories")) {
             config.hotword_categories = ParseHotwordCategories(*value);
         }
@@ -1153,6 +1159,7 @@ void AppConfig::WriteTo(const std::filesystem::path& path) const {
         hotwords << asr_hotwords[i];
     }
     output << "asr_hotwords = \"" << TomlEscape(hotwords.str()) << "\"\n";
+    output << "punctuation_hotwords_enabled = " << (punctuation_hotwords_enabled ? "true" : "false") << "\n";
     // 热词分区事实源 + 活跃分类；asr_hotwords（上行）为活跃分类的投影，供老版本兼容。
     output << "hotword_categories = \"" << TomlEscape(EncodeHotwordCategories(hotword_categories)) << "\"\n";
     output << "active_hotword_category = \"" << TomlEscape(active_hotword_category) << "\"\n";

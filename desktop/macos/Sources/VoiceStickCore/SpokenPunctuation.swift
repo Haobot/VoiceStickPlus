@@ -5,8 +5,9 @@ import Foundation
 /// spoken_punctuation.{h,cc}——映射表与判定向量双端 1:1 钉死
 ///（SpokenPunctuationTests.swift / core_tests_spoken_punctuation.cc）。
 public enum SpokenPunctuation {
-    /// 标点名 → 符号。成对符号只收「左/右」显式说法（裸「引号」「括号」
-    /// 方向歧义，不映射）；英文标点名不收（ASR 为中文引擎）。
+    /// 标点名 → 符号。成对符号收「左/右」显式说法；裸「引号」「双引号」
+    /// 「单引号」「括号」「书名号」映射为整对符号（注入后光标回移一格落到
+    /// 对中间，见 pairSymbols）。英文标点名不收（ASR 为中文引擎）。
     static let symbolsByName: [String: String] = [
         "逗号": "，",
         "逗点": "，",
@@ -33,19 +34,47 @@ public enum SpokenPunctuation {
         "右括号": "）",
         "左书名号": "《",
         "右书名号": "》",
+        // 裸词 → 成对符号（2026-12-18 用户拍板，F1/F12）：独词场景裸说方向词
+        // 几乎必然想要符号，原样注入中文词被报「书名号没法直接输入」。2026-12-18
+        // 基线采样实测 5 个裸词 ASR 全部识别正确、只差映射层。精确查表先于
+        // 同音归一，显式「左/右」说法优先级不变。
+        "书名号": "《》",
+        "引号": "“”",
+        "双引号": "“”",
+        "单引号": "‘’",
+        "括号": "（）",
         // 空格（2026-12-10 用户需求 F12）：整轮只说「空格」→ 一个半角空格；
         // 句中出现的「空格」不转（非独词直通）。
         "空格": " ",
     ]
 
-    /// 左/右 的同音字归一（只作用于标点名候选首字；与 Windows
-    /// spoken_punctuation.cc 的 NormalizeDirectionHomophone 同集合）。
-    /// 2026-12-10 采样实测（scripts/e2e_test/probe_spoken_punctuation.py，
-    /// 腾讯 ASR 回放 TTS 语音）：「左括号」被听成「做括号」、「左书名号」被听成
-    /// 「做书名号」——方向词一错，整条映射就落空。
-    private static let directionHomophones: [Unicode.Scalar: Unicode.Scalar] = [
+    /// 成对符号集合（裸词映射的产物）：注入后需把光标回移一格落到对中间
+    /// （VoiceStickCoordinator.completePendingPaste 处理）。省略号「……」是
+    /// 既有多字符符号、非成对结构，不在此列。
+    public static let pairSymbols: Set<String> = ["《》", "“”", "‘’", "（）"]
+
+    /// 注入文本是否为成对符号（光标回移判据）。
+    public static func isPairSymbol(_ text: String) -> Bool {
+        pairSymbols.contains(text)
+    }
+
+    /// 全量标点名（热词注入用；与 Windows kSpokenPunctuationTable 同集合）。
+    public static var allNames: [String] { Array(symbolsByName.keys) }
+
+    /// 首字同音归一（只作用于标点名候选首字；与 Windows
+    /// spoken_punctuation.cc 的 NormalizeFirstCharHomophone 同集合）。
+    /// 归一后候选必须仍恰好是一个表内标点名，否则直通——「豆沙包」归一成
+    /// 「逗沙包」不在表里，不受影响。采样证据
+    ///（scripts/e2e_test/probe_spoken_punctuation.py，TTS 回放）：
+    /// - 2026-12-10：「左括号」→「做括号」、「左书名号」→「做书名号」（方向词）
+    /// - 2026-12-18 基线：「逗点」→「豆点」（腾讯）、「句点」→「据点」（双端，
+    ///   精确同音 dòu/jù）——非方向词的同音误听，一并收录。
+    /// 非同音误听不收（如火山「逗点」→「六点」）：六/逗不同音且「六点」是
+    /// 常用词，归一会把「六点」独词误杀成逗号。
+    private static let firstCharHomophones: [Unicode.Scalar: Unicode.Scalar] = [
         "做": "左", "佐": "左", "座": "左", "昨": "左",
         "又": "右", "佑": "右", "幼": "右", "柚": "右",
+        "豆": "逗", "据": "句",
     ]
 
     /// 首尾噪声字符（空白另算）：ASR 常在词后补「。」；波浪号 〜～ 在
@@ -68,8 +97,8 @@ public enum SpokenPunctuation {
         let name = String(String.UnicodeScalarView(scalars[start..<end]))
         if let mapped = symbolsByName[name] { return mapped }
         // 同音归一后重试（仅首字）：候选整体必须归一后仍恰好是一个标点名，
-        // 句中出现的方向词同音字不会被改写。
-        if let normalized = directionHomophones[scalars[start]] {
+        // 句中出现的同音字不会被改写。
+        if let normalized = firstCharHomophones[scalars[start]] {
             var candidate = String(normalized)
             candidate += String(String.UnicodeScalarView(scalars[(start + 1)..<end]))
             return symbolsByName[candidate]
