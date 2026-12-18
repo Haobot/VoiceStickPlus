@@ -32,6 +32,20 @@ func runSpokenPunctuationTests() {
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("右括号"), "）", "标点独词：右括号")
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("左书名号"), "《", "标点独词：左书名号")
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("右书名号"), "》", "标点独词：右书名号")
+    // 数学/技术符号名（2026-12-18 晚真人首测：百分号/等于号/圆括号/方括号/
+    // 大括号表缺失原样注入中文词；同场景最小集一并补）。
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("百分号"), "%", "标点独词：百分号")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("等号"), "=", "标点独词：等号")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("等于号"), "=", "标点独词：等于号")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("圆括号"), "（）", "标点独词：圆括号成对")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("方括号"), "[]", "标点独词：方括号成对")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("大括号"), "{}", "标点独词：大括号成对")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("加号"), "+", "标点独词：加号")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("减号"), "-", "标点独词：减号")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("乘号"), "×", "标点独词：乘号")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("除号"), "÷", "标点独词：除号")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("大于号"), ">", "标点独词：大于号")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("小于号"), "<", "标点独词：小于号")
     // 空格（2026-12-10 需求 F12）。
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("空格"), " ", "标点独词：空格")
     // 裸词 → 成对符号（2026-12-18 用户拍板，F1/F12：裸说书名号被原样注入
@@ -47,9 +61,12 @@ func runSpokenPunctuationTests() {
     check(SpokenPunctuation.isPairSymbol("“”"), "成对判据：双引号对")
     check(SpokenPunctuation.isPairSymbol("‘’"), "成对判据：单引号对")
     check(SpokenPunctuation.isPairSymbol("（）"), "成对判据：括号对")
+    check(SpokenPunctuation.isPairSymbol("[]"), "成对判据：方括号对")
+    check(SpokenPunctuation.isPairSymbol("{}"), "成对判据：大括号对")
     check(!SpokenPunctuation.isPairSymbol("，"), "成对判据：单符号非成对")
     check(!SpokenPunctuation.isPairSymbol("……"), "成对判据：省略号非成对结构")
     check(!SpokenPunctuation.isPairSymbol("《"), "成对判据：左书名号单符号非成对")
+    check(!SpokenPunctuation.isPairSymbol("%"), "成对判据：百分号非成对")
     // 方向词同音归一（2026-12-10 采样：ASR 把「左括号」听成「做括号」）。
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("做括号"), "（", "标点独词：左同音归一")
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("佐书名号"), "《", "标点独词：左同音归一（书名号）")
@@ -61,6 +78,8 @@ func runSpokenPunctuationTests() {
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("豆点"), "，", "标点独词：逗同音归一（豆）")
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("据点"), "。", "标点独词：句同音归一（据）")
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("做书名号"), "《", "标点独词：同音归一优先于裸词成对")
+    // 声调漂移归一（2026-12-18 晚真人首测：「乘号」→「称号」，热词未兜住）。
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("称号"), "×", "标点独词：乘同音归一（称）")
 
     // ---- 首尾噪声剥离（ASR 常在词后补句号/带首尾空白）----
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("逗号。"), "，", "标点独词：尾句号剥离")

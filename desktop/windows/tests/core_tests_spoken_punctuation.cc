@@ -66,6 +66,19 @@ void TestSpokenPunctuationTable() {
     ExpectSymbol("单引号", "‘’");
     ExpectSymbol("括号", "（）");
     ExpectSymbol("书名号。", "《》");  // 尾句号剥离后仍成对
+    // 数学/技术符号名（2026-12-18 晚真人首测：表缺失原样注入中文词）。
+    ExpectSymbol("百分号", "%");
+    ExpectSymbol("等号", "=");
+    ExpectSymbol("等于号", "=");
+    ExpectSymbol("圆括号", "（）");
+    ExpectSymbol("方括号", "[]");
+    ExpectSymbol("大括号", "{}");
+    ExpectSymbol("加号", "+");
+    ExpectSymbol("减号", "-");
+    ExpectSymbol("乘号", "×");
+    ExpectSymbol("除号", "÷");
+    ExpectSymbol("大于号", ">");
+    ExpectSymbol("小于号", "<");
     // 空格（2026-12-10 需求 F12）。
     ExpectSymbol("空格", " ");
     // 方向词同音归一（2026-12-10 采样：ASR 把「左括号」听成「做括号」）。
@@ -78,6 +91,8 @@ void TestSpokenPunctuationTable() {
     ExpectSymbol("豆点", "，");
     ExpectSymbol("据点", "。");
     ExpectSymbol("做书名号", "《");
+    // 声调漂移归一（2026-12-18 晚真人首测：「乘号」→「称号」，热词未兜住）。
+    ExpectSymbol("称号", "×");
 }
 
 void TestSpokenPunctuationPairSymbol() {
@@ -86,9 +101,12 @@ void TestSpokenPunctuationPairSymbol() {
     assert(IsSpokenPunctuationPairSymbol("“”"));
     assert(IsSpokenPunctuationPairSymbol("‘’"));
     assert(IsSpokenPunctuationPairSymbol("（）"));
+    assert(IsSpokenPunctuationPairSymbol("[]"));
+    assert(IsSpokenPunctuationPairSymbol("{}"));
     assert(!IsSpokenPunctuationPairSymbol("，"));
     assert(!IsSpokenPunctuationPairSymbol("……"));  // 省略号非成对结构
     assert(!IsSpokenPunctuationPairSymbol("《"));
+    assert(!IsSpokenPunctuationPairSymbol("%"));
 }
 
 void TestSpokenPunctuationEdgeNoise() {

@@ -147,6 +147,19 @@ constexpr SpokenPunctuationEntry kSpokenPunctuationTable[] = {
     {"书名号", "《》"}, {"引号", "“”"},
     {"双引号", "“”"},  {"单引号", "‘’"},
     {"括号", "（）"},
+    // 数学/技术符号名（2026-12-18 晚真人首测反馈：百分号/等于号/圆括号/
+    // 方括号/大括号全部原样注入中文词——表缺这些名字；连带补同场景最小
+    // 集 加/减/乘/除/大于/小于，避免下一轮同场景再缺）。方括号/大括号取
+    // ASCII 形（[] {}，代码与数学惯例）；圆括号与「括号」同取全角（）。
+    // 与 macOS symbolsByName 同表。
+    {"百分号", "%"},
+    {"等号", "="},  {"等于号", "="},
+    {"圆括号", "（）"},
+    {"方括号", "[]"},
+    {"大括号", "{}"},
+    {"加号", "+"},  {"减号", "-"},
+    {"乘号", "×"},  {"除号", "÷"},
+    {"大于号", ">"}, {"小于号", "<"},
     // 空格（2026-12-10 用户需求 F12「空格」）：整轮只说「空格」→ 产出一个半角空格。
     // 与「逗号」同取舍：句中出现的「空格」不转（非独词直通）。
     {"空格", " "},
@@ -155,7 +168,7 @@ constexpr SpokenPunctuationEntry kSpokenPunctuationTable[] = {
 // 成对符号集合（裸词映射的产物）：注入后需把光标回移一格落到对中间
 //（complete_pending_paste 处理）。省略号「……」是既有多字符符号、非成对
 // 结构，不在此列。与 macOS SpokenPunctuation.pairSymbols 同集合。
-constexpr std::string_view kPairSymbols[] = {"《》", "“”", "‘’", "（）"};
+constexpr std::string_view kPairSymbols[] = {"《》", "“”", "‘’", "（）", "[]", "{}"};
 
 // 首字同音归一（只作用于标点名候选的首字；与 macOS SpokenPunctuation.swift
 // firstCharHomophones 同集合）。归一后候选必须仍恰好是一个表内标点名，
@@ -164,6 +177,9 @@ constexpr std::string_view kPairSymbols[] = {"《》", "“”", "‘’", "（�
 // - 2026-12-10：「左括号」→「做括号」、「左书名号」→「做书名号」（方向词）
 // - 2026-12-18 基线：「逗点」→「豆点」（腾讯）、「句点」→「据点」（双端，
 //   精确同音 dòu/jù）——非方向词的同音误听，一并收录。
+// - 2026-12-18 晚真人首测热词复采：「乘号」→「称号」（chēng/chéng 声调漂移，
+//   同「做/左」类别；热词未兜住）。归一后必须成表内名，只有独词「称号」
+//   会被改写成乘号——与「豆点」同风险取舍。
 // 非同音误听不收（如火山「逗点」→「六点」）：六/逗不同音且「六点」是
 // 常用词，归一会把「六点」独词误杀成逗号。
 std::uint32_t NormalizeFirstCharHomophone(std::uint32_t cp) {
@@ -180,6 +196,9 @@ std::uint32_t NormalizeFirstCharHomophone(std::uint32_t cp) {
         // 句 (jù)：据
         case 0x636E:
             return 0x53E5;
+        // 乘 (chéng)：称
+        case 0x79F0:
+            return 0x4E58;
         default:
             return cp;
     }

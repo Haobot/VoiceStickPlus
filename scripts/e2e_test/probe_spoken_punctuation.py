@@ -40,8 +40,7 @@ REPO_ROOT = HERE.parent.parent
 MAC_CONFIG = Path.home() / "Library/Application Support/VoiceStick/config.toml"
 
 # 全量覆盖：与 SpokenPunctuation.swift symbolsByName / spoken_punctuation.cc
-# kSpokenPunctuationTable 同步的 26 个映射名 + 5 个裸词对照（裸词在 Step 2
-# 裸词成对修复前按设计不映射，行内 mapped="-" 属预期，看 final 列即可）。
+# kSpokenPunctuationTable 同步的映射名 + 裸词对照。
 DEFAULT_PHRASES = [
     # 点号与常用名
     "逗号", "逗点", "句号", "句点", "问号",
@@ -52,6 +51,9 @@ DEFAULT_PHRASES = [
     "左引号", "左双引号", "右引号", "右双引号",
     "左单引号", "右单引号", "左括号", "右括号",
     "左书名号", "右书名号",
+    # 数学/技术符号名（2026-12-18 晚真人首测补）
+    "百分号", "等号", "等于号", "圆括号", "方括号", "大括号",
+    "加号", "减号", "乘号", "除号", "大于号", "小于号",
     # 裸词对照
     "书名号", "引号", "双引号", "单引号", "括号",
 ]
@@ -135,7 +137,8 @@ int main() {
     std::string line;
     while (std::getline(std::cin, line)) {
         const auto sym = voicestick::SpokenPunctuationOnlySymbol(line);
-        std::printf("%s\\t%s\\n", line.c_str(), sym ? sym->c_str() : "-");
+        // 未映射用 <none>：真实符号可能是 "-"（减号），旧哨兵 "-" 会假阴性。
+        std::printf("%s\\t%s\\n", line.c_str(), sym ? sym->c_str() : "<none>");
     }
     return 0;
 }
@@ -167,7 +170,7 @@ def map_text(mapper: Path, text: str) -> str:
                           capture_output=True, text=True)
     line = proc.stdout.rstrip("\n")
     if not line:
-        return "-"
+        return "<none>"
     return line.split("\t")[-1]
 
 
@@ -251,9 +254,9 @@ def main() -> int:
                          "error": result.error, "final": result.final_text})
             continue
         final = result.final_text
-        mapped = map_text(mapper, final) if mapper else "-"
+        mapped = map_text(mapper, final) if mapper else "<none>"
         rows.append({"phrase": phrase, "ok": True, "final": final,
-                     "mapped": mapped, "hit": mapped != "-"})
+                     "mapped": mapped, "hit": mapped != "<none>"})
     if not args.keep_audio:
         shutil.rmtree(out_dir, ignore_errors=True)
 
