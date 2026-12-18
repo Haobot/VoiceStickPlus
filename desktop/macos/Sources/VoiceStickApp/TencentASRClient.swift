@@ -187,6 +187,12 @@ final class TencentASRClient: ASRClient {
             let syncedID = TencentASRVocabClient(config: config).syncHotwords(sessionOptions.hotwords)
             if !syncedID.isEmpty {
                 cachedVocabID = syncedID
+                // 词表同步成败必须可见：失败时热词（用户词 + 标点名）整批失效，
+                // 此前成功/失败都无日志、静默失聒没法排障（2026-12-18 乘号漂移排查）。
+                NSLog("Tencent vocab synced id=%@ words=%d", syncedID, sessionOptions.hotwords.count)
+            } else {
+                NSLog("Tencent vocab sync FAILED; hotwords inactive this run words=%d",
+                      sessionOptions.hotwords.count)
             }
         }
 

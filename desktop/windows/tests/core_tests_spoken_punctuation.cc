@@ -93,6 +93,14 @@ void TestSpokenPunctuationTable() {
     ExpectSymbol("做书名号", "《");
     // 声调漂移归一（2026-12-18 晚真人首测：「乘号」→「称号」，热词未兜住）。
     ExpectSymbol("称号", "×");
+    // 整词近音别名（2026-12-18 晚真人：乘号 6 次被听成人名 陈浩/程浩/陈宇浩，
+    // 小于号首试听成小雨后，除号丢尾字成除——首字归一兜不住，热词也拦不住）。
+    ExpectSymbol("陈浩", "×");
+    ExpectSymbol("程浩", "×");
+    ExpectSymbol("陈宇浩", "×");
+    ExpectSymbol("小雨后", "<");
+    ExpectSymbol("除", "÷");
+    ExpectSymbol("除。", "÷");
 }
 
 void TestSpokenPunctuationPairSymbol() {
@@ -140,6 +148,10 @@ void TestSpokenPunctuationPassthrough() {
     ExpectPassthrough("六点");
     // 归一后必须仍是表内标点名：「豆沙包」→「逗沙包」不在表 → 直通。
     ExpectPassthrough("豆沙包");
+    // 别名只收采样实证写法：带上下文/变体不改写；未实证写法绝不生成式扩表。
+    ExpectPassthrough("陈浩你好");
+    ExpectPassthrough("大雨后");
+    ExpectPassthrough("陈浩浩");
     // 空文本/纯空白/单字不成名。
     ExpectPassthrough("");
     ExpectPassthrough("   ");

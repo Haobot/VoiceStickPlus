@@ -179,12 +179,19 @@ void AsrClientTencent::KickHotwordVocabSync(const std::vector<std::string>& hotw
             TencentAsrVocabClient client(config);
             id = client.SyncHotwords(words);
         }
-        std::lock_guard lock(state->mu);
-        state->in_flight = false;
-        if (!id.empty()) {
-            state->vocab_id = id;
-            state->succeeded = true;
+        {
+            std::lock_guard lock(state->mu);
+            state->in_flight = false;
+            if (!id.empty()) {
+                state->vocab_id = id;
+                state->succeeded = true;
+            }
         }
+        // 词表同步成败必须可见：失败时热词（用户词 + 标点名）整批失效，
+        // 此前成功/失败都无日志、静默失联没法排障（2026-12-18 乘号漂移排查）。
+        Log("TASR", id.empty()
+                        ? "hotword vocab sync FAILED; hotwords inactive this run"
+                        : "hotword vocab synced, words=" + std::to_string(words.size()));
     }).detach();
 }
 

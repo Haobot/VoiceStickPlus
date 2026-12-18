@@ -204,6 +204,24 @@ std::uint32_t NormalizeFirstCharHomophone(std::uint32_t cp) {
     }
 }
 
+// 整词近音别名（仅整轮独词精确命中才生效；首字归一兜不住的采样实证，
+// 2026-12-18 晚真人复测）：「乘号」6 次尝试全被 Hy-ASR 听成人名——
+// 陈浩×3 / 程浩（chéng hào 与乘号完全同音）/ 陈宇浩（中间多字，逐字
+// 归一也救不了）；「小于号」首试听成「小雨后」；「除号」首试丢尾字成
+// 「除」。词表热词（weight 10）实测拦不住这批漂移，必须映射层兜。
+// 取舍：独词孤立说人名「陈浩/程浩」会被改写成 ×——带上下文（「陈浩
+// 你好」）不受影响；只收采样实证写法，不做生成式推测（误写形式不可
+// 枚举，backlog F1）。与 macOS variantAliases 同表。
+struct VariantAliasEntry {
+    std::string_view variant;
+    std::string_view name;  // 目标标点名（再查 kSpokenPunctuationTable 取符号）
+};
+
+constexpr VariantAliasEntry kVariantAliases[] = {
+    {"陈浩", "乘号"}, {"程浩", "乘号"}, {"陈宇浩", "乘号"},
+    {"小雨后", "小于号"}, {"除", "除号"},
+};
+
 } // namespace
 
 std::optional<std::string> SpokenPunctuationOnlySymbol(std::string_view text) {
@@ -234,6 +252,14 @@ std::optional<std::string> SpokenPunctuationOnlySymbol(std::string_view text) {
         for (std::size_t i = start + 1; i < end; ++i) AppendCodepoint(normalized, cps[i]);
         for (const auto& entry : kSpokenPunctuationTable) {
             if (normalized == entry.name) return std::string(entry.symbol);
+        }
+    }
+    // 整词近音别名重试（采样实证，见 kVariantAliases 注释）：整轮恰好命中
+    // 别名才改写，别名目标必须仍是表内标点名。
+    for (const auto& alias : kVariantAliases) {
+        if (name != alias.variant) continue;
+        for (const auto& entry : kSpokenPunctuationTable) {
+            if (alias.name == entry.name) return std::string(entry.symbol);
         }
     }
     return std::nullopt;

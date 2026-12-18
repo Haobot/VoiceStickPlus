@@ -96,6 +96,19 @@ public enum SpokenPunctuation {
         "豆": "逗", "据": "句", "称": "乘",
     ]
 
+    /// 整词近音别名（仅整轮独词精确命中才生效；首字归一兜不住的采样实证，
+    /// 2026-12-18 晚真人复测）：「乘号」6 次尝试全被 Hy-ASR 听成人名——
+    /// 陈浩×3 / 程浩（chéng hào 与乘号完全同音）/ 陈宇浩（中间多字，逐字
+    /// 归一也救不了）；「小于号」首试听成「小雨后」；「除号」首试丢尾字成
+    /// 「除」。词表热词（weight 10）实测拦不住这批漂移，必须映射层兜。
+    /// 取舍：独词孤立说人名「陈浩/程浩」会被改写成 ×——带上下文（「陈浩
+    /// 你好」）不受影响；只收采样实证写法，不做生成式推测（误写形式不可
+    /// 枚举，backlog F1）。与 Windows variant_aliases 同表。
+    private static let variantAliases: [String: String] = [
+        "陈浩": "乘号", "程浩": "乘号", "陈宇浩": "乘号",
+        "小雨后": "小于号", "除": "除号",
+    ]
+
     /// 首尾噪声字符（空白另算）：ASR 常在词后补「。」；波浪号 〜～ 在
     /// Unicode 分类里是符号不是标点，须显式列入。与 Windows
     /// spoken_punctuation.cc 的 kEdgeNoise 同集合。
@@ -120,7 +133,12 @@ public enum SpokenPunctuation {
         if let normalized = firstCharHomophones[scalars[start]] {
             var candidate = String(normalized)
             candidate += String(String.UnicodeScalarView(scalars[(start + 1)..<end]))
-            return symbolsByName[candidate]
+            if let mapped = symbolsByName[candidate] { return mapped }
+        }
+        // 整词近音别名重试（采样实证，见 variantAliases 注释）：整轮恰好
+        // 命中别名才改写，别名目标必须仍是表内标点名。
+        if let target = variantAliases[name], let mapped = symbolsByName[target] {
+            return mapped
         }
         return nil
     }

@@ -80,6 +80,19 @@ func runSpokenPunctuationTests() {
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("做书名号"), "《", "标点独词：同音归一优先于裸词成对")
     // 声调漂移归一（2026-12-18 晚真人首测：「乘号」→「称号」，热词未兜住）。
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("称号"), "×", "标点独词：乘同音归一（称）")
+    // 整词近音别名（2026-12-18 晚真人：乘号 6 次被听成人名 陈浩/程浩/陈宇浩，
+    // 小于号首试听成小雨后，除号丢尾字成除——首字归一兜不住，热词也拦不住）。
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("陈浩"), "×", "标点别名：陈浩→乘号")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("程浩"), "×", "标点别名：程浩→乘号（完全同音）")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("陈宇浩"), "×", "标点别名：陈宇浩→乘号（中间多字）")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("小雨后"), "<", "标点别名：小雨后→小于号")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("除"), "÷", "标点别名：除→除号（丢尾字）")
+    checkEqual(SpokenPunctuation.symbolIfSoleUtterance("除。"), "÷", "标点别名：除带尾句号")
+    // 别名只收采样实证写法：带上下文/变体不改写（「陈浩你好」直通；
+    // 「大雨后」是真实短语、未实证，绝不生成式扩表）。
+    check(SpokenPunctuation.symbolIfSoleUtterance("陈浩你好") == nil, "标点别名：带上下文不改写")
+    check(SpokenPunctuation.symbolIfSoleUtterance("大雨后") == nil, "标点别名：未实证写法不扩表")
+    check(SpokenPunctuation.symbolIfSoleUtterance("陈浩浩") == nil, "标点别名：变体不精确命中不改写")
 
     // ---- 首尾噪声剥离（ASR 常在词后补句号/带首尾空白）----
     checkEqual(SpokenPunctuation.symbolIfSoleUtterance("逗号。"), "，", "标点独词：尾句号剥离")
