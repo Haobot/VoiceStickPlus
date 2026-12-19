@@ -667,6 +667,17 @@ enum class StringId {
     kSettingsTencentEngine16kZh,    // 下拉项：16k_zh（通用引擎，上行 Opus）
     kSettingsTencentEngine16kZhEn,  // 下拉项：16k_zh_en（大模型 1.0）
     kSettingsTencentEngineUnset,    // "（未设置）" / "(not set)"
+
+    // 设备子菜单「我要反馈」：只能在末尾追加，kStringCount 哨兵同步更新。
+    kMenuFeedback,
+    kFeedbackTitle,
+    kFeedbackPrompt,
+    kFeedbackPrivacy,
+    kFeedbackSubmit,
+    kFeedbackSubmitting,
+    kFeedbackEmpty,
+    kFeedbackSuccess,
+    kFeedbackFailed,
 };
 
 // 返回 UTF-8 本地化文本

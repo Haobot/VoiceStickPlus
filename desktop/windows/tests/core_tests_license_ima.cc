@@ -106,6 +106,16 @@ void TestSecureCloudUrlPolicy() {
     assert(!IsHttpsUrl("file:///C:/Windows/System32/cmd.exe"));
     assert(!IsHttpsUrl("javascript:alert(1)"));
     assert(!IsHttpsUrl(""));
+
+    // 反馈接口复用云服务源站，忽略 ASR 路径且保持 TLS-only。
+    assert(VoiceStickCloudApiUrl("wss://api.xiaozhi.me/voicestick/asr/",
+                                 "/voicestick/feedback") ==
+           "https://api.xiaozhi.me/voicestick/feedback");
+    assert(VoiceStickCloudApiUrl("https://example.com:8443/custom/asr",
+                                 "/voicestick/feedback") ==
+           "https://example.com:8443/voicestick/feedback");
+    assert(!VoiceStickCloudApiUrl("http://example.com/voicestick/asr/",
+                                  "/voicestick/feedback"));
 }
 
 void TestLicenseBindingDevicesUnion() {

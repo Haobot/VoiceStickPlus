@@ -6,6 +6,7 @@
 #include "correction_dialog.h"
 #include "encoder_settings_dialog.h"
 #include "firmware_update_dialog.h"
+#include "feedback_dialog.h"
 #include "interaction_settings_dialog.h"
 #include "global_hotkey_win.h"
 #include "mic_mode_hotkey.h"
@@ -155,6 +156,8 @@ private:
     void ShowGatewayKeymapDialog();
     // 打开指定设备的电池电压监测窗口（托盘设备子菜单「电池电压监测…」，仅连接设备）。
     void ShowBatteryMonitorDialog(const std::string& device_id);
+    // 打开设备反馈窗口：设备编号和当前固件版本随用户输入一并提交。
+    void ShowFeedbackDialog(const std::string& device_id);
     void ShowAirMouseTuning();
     void SaveInputOptions();
     void SyncLaunchAtLogin();
@@ -254,6 +257,7 @@ private:
     std::unique_ptr<RemoteSettingsDialog> remote_settings_dialog_;
     std::unique_ptr<XiaomiKeymapDialog> xiaomi_keymap_dialog_;
     std::unique_ptr<BatteryMonitorDialog> battery_monitor_dialog_;
+    std::unique_ptr<FeedbackDialog> feedback_dialog_;
     std::unique_ptr<HotwordActivityDialog> hotword_activity_dialog_;
     // 设备最新上报的供电态（USB）自动关机开关状态（device_id -> enabled）。
     std::map<std::string, bool> usb_auto_off_state_;

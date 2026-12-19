@@ -98,6 +98,9 @@ constexpr UINT kMenuHomeIconBase = 7100;
 constexpr UINT kMenuHomeIconEnd = 7199;
 constexpr UINT kMenuHomeIconResetBase = 7200;
 constexpr UINT kMenuHomeIconResetEnd = 7299;
+// 设备级「我要反馈」入口：每设备一项，设备 ID 随反馈提交用于定位问题。
+constexpr UINT kMenuFeedbackBase = 7300;
+constexpr UINT kMenuFeedbackEnd = 7399;
 constexpr UINT kMenuOptionsPerDevice = 24;
 constexpr UINT kMenuTranslationsPerDevice = 24;
 constexpr UINT kMenuHotkeyEnabled = 5801;
@@ -1449,6 +1452,11 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                 if (index < paired_device_ids_.size()) {
                     StartHomeIconReset(paired_device_ids_[index]);
                 }
+            } else if (cmd >= kMenuFeedbackBase && cmd <= kMenuFeedbackEnd) {
+                std::size_t index = cmd - kMenuFeedbackBase;
+                if (index < paired_device_ids_.size()) {
+                    ShowFeedbackDialog(paired_device_ids_[index]);
+                }
             } else if (cmd >= kMenuThemeColorBase && cmd <= kMenuThemeColorEnd) {
                 const std::size_t offset = cmd - kMenuThemeColorBase;
                 const std::size_t index = offset / kMenuOptionsPerDevice;
@@ -2160,6 +2168,22 @@ void Win32App::RemoveTrayIcon() {
     Shell_NotifyIconW(NIM_DELETE, &data);
 }
 
+void Win32App::ShowFeedbackDialog(const std::string& device_id) {
+    if (!feedback_dialog_) {
+        feedback_dialog_ = std::make_unique<FeedbackDialog>(instance_, hwnd_);
+    }
+    std::string firmware_version;
+    const auto info = device_info_map_.find(device_id);
+    if (info != device_info_map_.end()) {
+        firmware_version = info->second.firmware_version;
+    } else if (const auto firmware = firmware_info_map_.find(device_id);
+               firmware != firmware_info_map_.end()) {
+        firmware_version = firmware->second.current_version;
+    }
+    feedback_dialog_->Show(config_, device_id, firmware_version,
+                           EffectiveUiLanguage(config_.ui_language));
+}
+
 void Win32App::ShowTrayMenu() {
     RequestConnectedBatteryStatus();
     HMENU menu = CreatePopupMenu();
@@ -2249,6 +2273,8 @@ void Win32App::ShowTrayMenu() {
                 : (firmware_it != firmware_info_map_.end() ? firmware_it->second.current_version : std::string{});
         auto identity_text = FirmwareIdentityText(hardware, firmware_version);
         AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, identity_text.c_str());
+        AppendMenuW(submenu, MF_STRING, kMenuFeedbackBase + static_cast<UINT>(i),
+                    TrW(StringId::kMenuFeedback, language).c_str());
         // 设备状态显示：麦克风模式启用时明确标识（与复选框勾选态一致）。
         // virtual_mic（直通）与 wechat_input_method（第三方输入法）都算麦克风模式启用。
         if (config_.OutputProfileForDevice(id).target == OutputTarget::kVirtualMic ||

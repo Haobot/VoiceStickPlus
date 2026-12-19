@@ -222,7 +222,7 @@ static void create_battery_ui(lv_obj_t *screen)
     lv_obj_set_size(s_battery_shell, 20, 10);
     lv_obj_set_style_radius(s_battery_shell, 3, 0);
     lv_obj_set_style_border_width(s_battery_shell, 1, 0);
-    lv_obj_set_style_border_color(s_battery_shell, lv_color_hex(0x675f71), 0);
+    lv_obj_set_style_border_color(s_battery_shell, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(s_battery_shell, LV_OPA_TRANSP, 0);
     lv_obj_align(s_battery_shell, LV_ALIGN_TOP_RIGHT, -8, 4);
 
@@ -239,12 +239,12 @@ static void create_battery_ui(lv_obj_t *screen)
     lv_obj_set_size(s_battery_tip, 2, 5);
     lv_obj_set_style_radius(s_battery_tip, 2, 0);
     lv_obj_set_style_bg_opa(s_battery_tip, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(s_battery_tip, lv_color_hex(0x675f71), 0);
+    lv_obj_set_style_bg_color(s_battery_tip, lv_color_hex(0x000000), 0);
     lv_obj_align_to(s_battery_tip, s_battery_shell, LV_ALIGN_OUT_RIGHT_MID, 1, 0);
 
     s_battery_label = lv_label_create(screen);
     lv_label_set_text(s_battery_label, "--%");
-    lv_obj_set_style_text_color(s_battery_label, lv_color_hex(0x675f71), 0);
+    lv_obj_set_style_text_color(s_battery_label, lv_color_hex(0x000000), 0);
     lv_obj_set_style_text_font(s_battery_label, &lv_font_montserrat_14, 0);
     lv_label_set_long_mode(s_battery_label, LV_LABEL_LONG_CLIP);
     lv_obj_set_width(s_battery_label, 46);
@@ -279,13 +279,14 @@ static void render_scene_locked(ui_status_icon_scene_t scene, const char *status
     lv_color_t bg = resting ? lv_color_hex(0x1b2430)
                     : home_icon_custom_bg_active() ? s_custom_bg
                                                    : lv_color_hex(0xd8e6f0);
-    // 深色自定义背景时文字切浅色系（沿用息屏配色），保证可读性
+    // 深色自定义背景时文字切浅色系（沿用息屏配色），保证可读性；
+    // 默认/浅色自定义背景下一律纯黑深色，避免浅灰字在更换图标或背景后看不清
     lv_color_t text = resting ? lv_color_hex(0xe8eef7)
                        : dark_custom ? lv_color_hex(0xe8eef7)
-                                     : lv_color_hex(0x3f3440);
+                                     : lv_color_hex(0x000000);
     lv_color_t muted = resting ? lv_color_hex(0xa8bad2)
                         : dark_custom ? lv_color_hex(0xa8bad2)
-                                      : lv_color_hex(0x7f7180);
+                                      : lv_color_hex(0x000000);
     lv_color_t hint_color = resting ? lv_color_hex(0xdfe9f8) : muted;
     lv_color_t ble = error ? lv_color_hex(0xf97373) :
                      pairing ? lv_color_hex(0x8fb8ff) :
@@ -326,14 +327,14 @@ static void create_status_ui(void)
     lv_obj_set_style_text_color(s_screen,
                                 home_icon_custom_bg_active() && home_icon_bg_is_dark()
                                     ? lv_color_hex(0xe8eef7)
-                                    : lv_color_hex(0x3f3440),
+                                    : lv_color_hex(0x000000),
                                 0);
     lv_obj_set_style_pad_all(s_screen, 8, 0);
 
     s_top_label = lv_label_create(s_screen);
     lv_label_set_text(s_top_label, s_device_name);
     lv_obj_set_style_text_font(s_top_label, &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(s_top_label, lv_color_hex(0x7f7180), 0);
+    lv_obj_set_style_text_color(s_top_label, lv_color_hex(0x000000), 0);
     lv_label_set_long_mode(s_top_label, LV_LABEL_LONG_CLIP);
     lv_obj_set_width(s_top_label, 72);
     lv_obj_align(s_top_label, LV_ALIGN_TOP_LEFT, 12, 2);
@@ -346,7 +347,7 @@ static void create_status_ui(void)
     s_gateway_label = lv_label_create(s_screen);
     lv_label_set_text(s_gateway_label, "");
     lv_obj_set_style_text_font(s_gateway_label, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(s_gateway_label, lv_color_hex(0xffffff), 0);
+    lv_obj_set_style_text_color(s_gateway_label, lv_color_hex(0x000000), 0);
     lv_label_set_long_mode(s_gateway_label, LV_LABEL_LONG_CLIP);
     lv_obj_set_width(s_gateway_label, 68);
     lv_obj_align(s_gateway_label, LV_ALIGN_TOP_LEFT, 12, 21);
@@ -356,7 +357,7 @@ static void create_status_ui(void)
     s_imu_label = lv_label_create(s_screen);
     lv_label_set_text(s_imu_label, "X: -- g\nY: -- g\nZ: -- g");
     lv_obj_set_style_text_font(s_imu_label, &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(s_imu_label, lv_color_hex(0x3f3440), 0);
+    lv_obj_set_style_text_color(s_imu_label, lv_color_hex(0x000000), 0);
     lv_label_set_long_mode(s_imu_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(s_imu_label, LCD_H_RES - 16);
     lv_obj_set_style_text_align(s_imu_label, LV_TEXT_ALIGN_CENTER, 0);
@@ -368,7 +369,7 @@ static void create_status_ui(void)
     s_status_label = lv_label_create(s_screen);
     lv_label_set_text(s_status_label, "Booting");
     lv_obj_set_style_text_font(s_status_label, &lv_font_montserrat_16, 0);
-    lv_obj_set_style_text_color(s_status_label, lv_color_hex(0x3f3440), 0);
+    lv_obj_set_style_text_color(s_status_label, lv_color_hex(0x000000), 0);
     lv_obj_set_width(s_status_label, LCD_H_RES - 16);
     lv_obj_set_style_text_align(s_status_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(s_status_label, LV_ALIGN_TOP_MID, 0, 168);
@@ -377,7 +378,7 @@ static void create_status_ui(void)
     lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(s_hint_label, LCD_H_RES - 16);
     lv_obj_set_style_text_align(s_hint_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(s_hint_label, lv_color_hex(0x7f7180), 0);
+    lv_obj_set_style_text_color(s_hint_label, lv_color_hex(0x000000), 0);
     lv_label_set_text(s_hint_label, "Starting up");
     lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, -10);
 
@@ -668,14 +669,14 @@ static void menu_create_locked(void)
     s_menu_title = lv_label_create(s_menu_box);
     lv_label_set_text(s_menu_title, "Select target");
     lv_obj_set_style_text_font(s_menu_title, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(s_menu_title, lv_color_hex(0x7f7180), 0);
+    lv_obj_set_style_text_color(s_menu_title, lv_color_hex(0x000000), 0);
     lv_obj_align(s_menu_title, LV_ALIGN_TOP_MID, 0, 0);
 
     for (int i = 0; i < UI_STATUS_MENU_MAX_ITEMS; i++) {
         s_menu_rows[i] = lv_label_create(s_menu_box);
         lv_label_set_text(s_menu_rows[i], "");
         lv_obj_set_style_text_font(s_menu_rows[i], &lv_font_montserrat_16, 0);
-        lv_obj_set_style_text_color(s_menu_rows[i], lv_color_hex(0x3f3440), 0);
+        lv_obj_set_style_text_color(s_menu_rows[i], lv_color_hex(0x000000), 0);
         lv_obj_set_style_bg_opa(s_menu_rows[i], LV_OPA_TRANSP, 0);
         lv_obj_set_style_pad_hor(s_menu_rows[i], 6, 0);
         lv_obj_set_style_radius(s_menu_rows[i], 6, 0);
