@@ -397,7 +397,7 @@ std::vector<std::string> VoiceStickCoordinator::RankedHotwordsForAsr() {
         }
         ranked = RankHotwords(hotword_usage_, ConfigSnapshot()->asr_hotwords, std::time(nullptr));
     }
-    const auto fitted = AsrProtocol::FitHotwordsToCorpusBudget(ranked);
+    auto fitted = AsrProtocol::FitHotwordsToCorpusBudget(ranked);
     if (fitted.size() < ranked.size() && !hotword_trim_notified_.exchange(true)) {
         // 每次运行只提示一次：热词库超出直传预算，按使用频率优先保留，其余本次不参与。
         const auto language = EffectiveUiLanguage(ConfigSnapshot()->ui_language);
