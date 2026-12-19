@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace voicestick {
 
@@ -29,8 +30,38 @@ struct VoiceStickCloudApplyResult {
     bool ok() const { return !api_key.empty() || !url.empty(); }
 };
 
+// 云端业务接口统一位于源站根路径，丢弃 ASR WebSocket 的路径与查询部分。
+inline std::optional<std::string> VoiceStickCloudApiUrl(
+    const std::string& cloud_websocket_url, std::string_view api_path) {
+    const auto https_url = SecureHttpUrlFromWebSocketUrl(cloud_websocket_url);
+    if (!https_url || api_path.empty() || api_path.front() != '/') return std::nullopt;
+    constexpr std::string_view scheme_separator = "://";
+    const auto authority = https_url->find(scheme_separator);
+    if (authority == std::string::npos) return std::nullopt;
+    const auto path = https_url->find('/', authority + scheme_separator.size());
+    return https_url->substr(0, path) + std::string(api_path);
+}
+
 VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
     const std::string& cloud_websocket_url,
     const std::string& device_id);
+
+struct VoiceStickFeedback {
+    std::string content;
+    std::string device_id;
+    std::string app_version;
+    std::string firmware_version;
+};
+
+struct VoiceStickFeedbackResult {
+    bool accepted = false;
+    std::string feedback_id;
+    std::string error;
+};
+
+VoiceStickFeedbackResult SubmitVoiceStickCloudFeedback(
+    const std::string& cloud_websocket_url,
+    const std::string& api_key,
+    const VoiceStickFeedback& feedback);
 
 } // namespace voicestick

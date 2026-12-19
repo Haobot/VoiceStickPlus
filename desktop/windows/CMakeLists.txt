@@ -369,6 +369,7 @@ add_executable(VoiceStickApp WIN32
     src/battery_monitor_dialog.cc
     src/air_mouse_tuning_window.cc
     src/hotkey_settings_dialog.cc
+    src/feedback_dialog.cc
     src/selection_hotword_manager.cc
     src/hotword_activity_dialog.cc
     src/selection_correction.cc

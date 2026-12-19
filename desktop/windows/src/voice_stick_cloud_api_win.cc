@@ -4,12 +4,16 @@
 
 #include <Windows.h>
 #include <Winhttp.h>
+#include <combaseapi.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <ctime>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace voicestick {
 
@@ -131,27 +135,24 @@ std::string JsonEscape(std::string_view text) {
     return out;
 }
 
-} // namespace
+struct CloudHttpResponse {
+    DWORD status_code = 0;
+    std::string body;
+    std::string error;
+};
 
-VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
-    const std::string& cloud_websocket_url,
-    const std::string& device_id) {
-    VoiceStickCloudApplyResult result;
-    const auto apply_url = ApplyUrlFromWebSocketUrl(cloud_websocket_url);
-    if (!apply_url.has_value()) {
-        result.error = "Invalid VoiceStick Cloud URL.";
-        return result;
-    }
-
+CloudHttpResponse PostJson(const std::wstring& url, const std::string& payload,
+                           const std::string& api_key) {
+    CloudHttpResponse response;
     URL_COMPONENTSW components{};
     components.dwStructSize = sizeof(components);
     components.dwSchemeLength = static_cast<DWORD>(-1);
     components.dwHostNameLength = static_cast<DWORD>(-1);
     components.dwUrlPathLength = static_cast<DWORD>(-1);
     components.dwExtraInfoLength = static_cast<DWORD>(-1);
-    if (!WinHttpCrackUrl(apply_url->c_str(), 0, 0, &components)) {
-        result.error = "Invalid VoiceStick Cloud URL.";
-        return result;
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &components)) {
+        response.error = "Invalid VoiceStick Cloud URL.";
+        return response;
     }
 
     HINTERNET session = WinHttpOpen(L"VoiceStick/Windows",
@@ -160,8 +161,8 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
                                     WINHTTP_NO_PROXY_BYPASS,
                                     0);
     if (!session) {
-        result.error = "Failed to start VoiceStick Cloud request: " + LastErrorText();
-        return result;
+        response.error = "Failed to start VoiceStick Cloud request: " + LastErrorText();
+        return response;
     }
     WinHttpSetTimeouts(session, 5000, 5000, 5000, 10000);
 
@@ -169,28 +170,28 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
     HINTERNET connect = WinHttpConnect(session, host.c_str(), components.nPort, 0);
     if (!connect) {
         WinHttpCloseHandle(session);
-        result.error = "Failed to connect VoiceStick Cloud: " + LastErrorText();
-        return result;
+        response.error = "Failed to connect VoiceStick Cloud: " + LastErrorText();
+        return response;
     }
 
     std::wstring path(components.lpszUrlPath, components.dwUrlPathLength);
-    if (path.empty()) path = L"/voicestick/api-key/apply";
+    if (components.dwExtraInfoLength > 0) {
+        path.append(components.lpszExtraInfo, components.dwExtraInfoLength);
+    }
     const DWORD flags = components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
     HINTERNET request = WinHttpOpenRequest(connect, L"POST", path.c_str(), nullptr,
                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
     if (!request) {
         WinHttpCloseHandle(connect);
         WinHttpCloseHandle(session);
-        result.error = "Failed to create VoiceStick Cloud request: " + LastErrorText();
-        return result;
+        response.error = "Failed to create VoiceStick Cloud request: " + LastErrorText();
+        return response;
     }
     WinHttpSetTimeouts(request, 5000, 5000, 5000, 10000);
-    AddHeader(request, "Content-Type: application/json");
+    AddHeader(request, "Content-Type: application/json; charset=utf-8");
     AddHeader(request, "Accept: application/json");
+    if (!api_key.empty()) AddHeader(request, "Authorization: Bearer " + api_key);
 
-    const std::string payload = device_id.empty()
-                                    ? "{}"
-                                    : "{\"device_id\":\"" + JsonEscape(device_id) + "\"}";
     const BOOL sent = WinHttpSendRequest(
         request,
         WINHTTP_NO_ADDITIONAL_HEADERS,
@@ -203,16 +204,41 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
         WinHttpCloseHandle(request);
         WinHttpCloseHandle(connect);
         WinHttpCloseHandle(session);
-        result.error = "VoiceStick Cloud request failed: " + LastErrorText();
-        return result;
+        response.error = "VoiceStick Cloud request failed: " + LastErrorText();
+        return response;
     }
 
-    const DWORD status_code = QueryStatusCode(request);
-    const auto body = ReadResponseBody(request);
+    response.status_code = QueryStatusCode(request);
+    response.body = ReadResponseBody(request);
     WinHttpCloseHandle(request);
     WinHttpCloseHandle(connect);
     WinHttpCloseHandle(session);
+    return response;
+}
 
+} // namespace
+
+VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
+    const std::string& cloud_websocket_url,
+    const std::string& device_id) {
+    VoiceStickCloudApplyResult result;
+    const auto apply_url = ApplyUrlFromWebSocketUrl(cloud_websocket_url);
+    if (!apply_url.has_value()) {
+        result.error = "Invalid VoiceStick Cloud URL.";
+        return result;
+    }
+
+    const std::string payload = device_id.empty()
+                                    ? "{}"
+                                    : "{\"device_id\":\"" + JsonEscape(device_id) + "\"}";
+    auto response = PostJson(*apply_url, payload, {});
+    if (!response.error.empty()) {
+        result.error = std::move(response.error);
+        return result;
+    }
+
+    const DWORD status_code = response.status_code;
+    const auto& body = response.body;
     auto* root = cJSON_ParseWithLength(body.data(), body.size());
     if (root) {
         result.api_key = JsonString(root, "api_key");
@@ -235,6 +261,95 @@ VoiceStickCloudApplyResult ApplyVoiceStickCloudTrialApiKey(
         result.error = status_code >= 400
                            ? "VoiceStick Cloud request failed: HTTP " + std::to_string(status_code)
                            : "VoiceStick Cloud returned an invalid response.";
+    }
+    return result;
+}
+
+VoiceStickFeedbackResult SubmitVoiceStickCloudFeedback(
+    const std::string& cloud_websocket_url,
+    const std::string& api_key,
+    const VoiceStickFeedback& feedback) {
+    VoiceStickFeedbackResult result;
+    const std::string content = Trim(feedback.content);
+    if (content.empty()) {
+        result.error = "Feedback content is empty.";
+        return result;
+    }
+    const auto endpoint = VoiceStickCloudApiUrl(cloud_websocket_url, "/voicestick/feedback");
+    if (!endpoint) {
+        result.error = "Invalid VoiceStick Cloud URL.";
+        return result;
+    }
+    const auto wide_url = Utf16FromUtf8(*endpoint);
+    if (wide_url.empty()) {
+        result.error = "Invalid VoiceStick Cloud URL.";
+        return result;
+    }
+
+    GUID guid{};
+    if (FAILED(CoCreateGuid(&guid))) {
+        result.error = "Failed to create feedback request ID.";
+        return result;
+    }
+    char request_id[37]{};
+    std::snprintf(request_id, sizeof(request_id),
+                  "%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                  guid.Data1, guid.Data2, guid.Data3,
+                  guid.Data4[0], guid.Data4[1], guid.Data4[2], guid.Data4[3],
+                  guid.Data4[4], guid.Data4[5], guid.Data4[6], guid.Data4[7]);
+
+    std::time_t now = std::time(nullptr);
+    std::tm utc{};
+    char client_time[32]{};
+    if (gmtime_s(&utc, &now) == 0) {
+        std::strftime(client_time, sizeof(client_time), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    }
+
+    cJSON* root = cJSON_CreateObject();
+    if (!root) {
+        result.error = "Failed to build feedback request.";
+        return result;
+    }
+    cJSON_AddNumberToObject(root, "schema_version", 1);
+    cJSON_AddStringToObject(root, "request_id", request_id);
+    cJSON_AddStringToObject(root, "content", content.c_str());
+    cJSON_AddStringToObject(root, "device_id", feedback.device_id.c_str());
+    cJSON_AddStringToObject(root, "app_version", feedback.app_version.c_str());
+    cJSON_AddStringToObject(root, "firmware_version", feedback.firmware_version.c_str());
+    cJSON_AddStringToObject(root, "platform", "windows");
+    cJSON_AddStringToObject(root, "client_time", client_time);
+    char* printed = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!printed) {
+        result.error = "Failed to build feedback request.";
+        return result;
+    }
+    const std::string payload(printed);
+    cJSON_free(printed);
+
+    auto response = PostJson(wide_url, payload, api_key);
+    if (!response.error.empty()) {
+        result.error = std::move(response.error);
+        return result;
+    }
+
+    cJSON* response_json = response.body.empty()
+                               ? nullptr
+                               : cJSON_ParseWithLength(response.body.data(), response.body.size());
+    if (response.status_code >= 200 && response.status_code < 300) {
+        result.accepted = true;
+        if (response_json) result.feedback_id = JsonString(response_json, "id");
+        cJSON_Delete(response_json);
+        return result;
+    }
+    if (response_json) {
+        result.error = JsonString(response_json, "message");
+        if (result.error.empty()) result.error = JsonString(response_json, "error");
+        cJSON_Delete(response_json);
+    }
+    if (result.error.empty()) {
+        result.error = "VoiceStick Cloud request failed: HTTP " +
+                       std::to_string(response.status_code);
     }
     return result;
 }

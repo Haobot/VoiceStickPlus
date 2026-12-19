@@ -10,7 +10,7 @@ namespace voicestick {
 namespace {
 
 constexpr std::size_t kStringCount =
-    static_cast<std::size_t>(StringId::kSettingsTencentEngineUnset) + 1;
+    static_cast<std::size_t>(StringId::kFeedbackFailed) + 1;
 
 using StringTable = std::array<std::string_view, kStringCount>;
 
@@ -714,6 +714,16 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kSettingsTencentEngine16kZhEn)] =
         "16k_zh_en (large-model 1.0, zh/yue/en)";
     table[Index(StringId::kSettingsTencentEngineUnset)] = "(not set)";
+    table[Index(StringId::kMenuFeedback)] = "Send Feedback...";
+    table[Index(StringId::kFeedbackTitle)] = "Send Feedback";
+    table[Index(StringId::kFeedbackPrompt)] = "Describe the problem or suggestion:";
+    table[Index(StringId::kFeedbackPrivacy)] =
+        "App/firmware versions and device ID are included. Voice audio and dictated text are not.";
+    table[Index(StringId::kFeedbackSubmit)] = "Submit";
+    table[Index(StringId::kFeedbackSubmitting)] = "Submitting feedback...";
+    table[Index(StringId::kFeedbackEmpty)] = "Please enter your feedback first.";
+    table[Index(StringId::kFeedbackSuccess)] = "Feedback submitted. Thank you!";
+    table[Index(StringId::kFeedbackFailed)] = "Could not submit feedback. Please try again later.";
     return table;
 }
 
@@ -1359,6 +1369,16 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kSettingsTencentEngine16kZhEn)] =
         "16k_zh_en（大模型 1.0：普/粤/英/方言）";
     table[Index(StringId::kSettingsTencentEngineUnset)] = "（未设置）";
+    table[Index(StringId::kMenuFeedback)] = "我要反馈…";
+    table[Index(StringId::kFeedbackTitle)] = "我要反馈";
+    table[Index(StringId::kFeedbackPrompt)] = "请描述遇到的问题或建议：";
+    table[Index(StringId::kFeedbackPrivacy)] =
+        "将随附应用/固件版本和设备编号，不包含语音或识别文本。";
+    table[Index(StringId::kFeedbackSubmit)] = "提交";
+    table[Index(StringId::kFeedbackSubmitting)] = "正在提交反馈…";
+    table[Index(StringId::kFeedbackEmpty)] = "请先输入反馈内容。";
+    table[Index(StringId::kFeedbackSuccess)] = "反馈已提交，感谢您的反馈！";
+    table[Index(StringId::kFeedbackFailed)] = "反馈提交失败，请稍后重试。";
     return table;
 }
 
