@@ -1,6 +1,6 @@
 # VoiceStick 后端接口落地方案（微信云托管）
 
-> 状态：**方案（未实施）**。2026-12-19 已确认：**本期（M1）只做反馈接口**；遥测改为分钟级批次上报；已有企业主体 + 已备案域名，走绑定自定义域名路线。输入文档：[cloud-feedback-server.md](./cloud-feedback-server.md)（反馈接口，客户端已接入）、[cloud-device-management-backend-plan.md](./cloud-device-management-backend-plan.md)（设备管理后台，未实施）。本文只回答一个问题：**把这两份方案的后端放到「微信云托管」上，哪些能做、怎么做、哪些做不了、怎么绕。**
+> 状态：**M1 代码已落地（未上云）**——`server/voicestick-api/` 反馈接口 + 健康检查 + 管理端最小面已实现并全绿单测/本机冒烟；云端环境创建、真机联调、域名切换（清单第 1/7/8 步）待办，见文末「M1 实施记录」。2026-12-19 已确认：**本期（M1）只做反馈接口**；遥测改为分钟级批次上报；已有企业主体 + 已备案域名，走绑定自定义域名路线。输入文档：[cloud-feedback-server.md](./cloud-feedback-server.md)（反馈接口，客户端已接入）、[cloud-device-management-backend-plan.md](./cloud-device-management-backend-plan.md)（设备管理后台，未实施）。本文只回答一个问题：**把这两份方案的后端放到「微信云托管」上，哪些能做、怎么做、哪些做不了、怎么绕。**
 
 ## 一、结论先行
 
@@ -71,7 +71,7 @@ Windows/macOS 桌面端
   ├─ 反馈（已有客户端，M1）──────────────────┐
   └─ Ⓜ︎ 遥测批次（每 60~300s 聚合一次 HTTPS POST）│
                                              ▼
-                            微信云托管服务 voicestick-api（Go + Gin）
+                            微信云托管服务 voicestick-api（Go，标准库 net/http）
                             ├─ /voicestick/feedback         (R1，M1)
                             ├─ /voicestick/api-key/apply    (现有契约，同主机，M1 可保留)
                             ├─ /voicestick/v1/telemetry/batch (R3/R4/R5，Ⓜ︎)
@@ -101,7 +101,7 @@ Windows/macOS 桌面端
 
 | 组件 | 选择（M1 起） | 依据 |
 |---|---|---|
-| 运行时 | Go + Gin（与原方案一致），单服务多路由 | 云托管支持 Go；冷启动快；与后续迁移同构 |
+| 运行时 | Go + 标准库 `net/http`（M1 实做时定，未引入 Gin），单服务多路由 | 云托管支持 Go；冷启动快；唯一第三方依赖是 MySQL 驱动，供应链面更小 |
 | 数据库 | 云托管内置 MySQL（自动弹性） | 免运维，够控制面用；表结构沿用 backend-plan §四 |
 | 缓存 | 一期可省略；需要时 VPC 内网互联腾讯云 Redis（**云托管是否提供内置 Redis 需确认**） | 控制面 TTL 短缓存，甚至直接用 MySQL |
 | 队列 | 一期省略（批次上报 + 事务写入） | 控制面量级无需 Kafka；二期数据面再引入 |
@@ -184,13 +184,32 @@ Windows/macOS 桌面端
 ### M1 落地清单（可直接执行）
 
 1. **环境与账号**：用企业主体小程序/公众号创建云托管环境（prod + dev，账号上限 3 个，仅第 1 个有 3 个月免费额度）；绑定腾讯云账号；开通公网访问；记录环境 ID 与默认域名。
-2. **代码落位**：本仓新增 `server/voicestick-api/`（Go + Gin，与本文档同仓便于契约同步），含 `Dockerfile`、`.dockerignore`、`README`（部署命令）。若后端最终变大再拆独立仓。
+2. **代码落位**：本仓新增 `server/voicestick-api/`（Go + 标准库 `net/http`，与本文档同仓便于契约同步），含 `Dockerfile`、`.dockerignore`、`README`（部署命令）。若后端最终变大再拆独立仓。
 3. **服务骨架**：监听端口与控制台一致；`GET /voicestick/healthz` 供健康检查；DB 连接串走环境变量/云托管环境变量，不入仓；日志统一 JSON、**禁止**输出 `Authorization` 与正文。
 4. **数据库**：按 cloud-feedback-server §3 建 `voicestick_feedback`（`request_id` 唯一索引 + `public_id` 唯一 + `received_at` 索引），加版本化迁移表；云托管内置 MySQL 直接连（内网），不做公网暴露。
 5. **接口实现**（照抄 cloud-feedback-server §2 契约）：字段校验（`schema_version=1`、内容去空白后 1–4000 字、UTF-8 ≤ 16000 字节）、幂等（首次 201 / 重复 200 且返回首次 ID）、错误码（400/401/413/429/500，500 不吐堆栈）、限流（匿名 5 条/时/IP、鉴权 20 条/时/用户、单 IP 10 次/分）、请求体上限 20 KB；P95 < 500ms。
 6. **管理端最小面**：独立管理员凭据（不复用匿名提交通道）；反馈列表/详情/状态流转（`new/triaged/resolved/closed`）；文本按纯文本 + HTML 转义展示。
 7. **客户端联调**：真机跑 Windows「我要反馈」，逐项验证 201 / 重复 200 / 空内容 400 / 超限 413 / 限流 429 / 服务不可达时明确失败且保留输入；抓包确认仅 HTTPS、正文无语音/识别文本/API Key/MachineGuid。
 8. **域名切换**（可后置到 M1 尾段）：按 §四.2 的 8 处同步默认 URL；**必须先定 ASR 中继归属**（新域名是否反代 `/voicestick/asr/`）；注意**存量用户 `config.toml` 已被写入旧 URL，改默认值不会覆盖它**——要么新域名全量反代 `/voicestick/*`（客户端零改动，推荐），要么在桌面端加一次性迁移。
+
+### M1 实施记录（2026-12-19）
+
+已落地 `server/voicestick-api/`（Go 1.24 + 标准库 `net/http` + `go-sql-driver/mysql`）：
+
+- 路由：`POST /voicestick/feedback`、`GET /voicestick/healthz`、`GET /voicestick/admin/feedback`（列表，游标分页）、`GET /voicestick/admin/feedback/{id}`、`POST /voicestick/admin/feedback/{id}/status`。
+- 契约（对齐 cloud-feedback-server §2）：`400/401/413/429/500` 与 `429` 带 `Retry-After`；`request_id` 幂等（首次 `201` / 重放 `200` 且返回首次 ID）；请求体 20 KB 上限；内容去空白后 1–4000 字且 UTF-8 ≤ 16000 字节。
+- 限流：进程内滑动窗口（匿名 5 条/时/IP、鉴权 20 条/时/主体、单 IP 10 次/分），可用 `RATE_LIMIT_*` 覆盖；**重放不消耗配额**（配额满时先按 `request_id` 查一次，命中即返回首次 ID）。
+- 迁移：`migrations/001_voicestick_feedback.sql`（`go:embed` 执行，`CREATE TABLE IF NOT EXISTS` 单语句）。
+- 验证：`go vet ./...` + `go test -race ./...` 全绿；本机冒烟实测 `healthz=200` / 首次 `201` / 重放 `200`（同 ID）/ 空内容 `400` / 管理端无凭据 `401` / 带凭据列表 `200`。
+
+与清单的 3 处偏差（已在 `README.md`「已知限制」记录）：
+
+1. 清单第 4 步的「版本化迁移表」未做——一期只有 1 张表，用 `CREATE TABLE IF NOT EXISTS` + `go:embed` 保证代码与 DDL 不漂移；表结构超过 1 张再引入版本化迁移。
+2. 清单第 5 步的 `401`：M1 无 API Key 校验后端，携带 `Authorization: Bearer` 的请求一律按已鉴权处理（只记其 SHA-256 前 8 字节为 `auth_subject` 并给更高配额），**不返回 401**；待密钥校验链路接入后补齐。
+3. 限流是单进程内存实现，多副本部署时实际放行量 ≈ 配额 × 副本数 → 一期按单副本运行，扩容前改共享存储或入口网关限流。
+
+未做（需云环境 / 真机）：清单第 1 步（云托管环境与账号）、第 7 步（Windows 真机联调）、第 8 步（域名切换）。
+未验证：本机无 `docker`，`Dockerfile` 镜像构建未在本地跑通，需在云托管控制台构建时确认。
 
 ### 一期验收（替代原方案 §五 的容量项）
 
@@ -209,7 +228,7 @@ Windows/macOS 桌面端
    - 云托管 MySQL 的规格/上限与实际 QPS 表现；
    - 云托管是否提供内置 Redis（还是必须内网互联腾讯云 Redis）；
    - 公网访问下 WebSocket 是否有空闲/连接时长上限、单实例可承载长连接数（**仅 M2 若走 WS 才需要**，见 §五 二期 A）。
-4. **代码落位**：后端进本仓 `server/` 还是独立仓（本文档默认前者）。
+4. **代码落位**：已定 —— 后端进本仓 `server/voicestick-api/`（M1 已落地）。
 
 
 ## 参考来源

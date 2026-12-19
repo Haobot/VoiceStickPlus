@@ -1,0 +1,2 @@
+# go build ./... 会在本目录落同名可执行文件，不入库
+/voicestick-api
