@@ -172,6 +172,7 @@ enum class StringId {
     kPairRetry,
     kPairStillScanning,
     kPairScanFailed,
+    kPairScanDeaf,
     kPairAlreadyPaired,
     kPairWaitingForName,
     kPairSelectDeviceWithId,
@@ -640,6 +641,32 @@ enum class StringId {
     kVoiceTargetedClarifyChanged,    // 文本已变化，请重新说修改指令
     kVoiceTargetedUndoOk,       // 已撤销修改
     kVoiceTargetedUndoChanged,  // 文本已变化，无法撤销
+    kPasteElevated,             // 目标窗口权限较高，无法输入；请以管理员身份运行 VoiceStick
+    // 批量删除导致字段清空（非结构化删除）：拒绝并提示手动清空。
+    kVoiceEditDeleteAllNotSupported,
+
+    // 本地识别第二模型族（[local_asr].model）：设置页模型族下拉 + 下载向导
+    // Cohere ASR 条目。只能在末尾追加，localization.cc 的 kStringCount 哨兵
+    // 与中英双表同步更新（LocalizationTablesAreComplete 断言）。
+    kSettingsLocalMicModel,         // "Model" / "识别模型"
+    kSettingsLocalModelSenseVoice,  // "SenseVoice (multilingual, auto)"
+    kSettingsLocalModelCohere,      // "Cohere Transcribe 2.0 Nano (multilingual)"
+    kModelDownloadAsrItemCohere,    // 下载向导 Cohere ASR 条目（约 0.66GB）
+    // 选区删除（2026-12-10「鼠标选中的内容可以删除」）：只能在末尾追加，
+    // localization.cc 的 kStringCount 哨兵与中英双表同步更新。
+    kVoiceEditDeletedSelection,     // "Deleted the selected text" / "已删除选中的内容"
+    // WIN命令（2026-12-10 F13）：只能在末尾追加，kStringCount 哨兵同步更新。
+    kVoiceWinCommandCopy,           // "Copy shortcut sent" / "已发送复制"
+    kVoiceWinCommandPaste,          // "Paste shortcut sent" / "已发送粘贴"
+    kVoiceWinCommandCut,            // "Cut shortcut sent" / "已发送剪切"
+    // 腾讯引擎模型（设置页「语音识别」区，选腾讯云时显示；文案对齐 macOS
+    // settingsTencentEngine*）：只能在末尾追加，kStringCount 哨兵与中英双表同步更新。
+    kSettingsTencentEngine,         // "Tencent Engine Model" / "腾讯引擎模型"
+    kSettingsTencentEngineHint,     // 默认 Hy-ASR / 流量 / 自动回退说明
+    kSettingsTencentEngineHy,       // 下拉项：Hy-ASR（默认，大模型 2.0）
+    kSettingsTencentEngine16kZh,    // 下拉项：16k_zh（通用引擎，上行 Opus）
+    kSettingsTencentEngine16kZhEn,  // 下拉项：16k_zh_en（大模型 1.0）
+    kSettingsTencentEngineUnset,    // "（未设置）" / "(not set)"
 };
 
 // 返回 UTF-8 本地化文本

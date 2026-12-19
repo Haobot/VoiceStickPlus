@@ -192,12 +192,15 @@ public struct VoiceEditSettings: Equatable {
     public var defaultChars = 1
     /// 单条指令允许删除的最大字数；显式数量超限按普通文本上屏。
     public var maxChars = 20
-    /// L0 作用域时间窗（秒）：只允许删除最近 N 秒内的语音注入。
+    /// L0 作用域时间窗（秒）。**语音删除路径已不再使用**（2026-12-10「删除不要时限」：
+    /// 字段可验证即删，不看注入时长）；仅供 targeted 批次 1 域与撤销的时间窗。
     public var scopeSeconds = 120
     /// L1 校验模式（决策点 D8：默认 auto，本机 spike 覆盖良好后可调 strict）。
     public var verifyMode: VoiceEditVerifyMode = .auto
-    /// auto 模式下不可验证时的允许窗口（秒）：短窗 + 前台应用一致才允许盲删。
-    public var unverifiedSeconds = 8
+    /// auto 模式下不可验证时的允许盲删窗口（秒）。2026-12-10 起默认 0 = **禁止盲删**
+    ///（读不到字段一律拒绝，绝不盲退格）；加载时历史默认 8 迁移为 0。>0 为显式
+    /// 开启的兼容逃生舱。
+    public var unverifiedSeconds = 0
     /// 批次 2（整框搜索域）：true（默认）= 无位置限定的「把X改成Y/删除X」在最近
     /// 一次语音输入中唯一命中时优先改它，否则扩展到整个输入框；显式「刚才的」
     /// 在最近输入不可定位时退回整框。false = 完全回到批次 1 行为（只在最近一次
@@ -223,10 +226,10 @@ public struct VoiceEditSettings: Equatable {
     public static let `default` = VoiceEditSettings()
 
     /// 加载钳位范围（方案 §9.1）：与 Windows app_config.h 的 kVoiceEdit*Min/Max 完全
-    /// 一致（max_chars 1..50），加载时按区间钳位（不是回落默认），保证同一份
-    /// config.toml 跨端行为一致。
+    /// 一致（max_chars 1..1000，2026-12-10「不限字数」），加载时按区间钳位（不是
+    /// 回落默认），保证同一份 config.toml 跨端行为一致。
     public static let defaultCharsRange = 1...10
-    public static let maxCharsRange = 1...50
+    public static let maxCharsRange = 1...1000
     public static let scopeSecondsRange = 10...600
     public static let unverifiedSecondsRange = 0...30
     public static let localAlignTimeoutRange = 500...10000
@@ -238,11 +241,15 @@ public struct VoiceEditSettings: Equatable {
 public struct LocalAsrSettings: Equatable {
     public init() {}
 
-    /// 总开关：true 时设备语音会话走本地 SenseVoice（断网可用、零 API 成本、
+    /// 总开关：true 时设备语音会话走本地识别（断网可用、零 API 成本、
     /// 音频不出本机）。模型/运行时未就位时 start 如实报错，不静默降级云端。
     public var enabled = false
-    /// SenseVoice 模型目录（须含 model.int8.onnx + tokens.txt）。
-    /// 空 = 默认 `~/Library/Application Support/VoiceStick/models/sense-voice-int8-2024-07-17`
+    /// 本地识别模型族（见 `LocalAsrModel`）：sense-voice（默认，多语自动）或
+    /// cohere-transcribe（Transcribe 2.0 Nano，多语自动）。决定模型目录、ONNX
+    /// 布局与解码参数。
+    public var model = LocalAsrModel.default
+    /// 模型目录（须含所选模型的 ONNX 与 tokens.txt）。
+    /// 空 = 默认 `~/Library/Application Support/VoiceStick/models/<installDirName>`
     ///（与 Windows 离线包 scripts/pack_local_models.py 的目录布局同名）。
     /// 本地 LLM GGUF（精修/对齐档）也落在此目录下（Windows 同布局）。
     public var modelsDir = ""
@@ -252,19 +259,26 @@ public struct LocalAsrSettings: Equatable {
     public var refineModel = ""
     /// CPU 推理线程数（M 系性能/能效核混合，默认 4 稳妥；Windows 默认 6 为 x86）。
     public var refineNumThreads = 4
+    /// partial 推理节流周期（ms）：worker 对「当前全量音频」滚动重解码，两次推理至少
+    /// 间隔该值——直接决定流式上屏间隔（gap ≈ 周期 + 单次推理耗时）。默认 300
+    ///（2026-12-10 由 600 下调以缩短文字流动间隔）；键名与 Windows 同名。
+    public var partialIntervalMs = 300
 
     public static let `default` = LocalAsrSettings()
 
     /// 加载钳位（与 Windows app_config.h kLocalRefineThreadsMin/Max 一致）。
     public static let refineThreadsRange = 1...32
 
-    /// 解析实际模型目录：空 = 默认路径；`~` 展开；相对路径以配置目录为基准。
+    /// partial 节流周期加载钳位（50~2000ms；Windows 同区间，越界回落默认）。
+    public static let partialIntervalRange = 50...2000
+
+    /// 解析实际模型目录：空 = 默认路径（按所选模型族的安装目录名）；`~` 展开；
+    /// 相对路径以配置目录为基准。
     public func resolvedModelsDir(configDirectory: URL) -> String {
         let raw = modelsDir.trimmingCharacters(in: .whitespacesAndNewlines)
         var dir: URL
         if raw.isEmpty {
-            dir = configDirectory.appendingPathComponent(
-                "models/sense-voice-int8-2024-07-17")
+            dir = configDirectory.appendingPathComponent("models/" + model.installDirName)
         } else if raw.hasPrefix("~") {
             let rest = raw.dropFirst().droppingLeadingSlash
             dir = FileManager.default.homeDirectoryForCurrentUser
@@ -723,8 +737,12 @@ public struct KeySpec: Equatable {
             settings.verifyMode = VoiceEditVerifyMode.parse(value)
         }
         if let value = file.unverified_seconds {
-            settings.unverifiedSeconds = clampVoiceEditValue(
+            let clamped = clampVoiceEditValue(
                 value, range: VoiceEditSettings.unverifiedSecondsRange)
+            // 2026-12-10 策略迁移：历史默认 8 秒盲删窗随「删除不要时限 / 读不到字段
+            // 一律拒绝」关闭。旧配置里显式写着 8（保存会全量落盘，分不清「用户主动
+            // 设的 8」与「旧默认」）统一按未配置处理迁到 0；要恢复盲删用 1..7 / 9..30。
+            settings.unverifiedSeconds = clamped == 8 ? 0 : clamped
         }
         if let value = file.field_scope { settings.fieldScope = value }
         if let value = file.local_align_enabled { settings.localAlignEnabled = value }
@@ -750,6 +768,7 @@ public struct KeySpec: Equatable {
         guard let file else { return fallback }
         var settings = fallback
         if let enabled = file.enabled { settings.enabled = enabled }
+        if let model = file.model { settings.model = LocalAsrModel.fromConfig(model) }
         if let value = file.models_dir?.trimmingCharacters(in: .whitespacesAndNewlines) {
             settings.modelsDir = value
         }
@@ -761,6 +780,10 @@ public struct KeySpec: Equatable {
                 max(threads, LocalAsrSettings.refineThreadsRange.lowerBound),
                 LocalAsrSettings.refineThreadsRange.upperBound)
         }
+        if let value = file.partial_interval_ms {
+            settings.partialIntervalMs = clampVoiceEditValue(
+                value, range: LocalAsrSettings.partialIntervalRange)
+        }
         return settings
     }
 
@@ -770,7 +793,9 @@ public struct KeySpec: Equatable {
     ) -> LocalAsrSettings {
         var file = LocalAsrConfigFile()
         file.enabled = values["enabled"].map { boolValue($0, default: fallback.enabled) }
+        file.model = values["model"]
         file.models_dir = values["models_dir"]
+        file.partial_interval_ms = values["partial_interval_ms"].flatMap(Int.init)
         return localAsrSettingsValue(file, default: fallback)
     }
 

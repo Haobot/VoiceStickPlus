@@ -81,6 +81,9 @@ private:
                      std::string_view button);
     // 主线程：BREAK 佐证到达的归属判定注入（wParam=按钮下标，lParam=1 遥控器）。
     void OnBreakMessage(int button_index, bool from_remote);
+    // 主线程：MAKE 沿设备佐证（F4 repeat 直通路径：直通中的键判定为遥控器
+    // 长按时回撤漏出；wParam=按钮下标，lParam=1 遥控器）。
+    void OnMakeMessage(int button_index, bool from_remote);
     // 主线程：BREAK 丢失兜底（tap 佐证优先，无佐证按物理键盘保守补偿）。
     void OnPendingTimer();
     // 主线程：tap 沿消费——佐证表登记 + 三键直触发（pressed 登记/released 注入）。
@@ -107,6 +110,9 @@ private:
     static constexpr ULONG_PTR kInjectExtraInfo = 0x58534B4D;
     // raw 线程 → 主线程的 BREAK 佐证消息。
     static constexpr UINT kMsgBreakEvidence = WM_APP + 0x4D4B;
+    // raw 线程 → 主线程的 MAKE 沿佐证消息（F4：仅放行的键产生 MAKE，直通
+    // 回撤判定用；wParam=按钮下标，lParam=1 遥控器）。
+    static constexpr UINT kMsgMakeEvidence = WM_APP + 0x4D4C;
     // 管道线程 → 主线程的 tap 沿消息（wParam=按钮下标，lParam=1 按下）。
     static constexpr UINT kMsgTapEdge = WM_APP + 0x5441;
     // 监视线程 → 主线程的 tap 链路状态消息（wParam=LinkState）。

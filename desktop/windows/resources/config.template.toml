@@ -9,6 +9,10 @@
 #   scripts\build-msi.bat
 # build-msi.bat 会用该环境变量指向的真实配置覆盖本模板，密钥不进仓库。
 
+# 配置文件的迁移版本：app 保存配置时自动写入，无需手改。
+# （没有这一行的旧配置若引擎写着 "16k_zh"，首次加载会自动换成新默认值 "Hy-ASR" 并回写。）
+config_version = 1
+
 # ---- ASR 服务商：volcengine | tencent | voicestick_cloud（已从界面下线，仅供老配置兼容）----
 asr_provider = "tencent"
 
@@ -23,7 +27,11 @@ volcengine_api_key = ""
 tencent_secret_id = ""
 tencent_secret_key = ""
 tencent_appid = ""
-tencent_engine_model_type = "16k_zh"
+# 引擎模型：默认 "Hy-ASR" = 混元大模型实时识别（识别最准）：只收裸 PCM，桌面端本地解码后上行
+# （流量约为 Opus 的 8 倍）；需在腾讯云控制台开通大模型实时识别，被服务端拒绝时自动回退
+# 16k_zh（10 分钟内不再试），单连接满 270s 自动滚动。
+# 其他可选："16k_zh" = 通用引擎、"16k_zh_en" = 普方英大模型（普通话+粤语+英语+方言），均上行 Opus
+tencent_engine_model_type = "Hy-ASR"
 tencent_hotword_id = ""
 
 # ---- LLM 翻译/精修（OpenAI 兼容）----
@@ -124,11 +132,16 @@ virtual_mic_capture_name = ""
 # 自动切换默认录音设备到虚拟麦克风
 auto_switch_default_recording_device = false
 
-# ---- 本机麦克风模式（无设备语音输入：本机麦克风 + SenseVoice 本地离线识别）----
+# ---- 本机麦克风模式（无设备语音输入：本机麦克风 + 本地离线识别）----
 [local_asr]
 # 模式总开关：开启后安装按住说话热键（默认右 Ctrl），松开本地识别并注入文本
 enabled = false
-# SenseVoice 模型目录（须含 model.int8.onnx + tokens.txt）；空 = exe 同级 models/
+# 识别模型：sense-voice（默认，多语种自动）/ cohere-transcribe
+#（Cohere Transcribe 2.0 Nano int4，多语种自动）。均自动识别语言，无需配置 language。
+model = "sense-voice"
+# 模型目录（sense-voice 须含 model.int8.onnx + tokens.txt；cohere-transcribe 须含
+# encoder.onnx + encoder.onnx.data + decoder.onnx + decoder.onnx.data + tokens.txt）；
+# 空 = exe 同级 models/
 models_dir = ""
 # 按住说话热键（right ctrl / left ctrl / right shift / f8 等单键）
 push_to_talk_key = "right ctrl"
@@ -150,3 +163,9 @@ scope_seconds = 120
 verify_mode = "auto"
 # auto 模式下字段/光标不可验证时允许执行的时间窗（秒，0~30）
 unverified_seconds = 8
+# 批次 2：true = 「替换/删除X」搜索整个输入框（默认）；false = 只在最近一次语音输入里找（旧行为）
+field_scope = true
+# targeted 搜索域优先级：whole_field（默认，始终在光标所在文本框全文检索，
+# 不构建最近注入域、无 scope_seconds 时间窗）| recent_first（原行为：优先
+# 「最近一次语音输入」，受 scope_seconds 约束）
+domain_mode = "whole_field"

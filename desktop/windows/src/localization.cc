@@ -9,7 +9,8 @@ namespace voicestick {
 
 namespace {
 
-constexpr std::size_t kStringCount = static_cast<std::size_t>(StringId::kVoiceTargetedUndoChanged) + 1;
+constexpr std::size_t kStringCount =
+    static_cast<std::size_t>(StringId::kSettingsTencentEngineUnset) + 1;
 
 using StringTable = std::array<std::string_view, kStringCount>;
 
@@ -118,9 +119,9 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kSettingsLocalMicHotkeyUnsupported)] =
         "That key is not supported for push-to-talk. Try right/left ctrl|shift|alt, "
         "capslock, f1-f24 or a letter/number key.";
-    table[Index(StringId::kSettingsLocalMicModelsOk)] = "✓ Models ready (SenseVoice found)";
+    table[Index(StringId::kSettingsLocalMicModelsOk)] = "✓ Models ready";
     table[Index(StringId::kSettingsLocalMicModelsMissing)] =
-        "✗ Model files not found (need model.int8.onnx + tokens.txt)";
+        "✗ Model files not found (check the model directory or click Download Models…)";
     table[Index(StringId::kSettingsLocalMicDownload)] = "Download models...";
     table[Index(StringId::kModelDownloadTitle)] = "Download Local Models";
     table[Index(StringId::kModelDownloadIntro)] =
@@ -196,6 +197,10 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kPairRetry)] = "Retry";
     table[Index(StringId::kPairStillScanning)] = "Still scanning... retrying Bluetooth scan";
     table[Index(StringId::kPairScanFailed)] = "Bluetooth scan failed.";
+    table[Index(StringId::kPairScanDeaf)] =
+        "No Bluetooth advertisements received at all. Make sure Bluetooth is on; "
+        "if it is, reboot the PC or disable/re-enable the Bluetooth adapter in "
+        "Device Manager, then reopen this dialog.";
     table[Index(StringId::kPairAlreadyPaired)] = "This device is already paired. Forget it first or wait for reconnect.";
     table[Index(StringId::kPairWaitingForName)] = "Waiting for device name. Move the Stick closer or enter its ID below.";
     table[Index(StringId::kPairSelectDeviceWithId)] = "Select a VoiceStick with a device ID";
@@ -642,7 +647,7 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kVoiceEditDeletedAll)] = "Deleted this dictation";
     table[Index(StringId::kVoiceEditNoTarget)] = "No voice input to delete";
     table[Index(StringId::kVoiceEditWrongWindow)] =
-        "The active window changed; nothing deleted";
+        "App changed; nothing deleted. Select typed text first.";
     table[Index(StringId::kVoiceEditElevated)] = "Cannot delete in an elevated window";
     table[Index(StringId::kVoiceEditCursorMoved)] = "Cursor moved; nothing deleted";
     table[Index(StringId::kVoiceEditSelectionActive)] = "Clear the selection first";
@@ -666,6 +671,8 @@ constexpr StringTable EnglishStrings() {
         "The dictated text changed; nothing modified";
     table[Index(StringId::kVoiceTargetedUnconfirmed)] =
         "The edit could not be confirmed; please check the text field";
+    table[Index(StringId::kVoiceEditDeleteAllNotSupported)] =
+        "Deleting all content is not supported; please clear it manually";
     table[Index(StringId::kVoiceEditAnchorAmbiguous)] =
         "That dictation appears multiple times; move the cursor next to it and try again";
     table[Index(StringId::kVoiceEditCaretMoveFailed)] =
@@ -683,6 +690,30 @@ constexpr StringTable EnglishStrings() {
         "The text changed; say the edit command again";
     table[Index(StringId::kVoiceTargetedUndoOk)] = "Edit undone";
     table[Index(StringId::kVoiceTargetedUndoChanged)] = "The text changed; cannot undo";
+    table[Index(StringId::kPasteElevated)] = "The target window has elevated permissions. Run VoiceStick as administrator.";
+    table[Index(StringId::kSettingsLocalMicModel)] = "Recognition Model";
+    table[Index(StringId::kSettingsLocalModelSenseVoice)] = "SenseVoice (auto multi-language)";
+    table[Index(StringId::kSettingsLocalModelCohere)] = "Cohere Transcribe 2.0 Nano (auto multi-language)";
+    table[Index(StringId::kModelDownloadAsrItemCohere)] =
+        "Speech recognition model (required, ~660 MB)";
+    table[Index(StringId::kVoiceEditDeletedSelection)] = "Deleted the selected text";
+    table[Index(StringId::kVoiceWinCommandCopy)] = "Copy shortcut sent";
+    table[Index(StringId::kVoiceWinCommandPaste)] = "Paste shortcut sent";
+    table[Index(StringId::kVoiceWinCommandCut)] = "Cut shortcut sent";
+    table[Index(StringId::kSettingsTencentEngine)] = "Tencent Engine Model";
+    table[Index(StringId::kSettingsTencentEngineHint)] =
+        "Hy-ASR (large-model, the default) is the most accurate but uploads raw PCM (about "
+        "8× the traffic of Opus) and needs the large-model real-time ASR service enabled on "
+        "your Tencent Cloud account; if the server rejects it, the app falls back to 16k_zh "
+        "automatically. 16k_zh / 16k_zh_en upload Opus. Set other engine names via "
+        "tencent_engine_model_type in config.toml.";
+    table[Index(StringId::kSettingsTencentEngineHy)] =
+        "Hy-ASR (default, large-model 2.0, PCM)";
+    table[Index(StringId::kSettingsTencentEngine16kZh)] =
+        "16k_zh (general engine, Opus)";
+    table[Index(StringId::kSettingsTencentEngine16kZhEn)] =
+        "16k_zh_en (large-model 1.0, zh/yue/en)";
+    table[Index(StringId::kSettingsTencentEngineUnset)] = "(not set)";
     return table;
 }
 
@@ -782,9 +813,9 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kSettingsLocalMicCapturing)] = "按下想要的键…（Esc 取消）";
     table[Index(StringId::kSettingsLocalMicHotkeyUnsupported)] =
         "该键不支持按住说话。可用：right/left ctrl|shift|alt、capslock、f1-f24 或字母/数字键。";
-    table[Index(StringId::kSettingsLocalMicModelsOk)] = "✓ 模型就绪（已找到 SenseVoice）";
+    table[Index(StringId::kSettingsLocalMicModelsOk)] = "✓ 模型就绪";
     table[Index(StringId::kSettingsLocalMicModelsMissing)] =
-        "✗ 未找到模型文件（需 model.int8.onnx 与 tokens.txt）";
+        "✗ 未找到模型文件（检查模型目录或点「下载模型…」）";
     table[Index(StringId::kSettingsLocalMicDownload)] = "下载模型…";
     table[Index(StringId::kModelDownloadTitle)] = "下载本地模型";
     table[Index(StringId::kModelDownloadIntro)] =
@@ -859,6 +890,9 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kPairRetry)] = "重试";
     table[Index(StringId::kPairStillScanning)] = "仍在扫描...正在重试蓝牙扫描";
     table[Index(StringId::kPairScanFailed)] = "蓝牙扫描失败。";
+    table[Index(StringId::kPairScanDeaf)] =
+        "收不到任何蓝牙广播。请确认电脑蓝牙已开启；若已开启，请重启电脑，"
+        "或在设备管理器中禁用再启用蓝牙适配器后重新打开本窗口。";
     table[Index(StringId::kPairAlreadyPaired)] = "该设备已配对，请先忘记设备或等待重新连接。";
     table[Index(StringId::kPairWaitingForName)] = "正在等待设备名。请将 Stick 靠近电脑，或在下方输入 ID。";
     table[Index(StringId::kPairSelectDeviceWithId)] = "请选择带设备 ID 的 VoiceStick";
@@ -1273,7 +1307,7 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kVoiceEditDeletedSentences)] = "已删除最后 %d 句";
     table[Index(StringId::kVoiceEditDeletedAll)] = "已删除本次输入";
     table[Index(StringId::kVoiceEditNoTarget)] = "没有可删除的语音输入";
-    table[Index(StringId::kVoiceEditWrongWindow)] = "前台窗口已变化，未删除";
+    table[Index(StringId::kVoiceEditWrongWindow)] = "前台窗口已变化，未删除；删除手打内容请先选中";
     table[Index(StringId::kVoiceEditElevated)] = "目标窗口权限较高，无法删除";
     table[Index(StringId::kVoiceEditCursorMoved)] = "光标位置已变化，未删除";
     table[Index(StringId::kVoiceEditSelectionActive)] = "请先取消选中";
@@ -1288,6 +1322,8 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kVoiceTargetedInvalid)] = "指令不完整，未修改";
     table[Index(StringId::kVoiceTargetedTextChanged)] = "语音输入内容已变化，未修改";
     table[Index(StringId::kVoiceTargetedUnconfirmed)] = "修改结果未能确认，请检查输入框";
+    table[Index(StringId::kVoiceEditDeleteAllNotSupported)] =
+        "不支持删除全部内容，请手动清空";
     table[Index(StringId::kVoiceEditAnchorAmbiguous)] =
         "刚才的输入在文本里出现多次，请把光标移到它旁边再试";
     table[Index(StringId::kVoiceEditCaretMoveFailed)] =
@@ -1301,6 +1337,28 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kVoiceTargetedClarifyChanged)] = "文本已变化，请重新说修改指令";
     table[Index(StringId::kVoiceTargetedUndoOk)] = "已撤销修改";
     table[Index(StringId::kVoiceTargetedUndoChanged)] = "文本已变化，无法撤销";
+    table[Index(StringId::kPasteElevated)] = "目标窗口权限较高，无法输入；请以管理员身份运行 VoiceStick";
+    table[Index(StringId::kSettingsLocalMicModel)] = "识别模型";
+    table[Index(StringId::kSettingsLocalModelSenseVoice)] = "SenseVoice（多语种自动）";
+    table[Index(StringId::kSettingsLocalModelCohere)] = "Cohere Transcribe 2.0 Nano（多语种自动）";
+    table[Index(StringId::kModelDownloadAsrItemCohere)] =
+        "语音识别模型（必选，约 660 MB）";
+    table[Index(StringId::kVoiceEditDeletedSelection)] = "已删除选中的内容";
+    table[Index(StringId::kVoiceWinCommandCopy)] = "已发送复制";
+    table[Index(StringId::kVoiceWinCommandPaste)] = "已发送粘贴";
+    table[Index(StringId::kVoiceWinCommandCut)] = "已发送剪切";
+    table[Index(StringId::kSettingsTencentEngine)] = "腾讯引擎模型";
+    table[Index(StringId::kSettingsTencentEngineHint)] =
+        "默认 Hy-ASR（大模型）识别最准，但上行裸 PCM（流量约为 Opus 的 8 倍），且需在腾讯云"
+        "控制台开通大模型实时识别；被服务端拒绝时自动回退 16k_zh。16k_zh / 16k_zh_en 上行 "
+        "Opus。其他引擎名请在 config.toml 的 tencent_engine_model_type 里改。";
+    table[Index(StringId::kSettingsTencentEngineHy)] =
+        "Hy-ASR（默认，大模型 2.0，上行 PCM）";
+    table[Index(StringId::kSettingsTencentEngine16kZh)] =
+        "16k_zh（通用引擎，上行 Opus）";
+    table[Index(StringId::kSettingsTencentEngine16kZhEn)] =
+        "16k_zh_en（大模型 1.0：普/粤/英/方言）";
+    table[Index(StringId::kSettingsTencentEngineUnset)] = "（未设置）";
     return table;
 }
 

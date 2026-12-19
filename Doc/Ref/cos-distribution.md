@@ -33,10 +33,22 @@
 │   ├── v<版本>/                                  #   ota bin / merged bin / .sha256 / manifest.json
 │   └── latest/manifest.json                      #   稳定地址，桌面端与浏览器烧录器共用
 └── models/                                       # 本地模型（人工/专用脚本上传，CI 不管）
-    └── sense-voice-int8-2024-07-17/
-        ├── model.int8.onnx
-        ├── tokens.txt
-        └── Qwen3-1.7B-Q4_K_M/Qwen3-1.7B-Q4_K_M.gguf
+    ├── sense-voice-int8-2024-07-17/
+    │   ├── model.int8.onnx
+    │   ├── tokens.txt
+    │   └── Qwen3-1.7B-Q4_K_M/Qwen3-1.7B-Q4_K_M.gguf
+    ├── cohere-transcribe-2.0-nano-int4/             # 可选（--with-cohere），与 sense-voice 二选一
+    │   ├── encoder.onnx
+    │   ├── encoder.onnx.data                         # ONNX external data（~358MB 权重）
+    │   ├── decoder.onnx
+    │   ├── decoder.onnx.data                         # ONNX external data（~297MB 权重）
+    │   └── tokens.txt
+    └── cohere-transcribe-2.0-nano-mlx/              # 可选（--with-cohere-mlx），**仅 macOS**（Apple Silicon GPU）
+        ├── config.json
+        ├── model.safetensors                         # 单文件权重（~539MB，无 external data）
+        ├── tokenizer.json
+        ├── tokenizer_config.json
+        └── processor_config.json
 ```
 
 镜像路径规则（GitHub Release 资产 → COS 键）的唯一实现是 `scripts/mirror_urls.py`，`update-appcast.py` / `update-downloads.py` / `mirror_release_to_cos.py` 共用；改动布局必须先改它的单测（`scripts/test_mirror_urls.py`）。
@@ -48,7 +60,7 @@ macOS 侧新增对象（`feat/macos-local-model-settings`，2026-10-29；上传�
 
 | 对象 | 字节 | SHA-256 | 权威回退源 |
 |---|---:|---|---|
-| `models/sherpa-onnx/sherpa-onnx-v1.13.7-osx-arm64-shared-lib.tar.bz2` | ~31MB | 按解包成员校验（见 `desktop/macos/Sources/VoiceStickCore/ModelManifest.swift`） | GitHub k2-fsa v1.13.7 |
+| `models/sherpa-onnx/sherpa-onnx-v2.0.4-osx-arm64-shared-lib.tar.bz2` | 9,616,335（约 9.2MB） | 按解包成员校验（见 `desktop/macos/Sources/VoiceStickCore/ModelManifest.swift`） | GitHub k2-fsa v2.0.4 |
 | `models/sense-voice-int8-2024-07-17/Qwen2.5-1.5B-Instruct-Q4_K_M/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf` | 986,048,512 | `183715c435899236895da3869489cc30ac241476b4971a20285b1a462818a5b4` | `registry.ollama.ai/v2/library/qwen2.5/blobs/sha256:1837…`（评测原件） |
 | `models/sense-voice-int8-2024-07-17/Qwen2.5-3B-Instruct-Q4_K_M/Qwen2.5-3B-Instruct-Q4_K_M.gguf` | 1,929,903,008 | `5ee4f07cdb9beadbbb293e85803c569b01bd37ed059d2715faa7bb405f31caa6` | `registry.ollama.ai/v2/library/qwen2.5/blobs/sha256:5ee4…`（评测原件） |
 
@@ -65,6 +77,21 @@ macOS 侧新增对象（`feat/macos-local-model-settings`，2026-10-29；上传�
 | `models/sense-voice-int8-2024-07-17/model.int8.onnx` | 239233841 | `c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51` |
 | `models/sense-voice-int8-2024-07-17/tokens.txt` | 315894 | `f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc` |
 | `models/sense-voice-int8-2024-07-17/Qwen3-1.7B-Q4_K_M/Qwen3-1.7B-Q4_K_M.gguf` | 1107409472 | `b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897` |
+| `models/cohere-transcribe-2.0-nano-int4/encoder.onnx` | 378953 | `fe9533c8ca1751a387f953dee23630b93af3a4200753e8c9adc024fb8d13f8c2` |
+| `models/cohere-transcribe-2.0-nano-int4/encoder.onnx.data` | 375134208 | `11578f6b291907a062353bdd0fdfb96d68bf12283b007d9638e5fbd0ae24d984` |
+| `models/cohere-transcribe-2.0-nano-int4/decoder.onnx` | 362820 | `51c9adbf4d6a2524d2024a2ca445152e171dd735c7637c75f229f608a1cb2e19` |
+| `models/cohere-transcribe-2.0-nano-int4/decoder.onnx.data` | 311586816 | `6c0ca42832d509d6700af31141d2f7d3c6f643c294b4b7532f7a949722d60a70` |
+| `models/cohere-transcribe-2.0-nano-int4/tokens.txt` | 207432 | `21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899` |
+| `models/cohere-transcribe-2.0-nano-mlx/config.json` | 2422 | `1d19bb6e8606415cc7471971fc8dd9fb06793167c2205a926584f1e98a73bc59` |
+| `models/cohere-transcribe-2.0-nano-mlx/model.safetensors` | 564756155 | `1fc1671edf42ba9214326b5509d7dffe309c0c64c4bbb91e697e612e0bd91ae8` |
+| `models/cohere-transcribe-2.0-nano-mlx/tokenizer.json` | 1816684 | `e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5` |
+| `models/cohere-transcribe-2.0-nano-mlx/tokenizer_config.json` | 4238 | `9acb489676f6933e83f121cb0974d1f055b283dca5b7bf7c99cc647c7942abc3` |
+| `models/cohere-transcribe-2.0-nano-mlx/processor_config.json` | 1187 | `c6b8badb39b4621af0348edf9c2fca088ff178d8b6e664933c5023ced493b773` |
+
+Cohere Transcribe 2.0 Nano（`cohere-transcribe-2.0-nano-int4`，可选、与 sense-voice 二选一）五件合计 ~656MB（CohereLabs `cohere-transcribe-2.0-nano` 450M 参数多语种自动识别，Apache-2.0）；权威源 = HuggingFace 社区 sherpa 导出 `choppli/choppli-cohere-transcribe-2-nano-sherpa`。单文件四源回退：COS 正式域名 → myqcloud 直出 → HF 社区导出仓 → GitHub `model-pack-v1`。上传按需进行（桌面端下载器 404 快速回退到后续源）。
+
+Cohere Transcribe 2.0 Nano 的 **MLX 权重**（`cohere-transcribe-2.0-nano-mlx`，可选、与上述两族三选一，**仅 macOS/Apple Silicon**——Windows 不消费）五件合计 ~539MB，HF 布局（单文件 `model.safetensors`，无 external data；`config.json`/`tokenizer.json`/`tokenizer_config.json`/`processor_config.json`）。权威源 = HuggingFace `nativ-community/cohere-transcribe-2.0-nano-8bit`（P2 评测原件，CER 1.11%）。单文件四源回退：COS 正式域名 → myqcloud 直出 → HF `nativ-community` 仓 → GitHub `model-pack-v1`。**未上 COS 前桌面端下载器 404 快速回退到 HF 直链即可用**。
+
 
 三个对象已上传并核验（2026-09-10）：字节数逐对象核对一致，源文件上传前本地 SHA-256 已复核匹配上表。`Cache-Control: max-age=31536000`（版本化不可变内容，长缓存）。
 

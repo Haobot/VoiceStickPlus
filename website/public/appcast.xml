@@ -6,35 +6,35 @@
     <description>VoiceStick app updates</description>
     <language>zh-CN</language>
     <item>
-      <title>Version 2.4.10</title>
+      <title>Version 2.6.0</title>
       <description><![CDATA[
-        <div style="background:#ffffff;color:#1a1a1a;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;padding:6px 10px;"><div># VoiceStick 2.4.10</div><b>改进</b><b>说明</b><ul><li><b>录音音质与识别精度（本版核心）</b>：固件音频链路参数收紧——软件高通滤波 90→120Hz（喷麦爆破音能量实测集中在 100-150Hz）、AGC 目标 -6→-12dBFS、增益上限 +20→+12dB。爆点不再撞限幅产生削波失真，语音间隙底噪泵升直降约 8dB；近场说话、喷麦场景的语音识别准确率明显提升（真机 A/B 已验证）。</li><li><b>桌面端人声增强/降噪（RNNoise，PoC）</b>：新增 <code>audio_noise_suppression</code> 配置项（默认关）。开启后 ASR 前对音频做 RNNoise 频域降噪（抑制风扇/空调/环境稳态底噪），macOS 与 Windows 双端可用；仅覆盖主输入路径，处理失败自动回退透传，增加约 10ms 时延。</li><li><b>小米遥控器直连模式</b>：桌面端后处理链 HPF/AGC 与固件同步收紧，音质与网关模式拉齐。</li><li>本版本包含固件 2.4.10：设备 OTA 会自动提示升级，建议 app 与固件一起升。</li><li>喷麦的物理层手段（麦克风防风罩/海绵罩）仍是最有效单点，与本次软件改进叠加效果最佳。</li><li>网站下载按钮按版本号拼直链；若某平台安装包处于发布过渡窗口暂未就绪，请直接在本 Release 页面下载对应资产。</li></ul></div>
+        <div style="background:#ffffff;color:#1a1a1a;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;padding:6px 10px;"><div># VoiceStick 2.6.0</div><b>新增</b><b>改进</b><b>修复</b><b>说明</b><ul><li><b>运行时自定义设备主页图标（固件 + Windows）</b>：Windows 托盘新增「更换设备图标 / 恢复默认主页图标」（每设备一组），可上传任意 <code>.ico</code>（自动取最大帧并缩放至 112×112，生成图标数据经 BLE 分块下发，CRC32 校验）；固件校验后写入设备并立即重绘，重启自动恢复；恢复默认即回到海晶灯主页图。</li><li><b>腾讯 Hy-ASR 成为默认识别引擎（双端）</b>：混元大模型实时识别替代通用引擎 <code>16k_zh</code>（设置中仍可切回），51 条合成语料字错率 3.44% → 0.73%；旧配置自动迁移。配套静音能量门控、连接上限滚动换连、账号未开通时自动回退 <code>16k_zh</code>；修复腾讯热词表自动同步 <code>InvalidAction</code> 与 ASR 日志泄露签名。</li><li><b>语音编辑增强（双端）</b>：整框检索成为默认、支持批量「全部 / 第 A 到第 B」替换与删除、按光标结构化删除「删掉这句话 / 这一段 / 这一行」；新增「选区可删 + 去时限 + 不限字数」；新增语音 WIN 命令「复制 / 粘贴 / 剪切」；标点独词补「空格」与左右方向词同音归一。</li><li><b>本地离线识别升级</b>：新增可选第二模型 Cohere Transcribe 2.0 Nano（约 0.66GB，设置页模型下拉 + 下载向导）；流式 partial 节流 600→300ms 并可配 <code>partial_interval_ms</code>；macOS 新增 MLX（Apple GPU）离线引擎选项（实验）。</li><li><b>VoiceStickFlash CLI 无头烧录（Windows）</b>：<code>VoiceStickFlash.exe --file &lt;bin&gt; [--port COMx] [--mode full|app|erase] [--baud N]</code>，结构化 stdout 事件 + 退出码，供程序无人值守烧录；无参数仍为原 GUI。</li><li><b>蓝牙扫描失明自愈与故障指引（Windows）</b>：配对窗口捕获蓝牙异常停止与连续零广播并给出指引；扫描看门狗连续 3 轮零广告升级 radio reset，穷尽后如实提示用户干预。</li><li><b>设置页更紧凑</b>：长说明文字收进标签旁 ⓘ 悬停提示；Windows 新增「腾讯引擎模型」下拉（不再限开发者模式）。</li><li><b>音频调试页</b>：设备麦 vs 电脑麦同框对比（双轨共享时间轴、服务端 ffmpeg 抓主机麦、跨轨时基比 A/B 指标）；macOS 会话自动标注来源（VS-/VG-/RC-）并保存侧车 json 与增强前原件。</li><li><b>Windows</b>：BLE OTA 断连崩溃（<code>CloseSession</code> 与在途写协程竞态空指针）；小米遥控器按键映射 F4/F5（方向键扩展键注入、恒等映射长按连发）；语音编辑多场景修复——记事本光标定位与整框编辑后无法输入、Chromium 系目标 UIA 异步写入改小步轮询、ZCode/Electron 改走 Ctrl+A 全选粘贴整框替换、微信 4.x 剪贴板回读定点编辑与 a11y 冷态全文读重试、前台高完整性窗口注入提示提权、删句定位回退与删空处理。</li><li><b>Windows + macOS</b>：安装包内频谱调试页「找不到脚本」修复。</li><li><b>macOS</b>：网关模式支持搜狗 E1 遥控器 Mark/Stop 键（ATVV 0x0E → OK/Back）；MLX 离线识别固定中文语言提示消除外语言乱词、补拷资源 bundle 修复闪退、引擎跨会话复用消除约 1.4s 首字延迟；音频调试端口被占用时顺延并校验页面身份。</li><li>本版本包含固件 2.6.0（运行时自定义主页图标）：已安装设备 OTA 会自动提示升级，建议 app 与固件一起升。</li><li>本轮仅发布 Windows 安装包与固件；macOS 安装包未随本轮构建（macOS 相关改动已入库，将在下一 macOS 发布轮打包），网站 macOS 下载按钮暂不可用。</li><li>网站下载按钮按版本号拼直链；若某平台安装包暂未就绪，请直接在本 Release 页面下载对应资产。</li></ul></div>
       ]]></description>
-      <pubDate>Wed, 14 Oct 2026 05:06:00 +0000</pubDate>
+      <pubDate>Thu, 17 Dec 2026 23:06:05 +0000</pubDate>
       <enclosure
-        url="https://dl.davenger.cloud/software/windows/v2.4.10/VoiceStick_2.4.10_zh-CN.msi"
+        url="https://dl.davenger.cloud/software/windows/v2.6.0/VoiceStick_2.6.0_zh-CN.msi"
         sparkle:os="windows"
-        sparkle:version="2.4.10"
-        sparkle:shortVersionString="2.4.10"
+        sparkle:version="2.6.0"
+        sparkle:shortVersionString="2.6.0"
         sparkle:installerArguments="/passive"
-        length="33652736"
+        length="36220928"
         type="application/octet-stream"
       />
     </item>
     <item>
-      <title>Version 2.4.10</title>
+      <title>Version 2.6.0</title>
       <description><![CDATA[
-        <div style="background:#ffffff;color:#1a1a1a;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;padding:6px 10px;"><div># VoiceStick 2.4.10</div><b>改进</b><b>说明</b><ul><li><b>录音音质与识别精度（本版核心）</b>：固件音频链路参数收紧——软件高通滤波 90→120Hz（喷麦爆破音能量实测集中在 100-150Hz）、AGC 目标 -6→-12dBFS、增益上限 +20→+12dB。爆点不再撞限幅产生削波失真，语音间隙底噪泵升直降约 8dB；近场说话、喷麦场景的语音识别准确率明显提升（真机 A/B 已验证）。</li><li><b>桌面端人声增强/降噪（RNNoise，PoC）</b>：新增 <code>audio_noise_suppression</code> 配置项（默认关）。开启后 ASR 前对音频做 RNNoise 频域降噪（抑制风扇/空调/环境稳态底噪），macOS 与 Windows 双端可用；仅覆盖主输入路径，处理失败自动回退透传，增加约 10ms 时延。</li><li><b>小米遥控器直连模式</b>：桌面端后处理链 HPF/AGC 与固件同步收紧，音质与网关模式拉齐。</li><li>本版本包含固件 2.4.10：设备 OTA 会自动提示升级，建议 app 与固件一起升。</li><li>喷麦的物理层手段（麦克风防风罩/海绵罩）仍是最有效单点，与本次软件改进叠加效果最佳。</li><li>网站下载按钮按版本号拼直链；若某平台安装包处于发布过渡窗口暂未就绪，请直接在本 Release 页面下载对应资产。</li></ul></div>
+        <div style="background:#ffffff;color:#1a1a1a;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;padding:6px 10px;"><div># VoiceStick 2.6.0</div><b>新增</b><b>改进</b><b>修复</b><b>说明</b><ul><li><b>运行时自定义设备主页图标（固件 + Windows）</b>：Windows 托盘新增「更换设备图标 / 恢复默认主页图标」（每设备一组），可上传任意 <code>.ico</code>（自动取最大帧并缩放至 112×112，生成图标数据经 BLE 分块下发，CRC32 校验）；固件校验后写入设备并立即重绘，重启自动恢复；恢复默认即回到海晶灯主页图。</li><li><b>腾讯 Hy-ASR 成为默认识别引擎（双端）</b>：混元大模型实时识别替代通用引擎 <code>16k_zh</code>（设置中仍可切回），51 条合成语料字错率 3.44% → 0.73%；旧配置自动迁移。配套静音能量门控、连接上限滚动换连、账号未开通时自动回退 <code>16k_zh</code>；修复腾讯热词表自动同步 <code>InvalidAction</code> 与 ASR 日志泄露签名。</li><li><b>语音编辑增强（双端）</b>：整框检索成为默认、支持批量「全部 / 第 A 到第 B」替换与删除、按光标结构化删除「删掉这句话 / 这一段 / 这一行」；新增「选区可删 + 去时限 + 不限字数」；新增语音 WIN 命令「复制 / 粘贴 / 剪切」；标点独词补「空格」与左右方向词同音归一。</li><li><b>本地离线识别升级</b>：新增可选第二模型 Cohere Transcribe 2.0 Nano（约 0.66GB，设置页模型下拉 + 下载向导）；流式 partial 节流 600→300ms 并可配 <code>partial_interval_ms</code>；macOS 新增 MLX（Apple GPU）离线引擎选项（实验）。</li><li><b>VoiceStickFlash CLI 无头烧录（Windows）</b>：<code>VoiceStickFlash.exe --file &lt;bin&gt; [--port COMx] [--mode full|app|erase] [--baud N]</code>，结构化 stdout 事件 + 退出码，供程序无人值守烧录；无参数仍为原 GUI。</li><li><b>蓝牙扫描失明自愈与故障指引（Windows）</b>：配对窗口捕获蓝牙异常停止与连续零广播并给出指引；扫描看门狗连续 3 轮零广告升级 radio reset，穷尽后如实提示用户干预。</li><li><b>设置页更紧凑</b>：长说明文字收进标签旁 ⓘ 悬停提示；Windows 新增「腾讯引擎模型」下拉（不再限开发者模式）。</li><li><b>音频调试页</b>：设备麦 vs 电脑麦同框对比（双轨共享时间轴、服务端 ffmpeg 抓主机麦、跨轨时基比 A/B 指标）；macOS 会话自动标注来源（VS-/VG-/RC-）并保存侧车 json 与增强前原件。</li><li><b>Windows</b>：BLE OTA 断连崩溃（<code>CloseSession</code> 与在途写协程竞态空指针）；小米遥控器按键映射 F4/F5（方向键扩展键注入、恒等映射长按连发）；语音编辑多场景修复——记事本光标定位与整框编辑后无法输入、Chromium 系目标 UIA 异步写入改小步轮询、ZCode/Electron 改走 Ctrl+A 全选粘贴整框替换、微信 4.x 剪贴板回读定点编辑与 a11y 冷态全文读重试、前台高完整性窗口注入提示提权、删句定位回退与删空处理。</li><li><b>Windows + macOS</b>：安装包内频谱调试页「找不到脚本」修复。</li><li><b>macOS</b>：网关模式支持搜狗 E1 遥控器 Mark/Stop 键（ATVV 0x0E → OK/Back）；MLX 离线识别固定中文语言提示消除外语言乱词、补拷资源 bundle 修复闪退、引擎跨会话复用消除约 1.4s 首字延迟；音频调试端口被占用时顺延并校验页面身份。</li><li>本版本包含固件 2.6.0（运行时自定义主页图标）：已安装设备 OTA 会自动提示升级，建议 app 与固件一起升。</li><li>本轮仅发布 Windows 安装包与固件；macOS 安装包未随本轮构建（macOS 相关改动已入库，将在下一 macOS 发布轮打包），网站 macOS 下载按钮暂不可用。</li><li>网站下载按钮按版本号拼直链；若某平台安装包暂未就绪，请直接在本 Release 页面下载对应资产。</li></ul></div>
       ]]></description>
-      <pubDate>Wed, 14 Oct 2026 05:06:00 +0000</pubDate>
-      <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
+      <pubDate>Thu, 17 Dec 2026 23:06:05 +0000</pubDate>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://dl.davenger.cloud/software/macos/v2.4.10/VoiceStick-2.4.10.zip"
+        url="https://dl.davenger.cloud/software/macos/v2.6.0/VoiceStick-2.6.0.zip"
         sparkle:os="macos"
-        sparkle:version="2.4.10"
-        sparkle:shortVersionString="2.4.10"
-        sparkle:edSignature="wualeLKN+WzyCA4JyjFQJbIGMRPPJXSLtI5mfmwqvAu66WG6goB6+vNw3AzjTnWM6HL8q+aL+3p+LoW49NXTAw=="
-        length="5026324"
+        sparkle:version="2.6.0"
+        sparkle:shortVersionString="2.6.0"
+        sparkle:edSignature="LRpJPNKPWmmF5mtRhWvrVk16HUxnsJhvswN2/m3JhERjcsqiveBvUKWKhjHAiXqhvJpc+9Zdyy5Nwrz9Aqz+Cg=="
+        length="18241013"
         type="application/octet-stream"
       />
     </item>

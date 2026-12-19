@@ -332,6 +332,7 @@ async function flashFirmware() {
             <li>{{ t('flasher.steps.usb') }}</li>
             <li>{{ t('flasher.steps.boot') }}</li>
             <li>{{ t('flasher.steps.flash') }}</li>
+            <li>{{ t('flasher.steps.run') }}</li>
           </ol>
         </div>
 

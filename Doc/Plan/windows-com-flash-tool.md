@@ -271,6 +271,7 @@ scripts\build-msi.bat          # 内部会准备 payload 并打进 MSI
 2. `TestEsptoolCommandBuilder`：三种模式生成正确的 argv（地址、`--after no_reset`、`--chip esp32s3`、波特率）；中文路径参数不被截断；EraseThenFull 返回两步命令。
 3. `TestEsptoolProgressParser`：喂典型 esptool 输出片段 → 正确映射 阶段/百分比/错误；黑名单行不产生进度事件。
 4. `TestFlashToolFlow`：FakeRunner 返回 0 → Finished(success)；返回非 0 → Finished(failure)；Cancel 后事件正确；EraseThenFull 先 erase 后 write 的顺序断言。
+5. `TestParseFlashCliArgs`（CLI 模式，见 §12）：全参数乱序解析、仅 `--file` 缺省生效（port 自动 / mode full / baud 921600）、无参数返回无意图（GUI 路径）、`--file` 缺值 / `--mode` 非法 / `--port` 缺值 / `--baud` 非数字均报 error_code=2、中文路径保留。
 
 ### 7.2 真机验收（需硬件，由人执行；开发 AI 交付后附操作清单）
 1. `idf_cli.py -c` 编译固件，得到 `firmware/build/voice_stick.bin`；或直接用 release 的 merged bin。
@@ -281,6 +282,8 @@ scripts\build-msi.bat          # 内部会准备 payload 并打进 MSI
 6. 用"完全擦除"模式：烧录后设备恢复出厂、重新配对。
 7. 失败路径：拔掉设备点开始 → 报 `Failed to connect`，提示合理；VoiceStickApp 运行时点开始 → 出现退出警告。
 8. `nvs` 数据保持验证（整包模式烧完，配对列表/上次成功串口不丢）。
+9. CLI 成功路径：设备进 Boot 后 `VoiceStickFlash.exe --file voice_stick.bin --mode app` → stdout 逐行 `[stage]/[log]/[progress]`、末行 `[done] ok`、退出码 0。
+10. CLI 失败路径：设备应用态（非 Boot）跑同命令 → `[error]` 诊断、末行 `[done] fail`、退出码 1；参数错误（缺 `--file` 等）退出码 2。
 
 ## 8. 边界与异常（实现时逐条处理）
 
@@ -321,3 +324,35 @@ scripts\build-msi.bat          # 内部会准备 payload 并打进 MSI
 - `desktop/windows/installer/VoiceStick.wxs`：现有组件与自定义动作模式（`RemoveUserDataExec` 作自定义动作参考）。
 - `desktop/windows/src/firmware_update_dialog.cc`：对话框写法参考；`win32_app.cc` 托盘菜单结构。
 - 记忆要点：`stick-s3-button-boot-control`（出 Boot 须手动重启）、`windows-build-fake-success`（核对 exe 时间戳）、`windows-dialog-dynamic-layout-pattern`（声明式布局表）、`filesystem-path-acp-utf8-pitfall`（中文路径全宽字符）。
+
+## 12. CLI 无头模式（2026-12-17 扩展）
+
+供程序以子进程无人值守调用烧录。完整设计见 `Doc/Plan/voicestick-flash-cli.md`，此处为使用摘要。
+
+### 12.1 用法
+
+```text
+VoiceStickFlash.exe --file <bin路径> [--port COMx] [--mode full|app|erase] [--baud N]
+```
+
+- 出现任一已知选项即走 CLI 无头模式；**无参数 → 原 GUI 行为不变**。
+- `--file` 必填；`--port` 缺省自动探测（`SelectBestComPort`，与 GUI 同款评分）；
+  `--mode` 缺省 `full`；`--baud` 缺省 921600。
+- 解析在 `cmd_line.cc::ParseFlashCliArgs`（三态：无意图 / 合法 / 参数错），
+  执行在 `flash_tool_cli.cc::RunFlashCli`；`FindPythonExe` / `IsVoiceStickRunning` /
+  `FlashProcessRunner` 已提升至 `voice_stick_flash_tool.h` 供 GUI 与 CLI 共用。
+
+### 12.2 输出与退出码
+
+stdout 逐行结构化事件（行首 `^\[(stage|progress|log|error|done)\] `），
+**`[done]`（`ok|fail`）必为最后一行**；警告/提示走 stderr（VoiceStickApp 运行警告、
+烧后手动重启提示——CLI 不弹窗不阻断）。
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 烧录成功 |
+| 1 | 烧录失败（esptool 非 0、设备不在下载模式等） |
+| 2 | 参数错误（缺 `--file`、文件不存在/非 .bin、mode/baud 非法） |
+| 3 | 环境错误（esptool Python 运行时缺失、自动探测无候选串口） |
+
+程序侧以见到 `[done]` 行为终止判据，随后取进程退出码。

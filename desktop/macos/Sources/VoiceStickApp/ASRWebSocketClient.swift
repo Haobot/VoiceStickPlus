@@ -623,8 +623,10 @@ final class ASRWebSocketClient: ASRClient {
 
     private func addHotwordsIfNeeded(to request: inout [String: Any]) {
         // corpus.context 序列化收口 Core 纯函数（热词 + dialog_ctx 两段，皆空不带）。
+        // 裁剪在序列化前：80-token 预算与 Windows asr_protocol.cc 同口径，
+        // 顺序=用户热词在前、标点名垫底（PunctuationHotwords.layered），装不下先丢标点。
         guard let contextString = ASRCorpus.contextJSON(
-            hotwords: sessionOptions.hotwords,
+            hotwords: ASRCorpus.fitToCorpusBudget(sessionOptions.hotwords),
             dialogContext: sessionOptions.dialogContext
         ) else {
             return

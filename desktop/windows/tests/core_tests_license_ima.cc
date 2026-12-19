@@ -3942,14 +3942,14 @@ void TestResolveAndValidateModelsDir() {
     fs::remove_all(dir);
     fs::create_directories(dir);
     // 哨兵：stub（恒通过）在此干净失败。
-    assert(ValidateSenseVoiceModelsDir(dir.string()).has_value());
+    assert(ValidateLocalAsrModelsDir(dir.string()).has_value());
     { std::ofstream out(dir / "model.int8.onnx", std::ios::binary); }
-    assert(ValidateSenseVoiceModelsDir(dir.string()).has_value());  // 只有一半
+    assert(ValidateLocalAsrModelsDir(dir.string()).has_value());  // 只有一半
     { std::ofstream out(dir / "tokens.txt", std::ios::binary); }
-    assert(!ValidateSenseVoiceModelsDir(dir.string()).has_value());  // 齐全 → 通过
+    assert(!ValidateLocalAsrModelsDir(dir.string()).has_value());  // 齐全 → 通过
     fs::remove_all(dir);
     // 不存在的目录同样报错。
-    assert(ValidateSenseVoiceModelsDir("Z:/definitely/not/here").has_value());
+    assert(ValidateLocalAsrModelsDir("Z:/definitely/not/here").has_value());
 }
 
 void TestShortcutCaptureClassifyKey() {
@@ -4022,6 +4022,8 @@ void TestAppConfigLocalAsrRoundTrip() {
     assert(!AppConfig::Defaults().local_asr.enabled);
     assert(AppConfig::Defaults().local_asr.models_dir.empty());
     assert(AppConfig::Defaults().local_asr.push_to_talk_key == "right ctrl");
+    // 第二模型族默认值（SenseVoice）；两模型均自动识别语言，无 language 键。
+    assert(AppConfig::Defaults().local_asr.model == "sense-voice");
     // 跨轮纠错默认关（M3：改写能力以设置开关观察）
     assert(!AppConfig::Defaults().local_asr.refine_cross_turn);
 
@@ -4031,6 +4033,7 @@ void TestAppConfigLocalAsrRoundTrip() {
     AppConfig config = AppConfig::Defaults();
     config.local_asr.enabled = true;
     config.local_asr.models_dir = "C:/models/sensevoice";
+    config.local_asr.model = "cohere-transcribe";
     config.local_asr.push_to_talk_key = "f8";
     config.local_asr.refine_prompt = "提示词第一行\n输入：嗯 x\n输出：x";
     config.local_asr.refine_cross_turn = true;
@@ -4039,6 +4042,7 @@ void TestAppConfigLocalAsrRoundTrip() {
     AppConfig loaded = AppConfig::Load(temp);
     assert(loaded.local_asr.enabled);
     assert(loaded.local_asr.models_dir == "C:/models/sensevoice");
+    assert(loaded.local_asr.model == "cohere-transcribe");
     assert(loaded.local_asr.push_to_talk_key == "f8");
     // 多行提示词（含换行与中文）往返保持原样
     assert(loaded.local_asr.refine_prompt == config.local_asr.refine_prompt);
@@ -4472,6 +4476,86 @@ void TestBundledModelManifestWellFormed() {
     if (!ModelEntriesWellFormed(bundled)) {
         std::printf("FAIL 内置清单应通过自洽校验\n");
         ++failed;
+    }
+
+    // 第二模型族（Cohere Transcribe）：不进内置清单（BundledModelEntries 恒 2 条），
+    // 经 CohereTranscribeModelEntry()/ModelEntriesForLocalAsr() 按需取用。
+    {
+        const auto& cohere = CohereTranscribeModelEntry();
+        if (cohere.kind != ModelKind::kAsr || !cohere.required ||
+            cohere.asr_model != LocalAsrModel::kCohereTranscribe) {
+            std::printf("FAIL Cohere 条目类型/必选/模型族不符\n");
+            ++failed;
+        }
+        struct Expected {
+            const char* rel;
+            std::uint64_t bytes;
+            const char* sha_prefix;
+        };
+        const Expected expected[] = {
+            {"encoder.onnx", 378953ull, "fe9533c8ca1751a3"},
+            {"encoder.onnx.data", 375134208ull, "11578f6b291907a0"},
+            {"decoder.onnx", 362820ull, "51c9adbf4d6a2524"},
+            {"decoder.onnx.data", 311586816ull, "6c0ca42832d509d6"},
+            {"tokens.txt", 207432ull, "21ab6cd6f8e45f78"},
+        };
+        const std::size_t kCohereFileCount =
+            sizeof(expected) / sizeof(expected[0]);
+        if (cohere.files.size() != kCohereFileCount) {
+            std::printf("FAIL Cohere 条目应含 %zu 个文件，实际 %zu\n",
+                        kCohereFileCount, cohere.files.size());
+            ++failed;
+        } else {
+            for (std::size_t i = 0; i < kCohereFileCount; ++i) {
+                const auto& f = cohere.files[i];
+                if (f.rel_path != expected[i].rel || f.bytes != expected[i].bytes ||
+                    f.sha256.rfind(expected[i].sha_prefix, 0) != 0) {
+                    std::printf("FAIL Cohere %s 描述与权威副本不符\n",
+                                expected[i].rel);
+                    ++failed;
+                }
+                if (f.urls.size() != 4 ||
+                    f.urls[0].rfind(
+                        "https://dl.davenger.cloud/models/"
+                        "cohere-transcribe-2.0-nano-int4/",
+                        0) != 0) {
+                    std::printf("FAIL Cohere %s 应 4 源且首源为正式域名\n",
+                                f.rel_path.c_str());
+                    ++failed;
+                }
+                const auto has_host = [&f](const char* needle) {
+                    for (const auto& url : f.urls) {
+                        if (url.find(needle) != std::string::npos) return true;
+                    }
+                    return false;
+                };
+                if (!has_host(".myqcloud.com/") || !has_host("huggingface.co/") ||
+                    !has_host("github.com/")) {
+                    std::printf("FAIL Cohere %s 缺回退/镜像源\n", f.rel_path.c_str());
+                    ++failed;
+                }
+            }
+        }
+        if (!ModelEntriesWellFormed({cohere})) {
+            std::printf("FAIL Cohere 清单应通过自洽校验\n");
+            ++failed;
+        }
+        // 按模型族分发：所选 ASR 条目 + 精修条目（各 1，共 2 条）。
+        const auto for_cohere =
+            ModelEntriesForLocalAsr(LocalAsrModel::kCohereTranscribe);
+        if (for_cohere.size() != 2 ||
+            for_cohere[0].asr_model != LocalAsrModel::kCohereTranscribe ||
+            for_cohere[1].kind != ModelKind::kRefine) {
+            std::printf("FAIL ModelEntriesForLocalAsr(cohere) 分发不符\n");
+            ++failed;
+        }
+        const auto for_sense = ModelEntriesForLocalAsr(LocalAsrModel::kSenseVoice);
+        if (for_sense.size() != 2 ||
+            for_sense[0].asr_model != LocalAsrModel::kSenseVoice ||
+            for_sense[1].kind != ModelKind::kRefine) {
+            std::printf("FAIL ModelEntriesForLocalAsr(sense-voice) 分发不符\n");
+            ++failed;
+        }
     }
 
     // 分发源分布护栏（Doc/Ref/cos-distribution.md）：四源回退——
@@ -5088,6 +5172,20 @@ void TestModelDownloadSession() {
                         without_refine.size());
             ++failed;
         }
+        // Cohere 模型族：5 个 ASR 文件（encoder + external .data + decoder + external
+        // .data + tokens）。
+        const auto cohere =
+            BuildModelDownloadItems(models_dir, false, LocalAsrModel::kCohereTranscribe);
+        if (cohere.size() != 5 || cohere[0].kind != ModelKind::kAsr ||
+            cohere[0].dest != models_dir / "encoder.onnx" ||
+            cohere[1].dest != models_dir / "encoder.onnx.data" ||
+            cohere[2].dest != models_dir / "decoder.onnx" ||
+            cohere[3].dest != models_dir / "decoder.onnx.data" ||
+            cohere[4].dest != models_dir / "tokens.txt") {
+            std::printf("FAIL BuildModelDownloadItems(cohere) 条目不符：%zu 条\n",
+                        cohere.size());
+            ++failed;
+        }
         // spec 与内置清单同源（哈希/URL 不漂移）。
         const auto& bundled = BundledModelEntries();
         if (with_refine.size() == 3 &&
@@ -5105,6 +5203,14 @@ void TestModelDownloadSession() {
             dir.parent_path().filename().wstring() != L"models" ||
             dir.parent_path().parent_path().filename().wstring() != L"VoiceStick") {
             std::printf("FAIL LocalModelCacheModelsDir 尾部结构不符\n");
+            ++failed;
+        }
+        // Cohere 模型族：安装目录名随模型族切换。
+        const auto cohere_dir =
+            LocalModelCacheModelsDir(LocalAsrModel::kCohereTranscribe);
+        if (cohere_dir.filename().wstring() !=
+            L"cohere-transcribe-2.0-nano-int4") {
+            std::printf("FAIL LocalModelCacheModelsDir(cohere) 目录名不符\n");
             ++failed;
         }
     }

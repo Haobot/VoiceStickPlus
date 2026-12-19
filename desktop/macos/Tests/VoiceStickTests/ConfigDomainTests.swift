@@ -79,8 +79,8 @@ func runConfigDomainTests() {
           && VoiceEditSettings.default.maxChars == 20
           && VoiceEditSettings.default.scopeSeconds == 120
           && VoiceEditSettings.default.verifyMode == .auto
-          && VoiceEditSettings.default.unverifiedSeconds == 8,
-          "N1dom: VoiceEditSettings 默认值（开启/1 字/20/120/auto/8s）")
+          && VoiceEditSettings.default.unverifiedSeconds == 0,
+          "N1dom: VoiceEditSettings 默认值（开启/1 字/20/120/auto/不盲删）")
 
     let voiceEditToml = """
     [voice_edit]
@@ -118,14 +118,23 @@ func runConfigDomainTests() {
           "N1dom: unverified_seconds 99 钳位 30")
     check(voiceEditClamped.voiceEdit.verifyMode == .auto, "N1dom: verify_mode 非法回落 auto")
 
-    // 跨端一致性：Windows kVoiceEditMaxCharsMax=50（app_config.cc std::clamp），
-    // 同一份 config.toml 的 max_chars=51 在两端都必须得到 50。
+    // 跨端一致性：Windows kVoiceEditMaxCharsMax=1000（app_config.cc std::clamp，
+    // 2026-12-10「不限字数」），同一份 config.toml 的 max_chars=1001 两端都得 1000。
     let voiceEditMaxBound = AppConfig.parse(text: """
     [voice_edit]
-    max_chars = 51
+    max_chars = 1001
     """)
-    check(voiceEditMaxBound.voiceEdit.maxChars == 50,
-          "N1dom: max_chars 51 钳位 50（对齐 Windows 上限）")
+    check(voiceEditMaxBound.voiceEdit.maxChars == 1000,
+          "N1dom: max_chars 1001 钳位 1000（对齐 Windows 上限）")
+
+    // 2026-12-10 策略迁移：历史默认 8 秒盲删窗 → 0（读不到字段一律拒绝）；
+    // 15 作为显式逃生舱原样保留（8 被历史默认占位，无法再表达）。
+    check(AppConfig.parse(text: "[voice_edit]\nunverified_seconds = 8\n")
+              .voiceEdit.unverifiedSeconds == 0,
+          "N1dom: unverified_seconds=8 迁移为 0")
+    check(AppConfig.parse(text: "[voice_edit]\nunverified_seconds = 15\n")
+              .voiceEdit.unverifiedSeconds == 15,
+          "N1dom: unverified_seconds=15 逃生舱保留")
 
     // 各字段独立钳位（同 Windows，不跨字段改写）；default_chars > max_chars 时由
     // 解析器按 max_chars 收紧 effective 删除量（两端解析器同口径）。

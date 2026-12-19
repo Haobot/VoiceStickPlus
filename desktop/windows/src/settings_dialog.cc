@@ -12,7 +12,9 @@
 #include "local_refinement_client.h"
 #include "log.h"
 #include "model_download_dialog.h"
+#include "model_manifest.h"
 #include "serial_base32.h"
+#include "tencent_asr_engine.h"
 #include "voice_stick_cloud_api_win.h"
 #include "virtual_mic_renamer.h"
 
@@ -181,6 +183,19 @@ HWND CreateSectionTitle(HWND parent, const wchar_t* text, int x, int y, int w, i
 HWND CreateSeparator(HWND parent, int x, int y, int w, int h, HINSTANCE inst) {
     return CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ,
                            x, y, w, h, parent, nullptr, inst, nullptr);
+}
+
+// 量测文本像素宽（按当前 DPI 字体）：把 ⓘ 图标紧贴行标签/小节标题文字放置。
+int MeasureTextWidthPx(HWND hwnd, HFONT font, const std::wstring& text) {
+    if (!hwnd || !font || text.empty()) return 0;
+    HDC dc = GetDC(hwnd);
+    if (!dc) return 0;
+    HGDIOBJ old_font = SelectObject(dc, font);
+    SIZE size{};
+    GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
+    SelectObject(dc, old_font);
+    ReleaseDC(hwnd, dc);
+    return size.cx;
 }
 
 // 文案占位符替换："{0}"/"{1}"... 依序替换为 values。
@@ -502,6 +517,12 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
                 UpdateProviderVisibility();
             }
             return TRUE;
+        case kIdLocalModelCombo:
+            if (HIWORD(w_param) == CBN_SELCHANGE) {
+                // 模型族切换：状态回显口径变化（两模型均自动识别语言）。
+                UpdateLocalMicModelsStatus();
+            }
+            return TRUE;
         case kIdApiKeyEdit:
             if (HIWORD(w_param) == EN_CHANGE) UpdateProviderVisibility();
             return TRUE;
@@ -622,6 +643,15 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
         }
         return TRUE;
     }
+    case WM_DRAWITEM: {
+        const auto* draw = reinterpret_cast<const DRAWITEMSTRUCT*>(l_param);
+        if (draw && std::find(info_icon_controls_.begin(), info_icon_controls_.end(),
+                              draw->hwndItem) != info_icon_controls_.end()) {
+            DrawInfoIcon(*draw);
+            return TRUE;
+        }
+        break;
+    }
     case WM_CTLCOLORSTATIC: {
         const auto control = reinterpret_cast<HWND>(l_param);
         if (IsLabelControl(control)) {
@@ -642,6 +672,8 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
         api_key_edit_ = nullptr;
         apply_trial_button_ = nullptr;
         resource_combo_ = nullptr;
+        tencent_engine_combo_ = nullptr;
+        tencent_engine_ids_.clear();
         hotwords_edit_ = nullptr;
         hotword_category_combo_ = nullptr;
         hotword_category_add_button_ = nullptr;
@@ -649,7 +681,13 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
         tray_label_ = nullptr;
         tray_refresh_button_ = nullptr;
         tray_edit_ = nullptr;
-        tray_hint_ = nullptr;
+        tray_info_ = nullptr;
+        tooltip_hwnd_ = nullptr;
+        tooltip_toolinfo_size_ = 0;
+        info_icon_controls_.clear();
+        voice_edit_info_ = nullptr;
+        tencent_engine_info_ = nullptr;
+        hotwords_info_ = nullptr;
         candidates_label_ = nullptr;
         candidates_list_ = nullptr;
         candidate_add_button_ = nullptr;
@@ -735,6 +773,11 @@ void SettingsDialog::RebuildUi() {
 }
 
 void SettingsDialog::DestroyControls() {
+    // Tooltip 控件是弹出窗口（非子窗口），须在销毁 ⓘ 图标前显式销毁并解绑。
+    if (tooltip_hwnd_ && IsWindow(tooltip_hwnd_)) DestroyWindow(tooltip_hwnd_);
+    tooltip_hwnd_ = nullptr;
+    tooltip_toolinfo_size_ = 0;
+    info_icon_controls_.clear();
     for (HWND control : all_controls_) {
         if (control && IsWindow(control)) DestroyWindow(control);
     }
@@ -747,6 +790,8 @@ void SettingsDialog::DestroyControls() {
     api_key_edit_ = nullptr;
     apply_trial_button_ = nullptr;
     resource_combo_ = nullptr;
+    tencent_engine_combo_ = nullptr;
+    tencent_engine_ids_.clear();
     hotwords_edit_ = nullptr;
     hotword_category_combo_ = nullptr;
     hotword_category_add_button_ = nullptr;
@@ -754,7 +799,10 @@ void SettingsDialog::DestroyControls() {
     tray_label_ = nullptr;
     tray_refresh_button_ = nullptr;
     tray_edit_ = nullptr;
-    tray_hint_ = nullptr;
+    tray_info_ = nullptr;
+    voice_edit_info_ = nullptr;
+    tencent_engine_info_ = nullptr;
+    hotwords_info_ = nullptr;
     candidates_label_ = nullptr;
     candidates_list_ = nullptr;
     candidate_add_button_ = nullptr;
@@ -800,10 +848,10 @@ void SettingsDialog::DestroyControls() {
 }
 
 void SettingsDialog::BuildControls() {
-    // 注册 trackbar (滑块) 控件类，供敲击灵敏度 1~10 档使用。
+    // 注册 trackbar（滑块）与 Tooltip 公共控件类。
     INITCOMMONCONTROLSEX icc{};
     icc.dwSize = sizeof(icc);
-    icc.dwICC = ICC_BAR_CLASSES;
+    icc.dwICC = ICC_BAR_CLASSES | ICC_WIN95_CLASSES;
     InitCommonControlsEx(&icc);
     // 从已加载的 config_ 同步开发者模式，使本函数末尾的 Relayout 首次即用正确值布局。
     developer_mode_ = config_.developer_mode;
@@ -866,6 +914,59 @@ void SettingsDialog::BuildControls() {
         add(sep_h + Dp(12), {{s, Dp(10), 0, ctrl_x + ctrl_w - Dp(10), sep_h}}, std::move(vis));
     };
 
+    // ===== 说明文字悬浮提示基础设施 =====
+    // 长说明不再直接铺在设置页面上，而是挂在行标签/小节标题旁的 ⓘ 图标上，
+    // 光标移入时用公共 Tooltip 控件弹出（最大宽度 420 Dp 自动换行，停留 30s）。
+    tooltip_hwnd_ = CreateWindowExW(
+        WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+        WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
+        CW_USEDEFAULT, CW_USEDEFAULT, hwnd_, nullptr, instance_, nullptr);
+    if (tooltip_hwnd_) {
+        SendMessageW(tooltip_hwnd_, TTM_SETMAXTIPWIDTH, 0, Dp(420));
+        SendMessageW(tooltip_hwnd_, WM_SETFONT, reinterpret_cast<WPARAM>(ui_font_), TRUE);
+        SendMessageW(tooltip_hwnd_, TTM_SETDELAYTIME, TTDT_INITIAL, 250);
+        SendMessageW(tooltip_hwnd_, TTM_SETDELAYTIME, TTDT_AUTOPOP, 30000);
+    }
+    const int info_icon_size = Dp(16);
+    const int info_icon_gap = Dp(4);
+    // 说明文案存入成员串，保证 Tooltip 注册/更新期间指针稳定。
+    auto make_info_icon = [&](std::wstring* text_storage, const std::wstring& text) -> HWND {
+        if (text_storage) *text_storage = text;
+        HWND icon = CreateWindowExW(
+            0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_OWNERDRAW | SS_NOTIFY,
+            0, 0, info_icon_size, info_icon_size, hwnd_, nullptr, instance_, nullptr);
+        if (!icon) return nullptr;
+        remember(icon);
+        info_icon_controls_.push_back(icon);
+        if (tooltip_hwnd_) {
+            TOOLINFOW ti{};
+            ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+            ti.hwnd = hwnd_;
+            ti.uId = reinterpret_cast<UINT_PTR>(icon);
+            ti.lpszText = text_storage ? text_storage->data() : nullptr;
+            ti.cbSize = sizeof(ti);
+            if (SendMessageW(tooltip_hwnd_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti))) {
+                tooltip_toolinfo_size_ = sizeof(ti);
+            } else {
+                // 应用未声明 comctl32 v6 清单时运行在 v5 控件：只接受 V1 大小，否则注册被拒。
+                ti.cbSize = TTTOOLINFOW_V1_SIZE;
+                if (SendMessageW(tooltip_hwnd_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti))) {
+                    tooltip_toolinfo_size_ = TTTOOLINFOW_V1_SIZE;
+                }
+            }
+        }
+        return icon;
+    };
+    // 右对齐标签列（文字右边缘 x=Dp(10)+label_w）：ⓘ 贴在标签文字左侧。
+    auto right_label_info_x = [&](const std::wstring& label) {
+        return Dp(10) + label_w - MeasureTextWidthPx(hwnd_, ui_font_, label) -
+               info_icon_gap - info_icon_size;
+    };
+    // 左对齐文本（小节标题/热词碟标题）：ⓘ 贴在文字右侧。
+    auto left_info_x = [&](int left, HFONT text_font, const std::wstring& text) {
+        return left + MeasureTextWidthPx(hwnd_, text_font, text) + Dp(6);
+    };
+
     // ===== 通用 =====
     section_title(StringId::kSettingsSectionGeneral);
     {
@@ -902,7 +1003,21 @@ void SettingsDialog::BuildControls() {
     // ===== 语音编辑（Doc/Plan/voice-edit-commands.md）=====
     // 功能默认开启、面向所有用户，区块始终可见（不受开发者模式门槛）；max_chars/
     // scope_seconds/verify_mode 属高级项，只由 config.toml 手改（见配置模板）。
-    section_title(StringId::kVoiceEditSectionTitle);
+    {
+        // 小节标题 + ⓘ 悬浮说明（运行时作用域与不支持模式合并为一条提示）。
+        const std::wstring title_text = TrW(StringId::kVoiceEditSectionTitle, language);
+        HWND title = remember_title(CreateSectionTitle(hwnd_, title_text.c_str(), 0, 0,
+                                                       ctrl_x + ctrl_w - Dp(10), title_h,
+                                                       instance_));
+        const std::wstring tip = TrW(StringId::kVoiceEditHintRuntime, language) + L"\n\n" +
+                                 TrW(StringId::kVoiceEditHintMode, language);
+        voice_edit_info_ = make_info_icon(&voice_edit_info_text_, tip);
+        add(title_h + Dp(4), {
+            {title, Dp(10), 0, ctrl_x + ctrl_w - Dp(10), title_h},
+            {voice_edit_info_, left_info_x(Dp(10), title_font_, title_text), Dp(2),
+             info_icon_size, info_icon_size},
+        });
+    }
     {
         HWND ve_label = remember_label(CreateLabel(hwnd_, L"", 0, 0, label_w, Dp(20), instance_));
         voice_edit_enable_check_ = remember(CreateButton(
@@ -928,18 +1043,6 @@ void SettingsDialog::BuildControls() {
             {vd_label, Dp(10), Dp(3), label_w, Dp(20)},
             {voice_edit_default_chars_combo_, ctrl_x, 0, Dp(80), Dp(160)},
         });
-    }
-    {
-        HWND hint1 = remember_label(CreateLeftLabel(
-            hwnd_, TrW(StringId::kVoiceEditHintRuntime, language).c_str(),
-            0, 0, ctrl_x + ctrl_w - Dp(10), Dp(16), instance_));
-        add(Dp(20), {{hint1, Dp(10), 0, ctrl_x + ctrl_w - Dp(10), Dp(16)}});
-    }
-    {
-        HWND hint2 = remember_label(CreateLeftLabel(
-            hwnd_, TrW(StringId::kVoiceEditHintMode, language).c_str(),
-            0, 0, ctrl_x + ctrl_w - Dp(10), Dp(16), instance_));
-        add(Dp(20), {{hint2, Dp(10), 0, ctrl_x + ctrl_w - Dp(10), Dp(16)}});
     }
     separator();
 
@@ -1007,7 +1110,8 @@ void SettingsDialog::BuildControls() {
         }, [this]() { return developer_mode_ && !ProviderComboLocalSelected(); });
     }
     {
-        // 资源 ID 行：普通模式或选中本地识别时隐藏，开发者模式 + 云端项才显示。
+        // 资源 ID 行：仅火山引擎使用（对齐 macOS settings dialog：开发者模式 + 火山引擎
+        // 且非本地识别时显示；选腾讯云时由下方「腾讯引擎模型」替代）。
         resource_label_ = remember_label(CreateLabel(hwnd_, label_text(StringId::kSettingsResourceId).c_str(),
                                                      0, 0, label_w, Dp(20), instance_));
         resource_combo_ = remember(CreateCombo(hwnd_, 0, 0, ctrl_w, Dp(200),
@@ -1019,7 +1123,51 @@ void SettingsDialog::BuildControls() {
         add(row_h + Dp(10), {
             {resource_label_, Dp(10), Dp(3), label_w, Dp(20)},
             {resource_combo_, ctrl_x, 0, ctrl_w, Dp(200)},
-        }, [this]() { return developer_mode_ && !ProviderComboLocalSelected(); });
+        }, [this]() {
+            return developer_mode_ && !ProviderComboLocalSelected() &&
+                   SelectedCloudProvider() == AsrProvider::kVolcengine;
+        });
+    }
+    {
+        // 腾讯引擎模型行：选腾讯云时显示（对所有用户可见，不限开发者模式——默认
+        // Hy-ASR 被拒时普通用户要能改回通用引擎，对齐 macOS 设置页）；本地虚项隐藏。
+        // 引擎说明改由标签旁 ⓘ 悬停显示，不再占用页面行。
+        const std::wstring te_label_text = label_text(StringId::kSettingsTencentEngine);
+        HWND te_label = remember_label(CreateLabel(hwnd_, te_label_text.c_str(),
+                                                   0, 0, label_w, Dp(20), instance_));
+        tencent_engine_combo_ = remember(CreateCombo(hwnd_, 0, 0, ctrl_w, Dp(200),
+                                                     kIdTencentEngineCombo, instance_));
+        tencent_engine_info_ = make_info_icon(
+            &tencent_engine_info_text_,
+            TrW(StringId::kSettingsTencentEngineHint, language));
+        add(row_h + Dp(10), {
+            {te_label, Dp(10), Dp(3), label_w, Dp(20)},
+            {tencent_engine_info_, right_label_info_x(te_label_text), Dp(5),
+             info_icon_size, info_icon_size},
+            {tencent_engine_combo_, ctrl_x, 0, ctrl_w, Dp(200)},
+        }, [this]() {
+            return !ProviderComboLocalSelected() &&
+                   SelectedCloudProvider() == AsrProvider::kTencent;
+        });
+    }
+    {
+        // 识别模型族（[local_asr].model）：SenseVoice（多语种自动）或 Cohere
+        // Transcribe 2.0 Nano（多语种自动）；选中「本地语音识别」时显示。
+        HWND model_label = remember_label(CreateLabel(
+            hwnd_, label_text(StringId::kSettingsLocalMicModel).c_str(),
+            0, 0, label_w, Dp(20), instance_));
+        local_model_combo_ = remember(CreateCombo(hwnd_, 0, 0, ctrl_w, Dp(200),
+                                                  kIdLocalModelCombo, instance_));
+        SendMessageW(local_model_combo_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(
+                         TrW(StringId::kSettingsLocalModelSenseVoice, language).c_str()));
+        SendMessageW(local_model_combo_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(
+                         TrW(StringId::kSettingsLocalModelCohere, language).c_str()));
+        add(row_h + Dp(10), {
+            {model_label, Dp(10), Dp(3), label_w, Dp(20)},
+            {local_model_combo_, ctrl_x, 0, ctrl_w, Dp(200)},
+        }, [this]() { return ProviderComboLocalSelected(); });
     }
     {
         // 本地语音识别模型目录（原「本机麦克风」区并入）：仅提供方选中本地时显示，
@@ -1095,7 +1243,7 @@ void SettingsDialog::BuildControls() {
         }, [this]() { return ProviderComboLocalSelected() && IsLocalRefineChecked(); });
     }
     {
-        // 热词块：分类行 + label + 多行 edit + 提示行，作为一个整体推进。
+        // 热词块：分类行 + label + 多行 edit + 智能管理行，作为一个整体推进。
         // 分类行：下拉选择当前分区（仅内存切换，随"保存"落盘），新增/删除分类按钮。
         HWND cat_label = remember_label(CreateLabel(hwnd_, label_text(StringId::kSettingsHotwordCategory).c_str(),
                                                     0, 0, label_w, Dp(20), instance_));
@@ -1109,7 +1257,8 @@ void SettingsDialog::BuildControls() {
         hotword_category_delete_button_ = remember(CreateButton(hwnd_,
             TrW(StringId::kSettingsHotwordCategoryDeleteButton, language).c_str(),
             0, 0, cat_btn_w, Dp(24), kIdHotwordCategoryDelete, instance_));
-        HWND hot_label = remember_label(CreateLabel(hwnd_, label_text(StringId::kSettingsHotwords).c_str(),
+        const std::wstring hot_label_text = label_text(StringId::kSettingsHotwords);
+        HWND hot_label = remember_label(CreateLabel(hwnd_, hot_label_text.c_str(),
                                                     0, 0, label_w, Dp(20), instance_));
         hotwords_edit_ = remember(CreateMultilineEdit(hwnd_, 0, 0, ctrl_w, Dp(74),
                                                       kIdHotwordsEdit, instance_));
@@ -1122,19 +1271,21 @@ void SettingsDialog::BuildControls() {
         hotword_activity_button_ = remember(CreateButton(hwnd_,
             TrW(StringId::kSettingsHotwordActivityButton, language).c_str(),
             0, 0, activity_btn_w, Dp(24), kIdHotwordActivity, instance_));
-        HWND hot_hint = remember_label(CreateLeftLabel(hwnd_, TrW(StringId::kSettingsHotwordsHint, language).c_str(),
-                                                       0, 0, ctrl_w, Dp(16), instance_));
+        hotwords_info_ = make_info_icon(&hotwords_info_text_,
+                                        TrW(StringId::kSettingsHotwordsHint, language));
         const int cat_combo_w = ctrl_w - 2 * (cat_btn_w + Dp(8));
-        add(Dp(80) + Dp(26) + Dp(64) + Dp(34), {
+        // 原底部说明行（20 Dp）改悬浮提示后推进同步收回 20 Dp。
+        add(Dp(184), {
             {cat_label, Dp(10), Dp(3), label_w, Dp(20)},
             {hotword_category_combo_, ctrl_x, 0, cat_combo_w, Dp(200)},
             {hotword_category_add_button_, ctrl_x + cat_combo_w + Dp(8), 0, cat_btn_w, Dp(24)},
             {hotword_category_delete_button_, ctrl_x + cat_combo_w + cat_btn_w + Dp(16), 0, cat_btn_w, Dp(24)},
             {hot_label, Dp(10), Dp(34), label_w, Dp(20)},
+            {hotwords_info_, right_label_info_x(hot_label_text), Dp(36),
+             info_icon_size, info_icon_size},
             {hotwords_edit_, ctrl_x, Dp(34), ctrl_w, Dp(74)},
             {smart_hotword_check_, ctrl_x, Dp(114), ctrl_w - activity_btn_w - Dp(8), Dp(22)},
             {hotword_activity_button_, ctrl_x + ctrl_w - activity_btn_w, Dp(113), activity_btn_w, Dp(24)},
-            {hot_hint, ctrl_x, Dp(144), ctrl_w, Dp(16)},
         });
     }
     {
@@ -1162,24 +1313,26 @@ void SettingsDialog::BuildControls() {
     }
     {
         // 热词碟块（Doc/Plan/hotword-tray-and-domain-context.md）：标题 + 刷新按钮 +
-        // 只读 chips 面板 + 提示行（n/容量）。仅 hotword_tray_enabled 开启时显示，
-        // 隐藏不占位（同候选块模式）。面板只读，初版无点击交互（方案 §8 决议 2）。
+        // 只读 chips 面板；原提示行（n/容量）改为标题旁 ⓘ 悬停显示。仅
+        // hotword_tray_enabled 开启时显示，隐藏不占位（同候选块模式）。
         const int tray_btn_w = Dp(78);
-        tray_label_ = remember_label(CreateLeftLabel(hwnd_,
-            TrW(StringId::kSettingsHotwordTrayTitle, language).c_str(),
-            0, 0, ctrl_w - tray_btn_w - Dp(8), Dp(16), instance_));
+        const std::wstring tray_title_text = TrW(StringId::kSettingsHotwordTrayTitle, language);
+        tray_label_ = remember_label(CreateLeftLabel(hwnd_, tray_title_text.c_str(),
+                                                     0, 0, ctrl_w - tray_btn_w - Dp(8), Dp(16), instance_));
         tray_refresh_button_ = remember(CreateButton(hwnd_,
             TrW(StringId::kSettingsHotwordTrayRefresh, language).c_str(),
             0, 0, tray_btn_w, Dp(24), kIdHotwordTrayRefresh, instance_));
         tray_edit_ = remember(CreateMultilineEdit(hwnd_, 0, 0, ctrl_w, Dp(40),
                                                   kIdHotwordTrayEdit, instance_));
         SendMessageW(tray_edit_, EM_SETREADONLY, TRUE, 0);
-        tray_hint_ = remember_label(CreateLeftLabel(hwnd_, L"", 0, 0, ctrl_w, Dp(16), instance_));
-        add(Dp(88), {
+        tray_info_ = make_info_icon(&tray_info_text_, L"");
+        // 原提示行（20 Dp）改悬浮提示后推进同步收回 20 Dp。
+        add(Dp(68), {
             {tray_label_, ctrl_x, Dp(4), ctrl_w - tray_btn_w - Dp(8), Dp(16)},
+            {tray_info_, left_info_x(ctrl_x, ui_font_, tray_title_text), Dp(4),
+             info_icon_size, info_icon_size},
             {tray_refresh_button_, ctrl_x + ctrl_w - tray_btn_w, 0, tray_btn_w, Dp(24)},
             {tray_edit_, ctrl_x, Dp(24), ctrl_w, Dp(40)},
-            {tray_hint_, ctrl_x, Dp(68), ctrl_w, Dp(16)},
         }, [this]() { return config_.hotword_tray_enabled; });
     }
     separator();
@@ -1572,6 +1725,57 @@ bool SettingsDialog::ProviderComboLocalSelected() const {
     return ProviderComboIsLocal(idx, provider_combo_has_cloud_);
 }
 
+AsrProvider SettingsDialog::SelectedCloudProvider() const {
+    if (provider_combo_ == nullptr) return config_.asr_provider;
+    const int idx = static_cast<int>(SendMessageW(provider_combo_, CB_GETCURSEL, 0, 0));
+    if (ProviderComboIsLocal(idx, provider_combo_has_cloud_)) return config_.asr_provider;
+    return ProviderComboCloudAt(idx, provider_combo_has_cloud_);
+}
+
+void SettingsDialog::RebuildTencentEngineCombo() {
+    if (tencent_engine_combo_ == nullptr) return;
+    const UiLanguage language = EffectiveUiLanguage(config_.ui_language);
+    SendMessageW(tencent_engine_combo_, CB_RESETCONTENT, 0, 0);
+    tencent_engine_ids_.clear();
+    const auto append = [&](const std::string& id, const std::wstring& label) {
+        tencent_engine_ids_.push_back(id);
+        SendMessageW(tencent_engine_combo_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(label.c_str()));
+    };
+    for (const std::string_view engine : SelectableTencentAsrEngines()) {
+        std::wstring label = Utf16(engine);
+        if (engine == kTencentHyAsrEngine) {
+            label = TrW(StringId::kSettingsTencentEngineHy, language);
+        } else if (engine == kTencentAsrFallbackEngine) {
+            label = TrW(StringId::kSettingsTencentEngine16kZh, language);
+        } else if (engine == "16k_zh_en") {
+            label = TrW(StringId::kSettingsTencentEngine16kZhEn, language);
+        }
+        append(std::string(engine), label);
+    }
+    // 配置了列表外的引擎名时原样保留为一项（对齐 macOS rebuildTencentEnginePopupItems）：
+    // 保存时不被悄悄改写成别的引擎；空值显示「（未设置）」。
+    const std::string& configured = config_.tencent_engine_model_type;
+    const auto existing = std::find(tencent_engine_ids_.begin(), tencent_engine_ids_.end(),
+                                    configured);
+    int selected = 0;
+    if (existing == tencent_engine_ids_.end()) {
+        append(configured, configured.empty()
+                               ? TrW(StringId::kSettingsTencentEngineUnset, language)
+                               : Utf16(configured));
+        selected = static_cast<int>(tencent_engine_ids_.size()) - 1;
+    } else {
+        selected = static_cast<int>(existing - tencent_engine_ids_.begin());
+    }
+    SendMessageW(tencent_engine_combo_, CB_SETCURSEL, selected, 0);
+}
+
+LocalAsrModel SettingsDialog::SelectedLocalModel() const {
+    if (local_model_combo_ == nullptr) return LocalAsrModel::kSenseVoice;
+    const int idx = static_cast<int>(SendMessageW(local_model_combo_, CB_GETCURSEL, 0, 0));
+    return idx == 1 ? LocalAsrModel::kCohereTranscribe : LocalAsrModel::kSenseVoice;
+}
+
 void SettingsDialog::ApplyApiKeyLayout() {
     if (!api_key_edit_ || !apply_trial_button_ || !provider_combo_) return;
     // 普通模式或选中本地识别时 API Key 行整体隐藏（developer_mode_/ProviderComboLocalSelected
@@ -1639,6 +1843,9 @@ void SettingsDialog::LoadConfigIntoControls() {
                                             reinterpret_cast<LPARAM>(resource_wide.c_str())));
     SendMessageW(resource_combo_, CB_SETCURSEL, idx >= 0 ? idx : 0, 0);
 
+    // 腾讯引擎模型下拉：重填候选并选中当前配置（默认 Hy-ASR）。
+    RebuildTencentEngineCombo();
+
     // 热词分区：确保分类数据已归一化（Load 已做，这里兜底对话框持有的旧副本），
     // 初始化下拉与编辑框为活跃分类视图。
     NormalizeHotwordCategories(config_);
@@ -1682,6 +1889,14 @@ void SettingsDialog::LoadConfigIntoControls() {
 
     // 本地语音识别：模型目录为空显示默认值提示（留空 = exe 目录下 models/）。
     SetWindowTextW(local_mic_models_dir_edit_, Utf16(config_.local_asr.models_dir).c_str());
+    // 识别模型族（[local_asr].model）：下拉选中当前配置。模型非法/未知回退
+    // SenseVoice（索引 0）。两模型均自动识别语言，无 language 键。
+    SendMessageW(local_model_combo_, CB_SETCURSEL,
+                 LocalAsrModelFromConfig(config_.local_asr.model) ==
+                         LocalAsrModel::kCohereTranscribe
+                     ? 1
+                     : 0,
+                 0);
     UpdateLocalMicModelsStatus();
     // 本地文本精修：勾选态 + 模型在位状态回显 + 当前生效提示词（空配置填
     // 内置 few-shot 默认，让用户看得见、改得动）。
@@ -1749,6 +1964,13 @@ void SettingsDialog::SaveSettings() {
     config_.local_asr.enabled = local_selected;
     // 按住说话热键不再由设置页编辑（移托管盘菜单「热键 → 按住说话热键」），保留原值。
     config_.local_asr.models_dir = Utf8(GetWindowText(local_mic_models_dir_edit_));
+    // 识别模型族：下拉选中项写回配置（模型 0=SenseVoice / 1=Cohere）。
+    {
+        int model_idx = static_cast<int>(SendMessageW(local_model_combo_, CB_GETCURSEL, 0, 0));
+        config_.local_asr.model =
+            LocalAsrModelConfigName(model_idx == 1 ? LocalAsrModel::kCohereTranscribe
+                                                   : LocalAsrModel::kSenseVoice);
+    }
     config_.local_asr.refine_enabled =
         SendMessageW(local_refine_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
     config_.local_asr.refine_cross_turn =
@@ -1807,6 +2029,22 @@ void SettingsDialog::SaveSettings() {
         SendMessageW(resource_combo_, CB_GETLBTEXT, res_idx,
                      reinterpret_cast<LPARAM>(resource_buf));
         config_.resource_id = Utf8(resource_buf);
+    }
+
+    // 腾讯引擎模型：下拉选中项按索引映射回引擎 ID 写回配置（显示文案随语言变化）。
+    if (tencent_engine_combo_ != nullptr && !tencent_engine_ids_.empty()) {
+        const int engine_idx = static_cast<int>(
+            SendMessageW(tencent_engine_combo_, CB_GETCURSEL, 0, 0));
+        if (engine_idx >= 0 &&
+            engine_idx < static_cast<int>(tencent_engine_ids_.size())) {
+            const std::string& engine = tencent_engine_ids_[engine_idx];
+            if (engine != config_.tencent_engine_model_type &&
+                engine == kTencentHyAsrEngine) {
+                // 重新选了 Hy-ASR：清掉它被拒后的冷却期，下一次识别立刻重试（对齐 macOS）。
+                ClearTencentHyAsrSuppression();
+            }
+            config_.tencent_engine_model_type = engine;
+        }
     }
 
     config_.launch_at_login = SendMessageW(launch_at_login_check_, BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -2201,7 +2439,9 @@ void SettingsDialog::UpdateLocalMicModelsStatus() {
         return std::filesystem::path(exe_path).parent_path().string();
     }();
     const std::string resolved = ResolveLocalMicModelsDir(configured, exe_dir);
-    const bool ready = !ValidateSenseVoiceModelsDir(resolved).has_value();
+    // 校验口径随所选模型族（SenseVoice 需 model.int8.onnx+tokens.txt；Cohere 需
+    // encoder/decoder.onnx（各带 .data）+ tokens.txt）。
+    const bool ready = !ValidateLocalAsrModelsDir(resolved, SelectedLocalModel()).has_value();
     SetWindowTextW(local_mic_models_status_label_,
                    TrW(ready ? StringId::kSettingsLocalMicModelsOk
                              : StringId::kSettingsLocalMicModelsMissing,
@@ -2218,13 +2458,14 @@ void SettingsDialog::OpenModelDownloadDialog() {
         model_download_dialog_->Show();
         return;
     }
+    const LocalAsrModel model = SelectedLocalModel();
     model_download_dialog_ = std::make_unique<ModelDownloadDialog>(
-        instance_, hwnd_, EffectiveUiLanguage(config_.ui_language));
+        instance_, hwnd_, EffectiveUiLanguage(config_.ui_language), model);
     // ASR 成功即回填缓存目录到编辑框（用户仍可改，点保存才落盘）并刷新回显。
-    model_download_dialog_->on_complete = [this](const ModelDownloadSummary& summary) {
+    model_download_dialog_->on_complete = [this, model](const ModelDownloadSummary& summary) {
         if (summary.asr_ok && local_mic_models_dir_edit_) {
             SetWindowTextW(local_mic_models_dir_edit_,
-                           Utf16(LocalModelCacheModelsDir().string()).c_str());
+                           Utf16(LocalModelCacheModelsDir(model).string()).c_str());
             UpdateLocalMicModelsStatus();
         }
     };
@@ -2299,8 +2540,8 @@ void SettingsDialog::UpdateLocalRefineStatus() {
 
 void SettingsDialog::OpenSpectrogramViewer() {
     const UiLanguage language = EffectiveUiLanguage(config_.ui_language);
-    // 脚本路径解析：1) exe 同目录（预留 MSI 打包）；2) 从 exe 目录向上逐级找
-    // scripts/e2e_test/spectrogram_server.py（开发构建 build-x64 向上 3 级即仓库根）。
+    // 脚本路径解析：1) exe 同目录（MSI 已随包分发，装包后命中此支）；2) 从 exe 目录
+    // 向上逐级找 scripts/e2e_test/spectrogram_server.py（开发构建 build-x64 向上 3 级即仓库根）。
     std::wstring exe_path(MAX_PATH, L'\0');
     DWORD length = GetModuleFileNameW(nullptr, exe_path.data(), static_cast<DWORD>(exe_path.size()));
     while (length == exe_path.size()) {
@@ -2459,13 +2700,48 @@ void SettingsDialog::RefreshHotwordTray() {
         }
         SetWindowTextW(tray_edit_, Utf16(text).c_str());
     }
-    // 提示行：已入碟数 / 碟容量（钳位后）。
+    // 说明文案改由热词碟标题旁 ⓘ 悬停提示展示（含已入碟数 / 碟容量）。
     std::string hint = Tr(StringId::kSettingsHotwordTrayHintPrefix, language);
     hint += std::to_string(entries.size());
     hint += Tr(StringId::kSettingsHotwordTrayHintInfix, language);
     hint += std::to_string(HotwordTraySizeClamp(config_.hotword_tray_size));
     hint += Tr(StringId::kSettingsHotwordTrayHintSuffix, language);
-    SetWindowTextW(tray_hint_, Utf16(hint).c_str());
+    tray_info_text_ = Utf16(hint);
+    UpdateInfoTipText(tray_info_, tray_info_text_);
+}
+
+void SettingsDialog::UpdateInfoTipText(HWND icon, const std::wstring& text) {
+    if (!tooltip_hwnd_ || !hwnd_ || !icon) return;
+    TOOLINFOW ti{};
+    ti.cbSize = tooltip_toolinfo_size_ != 0 ? tooltip_toolinfo_size_ : sizeof(ti);
+    ti.hwnd = hwnd_;
+    ti.uId = reinterpret_cast<UINT_PTR>(icon);
+    ti.lpszText = const_cast<wchar_t*>(text.c_str());
+    SendMessageW(tooltip_hwnd_, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
+}
+
+void SettingsDialog::DrawInfoIcon(const DRAWITEMSTRUCT& draw) const {
+    HDC dc = draw.hDC;
+    if (!dc) return;
+    RECT rc = draw.rcItem;
+    FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+    const COLORREF color = GetSysColor(COLOR_HOTLIGHT);
+    const int stroke = std::max(1, Dp(1));
+    const int inset = stroke / 2;
+    HPEN pen = CreatePen(PS_SOLID, stroke, color);
+    HGDIOBJ old_pen = SelectObject(dc, pen);
+    HGDIOBJ old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    Ellipse(dc, rc.left + inset, rc.top + inset, rc.right - inset, rc.bottom - inset);
+    SelectObject(dc, old_pen);
+    SelectObject(dc, old_brush);
+    DeleteObject(pen);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, color);
+    HFONT glyph_font = title_font_ ? title_font_ : ui_font_;
+    HGDIOBJ old_font = glyph_font ? SelectObject(dc, glyph_font) : nullptr;
+    const wchar_t glyph[] = L"i";
+    DrawTextW(dc, glyph, 1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (old_font) SelectObject(dc, old_font);
 }
 
 void SettingsDialog::SyncExternalHotwordConfig(const AppConfig& cfg) {

@@ -235,6 +235,16 @@ else
     echo "WARNING: Xiaomi remote photo was not found: $REMOTE_PNG"
 fi
 
+# 「启动音频调试」所用的频谱回放页：纯标准库单文件，随包拷入 Contents/Resources，
+# 使 /Applications 里的发布包也能定位到脚本（此前只在仓库树内能命中，装包后按钮必报
+# 找不到脚本）；开发构建仍可走 exe 同目录 / 仓库根回退。
+SPECTROGRAM_PY="$ROOT_DIR/scripts/e2e_test/spectrogram_server.py"
+if [ -f "$SPECTROGRAM_PY" ]; then
+    cp "$SPECTROGRAM_PY" "$APP_DIR/Contents/Resources/spectrogram_server.py"
+else
+    echo "WARNING: spectrogram_server.py was not found: $SPECTROGRAM_PY"
+fi
+
 FIRST_ARCH="${TARGET_ARCHS%% *}"
 # 优先取产物目录里 SwiftPM 已铺好的 Sparkle.framework（与链接所用一致），
 # 取不到再回退到 binary artifact 目录（旧工具链行为）。
@@ -247,6 +257,24 @@ if [ -n "$SPARKLE_FRAMEWORK" ]; then
     install_name_tool -add_rpath "@loader_path/../Frameworks" "$APP_DIR/Contents/MacOS/VoiceStickApp" 2>/dev/null || true
 else
     echo "WARNING: Sparkle.framework was not found in SwiftPM artifacts."
+fi
+
+# SwiftPM 资源 bundle（mlx-swift_Cmlx 含 default.metallib、swift-crypto_Crypto、
+# swift-transformers_Hub、VoiceStick_VoiceStickApp 等）：SwiftPM 只把它们铺在产物
+# 目录，不会自动进 .app。缺失时 MLX 在加载默认 metallib 处抛致命异常，本地识别
+# 一执行即闪退。统一拷入 Contents/Resources——与 mlx 的查找路径一致
+# （Bundle.main.resourceURL + "/<name>.bundle"，及二进制旁 ../Resources/<name>.bundle）。
+shopt -s nullglob
+SWIFTPM_BUNDLES=("${BIN_DIRS[0]}"/*.bundle)
+shopt -u nullglob
+if [ "${#SWIFTPM_BUNDLES[@]}" -gt 0 ]; then
+    echo "Copying SwiftPM resource bundles..."
+    for bundle in "${SWIFTPM_BUNDLES[@]}"; do
+        cp -R "$bundle" "$APP_DIR/Contents/Resources/"
+        echo "  - $(basename "$bundle")"
+    done
+else
+    echo "WARNING: 未找到 SwiftPM 资源 bundle（${BIN_DIRS[0]}/*.bundle）；MLX 本地识别将不可用。"
 fi
 
 # 签名身份优先级：Developer ID（发布）> 本地自签证书（开发）> ad-hoc。

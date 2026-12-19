@@ -11,6 +11,7 @@ func runModelSettingsTests() {
     testProviderPopupMapping()
     testManifestWellFormedAndBucketGuard()
     testManifestSyncWithPythonPack()
+    testLocalAsrModelPlatformGating()
     testDownloaderHelpers()
     testDownloaderDirectFileMultiSourceFallback()
     testDownloaderChecksumMismatchCleansPart()
@@ -79,13 +80,62 @@ private func testManifestWellFormedAndBucketGuard() {
 
     // 必选项与安装根。
     let kinds = ModelManifest.entries.map { $0.kind }
-    check(kinds.contains(.asr), "Manifest.hasAsrEntry")
+    check(kinds.contains { $0.isAsr }, "Manifest.hasAsrEntry")
     check(kinds.contains(.runtime), "Manifest.hasRuntimeEntry")
     // asr/runtime 必选、llm 档可选（下载向导勾选语义）。
-    check(ModelManifest.entries.filter { $0.kind == .asr || $0.kind == .runtime }
+    check(ModelManifest.entries.filter { $0.kind.isAsr || $0.kind == .runtime }
         .allSatisfy { $0.required }, "Manifest.requiredSet")
-    check(ModelManifest.entries.filter { $0.kind != .asr && $0.kind != .runtime }
+    check(ModelManifest.entries.filter { !$0.kind.isAsr && $0.kind != .runtime }
         .allSatisfy { !$0.required }, "Manifest.llmOptional")
+
+    // 全部 ASR 模型族都纳入分发（P3c 起三族齐全：SenseVoice / Cohere int4 / Cohere MLX），
+    // 且 entries(for:) 只留所选模型族（runtime/LLM 恒在）。
+    let distributedAsrModels = LocalAsrModel.allCases
+    let asrModels = ModelManifest.entries.compactMap { entry -> LocalAsrModel? in
+        if case .asr(let model) = entry.kind { return model }
+        return nil
+    }
+    check(Set(asrModels) == Set(distributedAsrModels), "Manifest.distributedAsrModelsPresent")
+    check(!distributedAsrModels.isEmpty, "Manifest.distributedAsrModelsNonEmpty")
+    for model in distributedAsrModels {
+        let filtered = ModelManifest.entries(for: model)
+        let filteredAsr = filtered.compactMap { entry -> LocalAsrModel? in
+            if case .asr(let m) = entry.kind { return m }
+            return nil
+        }
+        check(filteredAsr == [model], "Manifest.entriesFilteredFor \(model.rawValue)")
+        check(filtered.contains { $0.kind == .runtime }, "Manifest.filterKeepsRuntime")
+    }
+
+    // Cohere 2.0 Nano 条目五文件（encoder + external data + decoder + external data +
+    // tokens）落同一安装根。
+    if let cohere = ModelManifest.entries.first(where: {
+        if case .asr(.cohereTranscribe) = $0.kind { return true }; return false
+    }) {
+        let relPaths = Set(cohere.artifacts.flatMap { $0.files.map { $0.relPath } })
+        check(relPaths == ["encoder.onnx", "encoder.onnx.data",
+                           "decoder.onnx", "decoder.onnx.data", "tokens.txt"],
+              "Manifest.cohereFiles \(relPaths)")
+        check(cohere.installRoot == LocalAsrModel.cohereTranscribe.installDirName,
+              "Manifest.cohereInstallRoot")
+    } else {
+        check(false, "Manifest.cohereEntryExists")
+    }
+
+    // Cohere MLX 条目 HF 布局五件（config / 单文件 safetensors / tokenizer /
+    // tokenizer_config / processor_config）落同一安装根。
+    if let mlx = ModelManifest.entries.first(where: {
+        if case .asr(.cohereTranscribeMLX) = $0.kind { return true }; return false
+    }) {
+        let relPaths = Set(mlx.artifacts.flatMap { $0.files.map { $0.relPath } })
+        check(relPaths == ["config.json", "model.safetensors", "tokenizer.json",
+                           "tokenizer_config.json", "processor_config.json"],
+              "Manifest.cohereMlxFiles \(relPaths)")
+        check(mlx.installRoot == LocalAsrModel.cohereTranscribeMLX.installDirName,
+              "Manifest.cohereMlxInstallRoot")
+    } else {
+        check(false, "Manifest.cohereMlxEntryExists")
+    }
 
     // dylib 成员路径与引擎搜索序的安装位一致（lib/ 前缀）。
     let runtime = ModelManifest.entries.first { $0.kind == .runtime }
@@ -140,6 +190,90 @@ private func testManifestSyncWithPythonPack() {
     } else {
         check(false, "Manifest.pyPackHasTokensEntry")
     }
+
+    // Cohere Transcribe 2.0 Nano 五文件对拍（py COHERE_MODEL_FILES ↔ Swift 常量）。
+    let cohereDir = LocalAsrModel.cohereTranscribe.installDirName
+    let cohereExpect: [(String, Int64, String)] = [
+        ("encoder.onnx", ModelManifest.cohereEncoderBytes, ModelManifest.cohereEncoderSHA256),
+        ("encoder.onnx.data", ModelManifest.cohereEncoderDataBytes,
+         ModelManifest.cohereEncoderDataSHA256),
+        ("decoder.onnx", ModelManifest.cohereDecoderBytes, ModelManifest.cohereDecoderSHA256),
+        ("decoder.onnx.data", ModelManifest.cohereDecoderDataBytes,
+         ModelManifest.cohereDecoderDataSHA256),
+        ("tokens.txt", ModelManifest.cohereTokensBytes, ModelManifest.cohereTokensSHA256),
+    ]
+    for (name, bytes, sha) in cohereExpect {
+        if let entry = byRelPath["\(cohereDir)/\(name)"] {
+            checkEqual(bytes, entry.bytes, "Manifest.syncCohereBytes.\(name)")
+            checkEqual(sha, entry.sha, "Manifest.syncCohereSHA.\(name)")
+        } else {
+            check(false, "Manifest.pyPackHasCohereEntry.\(name)")
+        }
+    }
+
+    // Cohere Transcribe 2.0 Nano MLX 五文件对拍（py COHERE_MLX_MODEL_FILES ↔ Swift 常量）。
+    let mlxDir = LocalAsrModel.cohereTranscribeMLX.installDirName
+    let mlxExpect: [(String, Int64, String)] = [
+        ("config.json", ModelManifest.mlxConfigBytes, ModelManifest.mlxConfigSHA256),
+        ("model.safetensors", ModelManifest.mlxWeightsBytes, ModelManifest.mlxWeightsSHA256),
+        ("tokenizer.json", ModelManifest.mlxTokenizerBytes, ModelManifest.mlxTokenizerSHA256),
+        ("tokenizer_config.json", ModelManifest.mlxTokenizerConfigBytes,
+         ModelManifest.mlxTokenizerConfigSHA256),
+        ("processor_config.json", ModelManifest.mlxProcessorConfigBytes,
+         ModelManifest.mlxProcessorConfigSHA256),
+    ]
+    for (name, bytes, sha) in mlxExpect {
+        if let entry = byRelPath["\(mlxDir)/\(name)"] {
+            checkEqual(bytes, entry.bytes, "Manifest.syncCohereMlxBytes.\(name)")
+            checkEqual(sha, entry.sha, "Manifest.syncCohereMlxSHA.\(name)")
+        } else {
+            check(false, "Manifest.pyPackHasCohereMlxEntry.\(name)")
+        }
+    }
+}
+
+// MARK: - 本地模型族 / 平台门控（P3b）
+
+/// 校验 `LocalAsrModel` 枚举的平台门控与解析回退：
+/// - arm64 上 `availableCases` 含 MLX，Intel 上不含（MLX 需 Apple Silicon GPU）；
+/// - `fromConfig` 对未知 / 架构不可用值回退默认（Intel 写 mlx 安全回退）；
+/// - MLX 安装目录名；
+/// - `validateModelsDir` MLX 分支（config.json + 至少一个 *.safetensors）。
+private func testLocalAsrModelPlatformGating() {
+    // installDirName。
+    checkEqual(LocalAsrModel.cohereTranscribeMLX.installDirName,
+               "cohere-transcribe-2.0-nano-mlx", "Model.mlxInstallDirName")
+
+    // 架构可用集与解析：MLX 仅 arm64 可选。
+    #if arch(arm64)
+    check(LocalAsrModel.availableCases.contains(.cohereTranscribeMLX), "Model.available.mlxOnArm64")
+    checkEqual(LocalAsrModel.fromConfig("cohere-transcribe-mlx"),
+               .cohereTranscribeMLX, "Model.fromConfig.mlxOnArm64")
+    #else
+    check(!LocalAsrModel.availableCases.contains(.cohereTranscribeMLX), "Model.available.noMlxOnIntel")
+    checkEqual(LocalAsrModel.fromConfig("cohere-transcribe-mlx"),
+               .default, "Model.fromConfig.mlxFallsBackOnIntel")
+    #endif
+
+    // 未知 / 空值回退默认。
+    checkEqual(LocalAsrModel.fromConfig("bogus-model"), .default, "Model.fromConfig.unknown")
+    checkEqual(LocalAsrModel.fromConfig(nil), .default, "Model.fromConfig.nil")
+    checkEqual(LocalAsrModel.fromConfig("  "), .default, "Model.fromConfig.blank")
+    checkEqual(LocalAsrModel.fromConfig("sense-voice"), .senseVoice, "Model.fromConfig.senseVoice")
+
+    // validateModelsDir MLX 分支：缺 config.json / 缺 safetensors 报错，齐备放行。
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("ms-mlx-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribeMLX) != nil,
+          "Model.validate.mlxEmptyDirFails")
+    try? Data("{}".utf8).write(to: dir.appendingPathComponent("config.json"))
+    check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribeMLX) != nil,
+          "Model.validate.mlxNeedsSafetensors")
+    try? Data("weights".utf8).write(to: dir.appendingPathComponent("model.safetensors"))
+    check(LocalAsrClient.validateModelsDir(dir.path, model: .cohereTranscribeMLX) == nil,
+          "Model.validate.mlxReady")
 }
 
 // MARK: - 下载器纯函数

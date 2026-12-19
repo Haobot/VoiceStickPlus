@@ -60,6 +60,43 @@ targeted 执行链是「AX 写选区（kAXSelectedTextRange）→ **立即**读�
 - 修复（双端同构）：① 终验轮询窗 `[0.05, 0.1, 0.2]` → `[0.1, 0.2, 0.4, 0.8, 1.0]`（总窗 ≈2.7s）；② **窗末按内容分类**——文本仍是动作前原样＝动作未落地 → 记录保留只提示（后缀不变量仍成立：粘贴丢失时同命令重试直接生效，迟到落地时被 planner 字段校验拦下，均不污染字段）；文本变成第三种内容＝真不符 → 才失效记录；③ 中间轮次读到第三方文本不判死（粘贴中间态可能短暂为第三种文本），只在窗末分类。日志 `verify unconfirmed … still_old=0/1` 区分。
 - 教训：验证窗的长度要按**被验证动作自身的落地时延**定，而不是按读回通道的时延定；「平台返回成功 ≠ 对端可见」家族里，读回延迟与动作落地延迟是两个独立档位（后者更大）。
 
+## 追加（2026-11-04）：Windows 端同步缺失重演必败——v2.5.0 移植漏带本文修复，DebugAudio 回放定性「微信没显示」
+
+- 症状（Windows 用户实报）：Win 端记事本替换/删除正常，ZCode 输入框不行，微信输入框「更没有显示」。
+- 日志判据（Windows 旧二进制，< `950abd4`）：`voice targeted action=` 后**零日志** = 静默失败（Windows 移植时连本文的 result=ok 日志都未带，成功与 fieldMismatch 在日志上不可区分——本节教训在 Windows 重演）。
+- 根因：v2.5.0 的 Windows targeted 移植**带了 2026-10-31 终验轮询却漏了本文的读回轮询**——`focus_text_reader.cc` 的 `SelectAndReadBack` 在 UIA `Select()` 后立即 `GetSelection` 读回，Chromium UIA provider（ZCode=Electron）异步生效 → 必拿旧值 → fieldMismatch 零改动放弃。与 Mac 修复前完全同构（8 次 action 全部零日志：ZCode 3 败 + Notepad 5 成，用户报告与日志盲区完全吻合）。
+- 修复（Windows `950abd4`，双端同构）：`ITargetedFieldEditor` 写/读拆分（`SelectTailRange`/`SelectAbsoluteRange` 只写 + `ReadSelectedText` 只读），协调器按 `[30,60,120,200]`ms 轮询读回（只追加读操作）；补齐 `readback retry`/`readback mismatch`/`result=ok` 日志；TDD 两用例（stale_reads=2 收敛 / 耗尽零改动记录保留）先红后绿，CTest 2/2 绿。**移植教训：跨端移植功能要把源端该功能的全部后续修复 commit 链拉出来逐条对齐，不能只对齐「当时看到的代码形态」**——10-29 与 10-31 是两笔独立修复，只带后者的移植必然复现前者。
+- 微信（Weixin.exe 4.x）场景定性：**31 轮 DebugAudio 全量回放**（`scripts/e2e_test/replay_tencent_asr.py`，凭据从本机 config.toml 注入）证明微信场景 3 轮全是正文「我要去北京吃烤鸭。」（app 侧 paste_complete + record len=27=9 字剥尾标点吻合），**命令轮从未在微信发生**——用户主观「没有显示」到底是粘贴未上屏还是记忆混叠，修复后凭新日志复测定性（`result=ok`=闭环 / `readback mismatch` 耗尽=微信 UIA 选区写不可用需二期键盘兜底 / 正文 app 记录了但用户没见到=粘贴链路独立缺陷，头号嫌疑 150ms 剪贴板恢复竞态）。**没有识别文本前别给「微信不行」归因**——本次若按「微信也必败」提前改粘贴链路，就是朝错误方向动代码。
+- Windows 遗留：撤销链路（undo）已迁移到写读分离接口但保持单次读回（行为不变），Chromium 上 undo 读回为已知遗留，待测试基建后同步轮询。
+
+## 追加（2026-11-04 第二轮）：读回轮询不足以覆盖「选区写零落地」——键盘选区兜底（`9f59d56`）
+
+- 复测判据（Windows `950abd4` 后 ZCode）：`readback retry got_len=0` → 轮询 5 次全空串。**got_len=0 = GetSelection 恒折叠光标 = UIA `Select()` 返回 S_OK 但选区零落地**——不是异步慢（410ms 窗内恒空），轮询救不了。对照组 Notepad 完美（`got_len=3` 重试命中 `result=ok`）。
+- 生态佐证：Chromium 原生 UIA 自 Chrome 138 默认开启，ITextRangeProvider 有已知缺陷（issue 568011891），Electron 滞后。**「平台写调用返回成功」在 Chromium UIA 上甚至可能是纯 no-op——比「异步生效」更深的失效档位**。
+- 修复（`9f59d56`，本文预留的「AX 写彻底不可用目标的最后手段」落地）：UIA 读回耗尽 → 键盘选区兜底——`PlanKeyboardSelection`（grapheme 表精确边界匹配，落在簇中间一律拒绝；末尾锚 `Ctrl+End + Left×(G-ge) + Shift+Left×(ge-gs)` / 首锚 `Ctrl+Home + Right×gs + Shift+Right×(ge-gs)` 双方案按事件数取短；>2048 事件不可行）→ 后台线程逐键（12ms/键）→ 回 UI 线程读回轮询验证 → 命中才执行动作；验证不过 Ctrl+End 恢复 + fieldMismatch（零改动、记录保留——安全模型不变）。原生目标 UIA 路径优先命中，零回归。
+- **锚序列方向教训（测试对拍钉出来的）**：末尾锚不存在「先扩后缩」——锚在右端时 Shift+Right 移动的是左端（选区只会左移或消失）；正确序列是「无 Shift 方向键移到目标右端 ge，再 Shift+Left 选中 [gs,ge)」（锚固定在 ge，Shift 朝锚反方向移动）。首锚同理（Right 到 gs 再 Shift+Right）。fake 编辑器推演 + 断言失败暴露，纯靠公式推导时两处独立写反。
+- 键盘兜底复测实锤（`9f59d56` 后）：`keyboard fallback start anchor=home plain=3` 算法正确执行，但 `verify failed got_len=0`——**选区读通道也死**（GetSelection 恒空），键盘选区无法验证。至此 ZCode 的选区读写两通道全灭，而全文读通道 ✓、退格注入 ✓ 始终正常——「失效面」是选区专属。第三层兜底（`27e6896`）：**整框重写**——真机探测 ZCode 输入框有 ValuePattern（readOnly=False），读全文 → BuildWholeFieldReplacement 全文定位替换（簇表精确边界匹配，落在簇中间/越界拒绝）→ SetValue 写回 → 全文终验。不依赖选区通道、不依赖语音注入记录（「对整个输入框内容进行编辑，判断不依赖语音输入内容变化」的用户语义）。兜底层级：选区写+读回轮询（原生零回归）→ 整框重写 → 键盘选区 → 兜底拒绝。日志判据：`whole-field rewrite applied full_len=` + `result=ok`=闭环；`whole-field rewrite unavailable` = 目标无 ValuePattern（微信能力未知，凭日志定性）。SetValue 落地质量待真机验收（终验兜底防误伤）。
+
+## 追加（2026-11-04 第三轮）：SetValue 同为 S_OK 空转——整框替换改走 Ctrl+A 全选粘贴（`e40537f`）
+
+- 复测判据：`whole-field rewrite applied full_len=27` → `verify unconfirmed expected_len=27 actual_len=27 still_old=1`——**SetValue 返回成功但字段一字未变**（still_old=1=动作前原样）。至此 ZCode 上 UIA 写 API 全线实证 S_OK 空转（Select、SetValue），选区读（GetSelection）恒空；键盘兜底因无法验证被安全模型正确拦截。**UIA 读写通道全灭，SendInput 键盘是唯一活着的写通道**（退格删除一直在该目标上成功）。对照组 Notepad 同轮 `result=ok`。
+- 修复：整框替换改走 `Ctrl+A 全选 + Ctrl+V 粘贴`（`ReplaceAllWithPaste`，复用 ClipboardVault 快照基建）——**Ctrl+A 语义固定=全选，无光标算术无错位；失败模式全部无损**（焦点错/粘贴被忽略 → 字段原样 → still_old 提示）。砍掉 SetValue 层（实证死路）与键盘选区层（依赖的选区读验证在同目标上已死）。终验轮询窗 ≈2.7s 覆盖粘贴异步落地。
+- 日志判据：`voice targeted whole-field paste applied full_len=` → `result=ok`=闭环；`verify unconfirmed still_old=1` = Ctrl+A/Ctrl+V 也未落地（下一层查焦点 HWND 分发）。
+- 教训累积：**Chromium 原生 UIA 的「写」面（Select/SetValue）在部分 Electron 应用上整体空转且返回成功——平台写 API 的返回值在 Chromium 上完全没有可信度**，验证必须走「动作后读回」。终态方案反而最朴素：全文读（活）+ 键盘全选粘贴（活）+ 全文终验（活）。
+
+## 追加（2026-11-04 第四轮）：微信「无法输入」真根因 = UIPI（进程完整性），非注入机制
+
+- 用户报微信无法输入；app 日志却显示 record/paste_complete 正常——**app 侧假成功**。实测完整性：微信 4.x 全部 5 个 Weixin.exe 进程 = **S-1-16-12288（High）**，VoiceStick = S-1-16-8192（Medium）→ 中→高 SendInput 被 UIPI **静默丢弃**（11:45 app 自身日志 `foreground elevated Weixin.exe (UIPI)` 自证，那是遥控器网关会话的检查；主设备听写链路此前无此检查）。用户记忆「微信权限高需管理员运行」正确。
+- 探测法：PowerShell P/Invoke GetTokenInformation(TokenIntegrityLevel) 枚举全部进程；**注意 TokenElevation（是否管理员）≠ IntegrityLevel（MIC 级别）**——微信是「高完整性非提升令牌」，只查 Elevation 会误判「微信没提权」。
+- 修复（`71ba9ca`）：听写 chokepoint（CompletePendingPaste）加 UIPI 前置检查——前台高完整性 → toast「目标窗口权限较高，请以管理员身份运行 VoiceStick」+ 放弃注入 + **不写编辑记录**（防假成功污染 targeted）。`result=ok` 类终验有读回的链路（targeted/undo）不受假成功污染，无需加检查。
+- 运行姿势：**以管理员身份运行 VoiceStick**（High ≥ High → UIPI 放行）。间歇性成功的假象（同日 11:52 result=ok vs 12:11 失败）疑与微信多进程/多窗口的会话状态有关，提权后不再依赖此运气。
+
+## 追加（2026-11-04 第五轮）：微信 caret 间歇失败——「无法校验光标」门槛放宽
+
+- 提权后用户复测：听写 ✓，targeted 仍被拒——toast「当前应用无法校验光标」。形态 = **微信输入框 GetSelection 间歇失败**（选区状态未初始化时读不到绝对光标 → caret_abs 哨兵）→ 被 field_scope 主路径的 caret_abs 前置门槛 reject（verifyUnavailable）。与 ZCode「恒死」不同，微信是间歇形态（11:52 成功过一轮 = 恰好选区已初始化）。
+- 修复：caret_abs 缺失不再拒绝——整框替换本就不依赖光标：① 主路径门槛去掉 caret 条件，recent 域**显式跳过**（锚定依赖光标，哨兵传入会误判「光标在末尾」意外命中）→ 直接整框域；② clarify 应答路径同族 caret 校验去掉（防文本篡改由匹配数比对判定）。光标恢复（Finalize）已有哨兵 fallback（恢复到字段末尾），无需改。
+- TDD：fake reader `caret_missing` 开关（caret_abs/tail 双哨兵）+ 用例先红后绿。CTest 2/2。
+
 ## 互链
 
 - 同功能准确率分层排查：`targeted-edit-accuracy-layered-triage-2026-10-28.md`

@@ -1,0 +1,28 @@
+{
+  "note": "P1 A/B：sherpa-onnx SenseVoice int8，provider=cpu vs coreml，同语料 31 条 × 3 轮（方案 §9.2）。两次独立运行，结论一致（抖动在噪声级）。",
+  "harness": {
+    "corpus": "scripts/e2e_test/corpus（31 条，16kHz s16le mono PCM）",
+    "rounds": 3,
+    "cer": "scripts/e2e_test/asr_bench/metrics.py::cer",
+    "model": "scripts/local_model_eval/models/sense-voice-int8-2024-07-17/model.int8.onnx",
+    "params": "language=auto, use_itn=True, num_threads=6",
+    "host": "Apple Silicon (arm64), sherpa-onnx 2.0.1"
+  },
+  "runs": [
+    [
+      {"provider": "cpu", "load_ms": 414.8, "cer_mean": 0.0222, "cer_worst": 0.2174, "hot_p50_ms": 42.8, "hot_p95_ms": 144.3, "cold_ms": 31.8, "runs": 93},
+      {"provider": "coreml", "load_ms": 2537.7, "cer_mean": 0.0250, "cer_worst": 0.3043, "hot_p50_ms": 53.8, "hot_p95_ms": 168.9, "cold_ms": 138.3, "runs": 93}
+    ],
+    [
+      {"provider": "cpu", "load_ms": 497.2, "cer_mean": 0.0222, "cer_worst": 0.2174, "hot_p50_ms": 43.0, "hot_p95_ms": 146.4, "cold_ms": 31.8, "runs": 93},
+      {"provider": "coreml", "load_ms": 2311.5, "cer_mean": 0.0250, "cer_worst": 0.3043, "hot_p50_ms": 55.9, "hot_p95_ms": 174.5, "cold_ms": 63.9, "runs": 93}
+    ]
+  ],
+  "coreml_really_enabled": {
+    "method": "控制实验：同一 API 传非法 provider 串，观察 sherpa-onnx 回退提示",
+    "cuda": "Please compile with -DSHERPA_ONNX_ENABLE_GPU=ON ... Fallback to cpu!",
+    "xyz": "Unsupported string: xyz. Fallback to cpu",
+    "coreml": "无回退提示 -> provider 列表内含 CoreMLExecutionProvider 且被真实使用"
+  },
+  "verdict": "coreml 全面变差（CER 上升、热延迟与 p95 变慢、加载约 6x），保持 cpu，P1 关闭"
+}

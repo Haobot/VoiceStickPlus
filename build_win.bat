@@ -88,6 +88,48 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM ---------------------------------------------------------------------------
+REM Ensure cmake/ninja are reachable: vcvars64 只在 VS 装了「C++ CMake 工具」组件
+REM 时才提供 cmake/ninja；多 VS 共存的机器上搜索顺序选中的版本可能没装该组件
+REM （本机 Community 在前且无该组件，2026-12-17 实测）。逐个已知安装位置探测
+REM 后 prepend 到 PATH，避免直接报 "cmake 不是内部或外部命令"。
+REM ---------------------------------------------------------------------------
+set "CMAKE_BIN_DIR="
+set "NINJA_BIN_DIR="
+where cmake >nul 2>&1 || for %%P in (
+    "%VS_INSTALL_PATH%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    "C:\Program Files (x86)\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
+    "C:\Program Files\CMake\bin"
+    "C:\Program Files (x86)\CMake\bin"
+) do if not defined CMAKE_BIN_DIR if exist "%%~P\cmake.exe" set "CMAKE_BIN_DIR=%%~P"
+if not defined CMAKE_BIN_DIR for /d %%D in ("C:\Espressif\tools\cmake\*") do if exist "%%~D\bin\cmake.exe" set "CMAKE_BIN_DIR=%%~D\bin"
+if defined CMAKE_BIN_DIR set "PATH=%CMAKE_BIN_DIR%;%PATH%"
+
+where ninja >nul 2>&1 || for %%P in (
+    "%VS_INSTALL_PATH%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+    "C:\Program Files\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+    "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+    "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+    "C:\Program Files (x86)\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+) do if not defined NINJA_BIN_DIR if exist "%%~P\ninja.exe" set "NINJA_BIN_DIR=%%~P"
+if not defined NINJA_BIN_DIR for /d %%D in ("C:\Espressif\tools\ninja\*") do if exist "%%~D\ninja.exe" set "NINJA_BIN_DIR=%%~D"
+if defined NINJA_BIN_DIR set "PATH=%NINJA_BIN_DIR%;%PATH%"
+
+if not defined CMAKE_BIN_DIR (
+    echo ERROR: cmake not found in vcvars64 environment or any known install location
+    >> "%LOG_FILE%" echo ERROR: cmake not found after vcvars64
+    exit /b 1
+)
+if not defined NINJA_BIN_DIR (
+    echo ERROR: ninja not found in vcvars64 environment or any known install location
+    >> "%LOG_FILE%" echo ERROR: ninja not found after vcvars64
+    exit /b 1
+)
+>> "%LOG_FILE%" echo Using CMake from %CMAKE_BIN_DIR%, Ninja from %NINJA_BIN_DIR%
+
 echo.
 REM ---------------------------------------------------------------------------
 REM [3.5/4] Ensure the C++/WinRT projection headers (winrt/base.h + Windows.*.h)
@@ -102,16 +144,19 @@ REM ---------------------------------------------------------------------------
 echo [3.5/4] Ensuring C++/WinRT projection headers are available...
 >> "%LOG_FILE%" echo === C++/WinRT header generation ===
 set "GEN_WINRT_DIR=%SOURCE_DIR%\generated_winrt"
-set "PF_X86=%ProgramFiles(x86)%"
 if not exist "%GEN_WINRT_DIR%\winrt\base.h" (
     echo   - Generating C++/WinRT headers - winrt/base.h missing from SDK include...
-    set "CPPWINRT_EXE=!PF_X86!\Windows Kits\10\bin\10.0.26100.0\x64\cppwinrt.exe"
-    if not exist "!CPPWINRT_EXE!" (
-        echo ERROR: cppwinrt.exe not found at !CPPWINRT_EXE!
+    set "SDK_ROOT="
+    for %%D in ("%ProgramFiles(x86)%\Windows Kits\10" "%ProgramFiles%\Windows Kits\10" "D:\Windows Kits\10") do (
+        if not defined SDK_ROOT if exist "%%~D\bin\10.0.26100.0\x64\cppwinrt.exe" set "SDK_ROOT=%%~D"
+    )
+    if not defined SDK_ROOT (
+        echo ERROR: cppwinrt.exe not found under any Windows Kits 10.0.26100.0
         >> "%LOG_FILE%" echo ERROR: cppwinrt.exe not found
         exit /b 1
     )
-    "!CPPWINRT_EXE!" -in "!PF_X86!\Windows Kits\10\UnionMetadata\10.0.26100.0\Windows.winmd" -ref "!PF_X86!\Windows Kits\10\References\10.0.26100.0" -out "!GEN_WINRT_DIR!" >> "%SETUP_LOG%" 2>&1
+    echo   - Using Windows SDK from: !SDK_ROOT!
+    "!SDK_ROOT!\bin\10.0.26100.0\x64\cppwinrt.exe" -in "!SDK_ROOT!\UnionMetadata\10.0.26100.0\Windows.winmd" -ref "!SDK_ROOT!\References\10.0.26100.0" -out "!GEN_WINRT_DIR!" >> "%SETUP_LOG%" 2>&1
     if errorlevel 1 (
         echo ERROR: C++/WinRT header generation failed
         echo See build_setup.log for details
@@ -192,9 +237,19 @@ if errorlevel 1 (
     echo See build_compile.log for details
     exit /b 1
 )
+REM 兜底：VoiceStick.exe 被运行中进程锁定时，链接报 LNK1104 但 cmake --build
+REM 实测仍返回 0（2026-11-04 两次「改完却无效」的真凶）。构建日志在本次构建前
+REM 已清空，出现 ninja 的 FAILED 标记即判失败。
+findstr /C:"FAILED:" "%BUILD_LOG%" >nul 2>&1
+if not errorlevel 1 (
+    echo ERROR: Build failed ^(link step - see build_compile.log^)
+    echo.
+    echo See build_compile.log for details
+    exit /b 1
+)
 
 echo.
-echo Build SUCCEEDED! Output: %BUILD_DIR%\VoiceStick.exe
+echo Build SUCCEEDED - Output: %BUILD_DIR%\VoiceStick.exe
 >> "%LOG_FILE%" echo Build SUCCEEDED at %date% %time%
 >> "%LOG_FILE%" echo Setup log: %SETUP_LOG%
 >> "%LOG_FILE%" echo Configure log: %CONFIGURE_LOG%

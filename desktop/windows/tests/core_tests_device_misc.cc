@@ -193,7 +193,6 @@ void TestKeySpecMakeFromVk() {
     assert(single.modifiers.empty());
     assert(single.vk == VK_DOWN);
     assert(single.display_text == "Down");
-
     // 乱序修饰键输入归一化为 Ctrl/Alt/Shift/Win 序；重复项去重（按集合语义）。
     const auto combo = MakeKeySpecFromVk({VK_LWIN, VK_SHIFT, VK_CONTROL}, 'V');
     assert(combo.vk == 'V');
@@ -212,6 +211,48 @@ void TestKeySpecMakeFromVk() {
     const auto stray = MakeKeySpecFromVk({VK_CAPITAL, VK_MENU}, VK_F4);
     assert(stray.modifiers.size() == 1 && stray.modifiers[0] == VK_MENU);
     assert(stray.display_text == "Alt+F4");
+}
+
+void TestKeySpecExtendedKeyFlag() {
+    // F5 用户反馈：扩展键注入缺 KEYEVENTF_EXTENDEDKEY 会被解释为小键盘
+    // 数字（NumLock 开）/导航键（关）。静态集合口径（MAPVK_VK_TO_VSC_EX
+    // 实测对方向键不置高位，不可用，见 key_spec.cc 注释）。
+    // 扩展键：方向键 + 导航键 + 右修饰键 + 数字键盘除号 + 消费页键。
+    assert(IsExtendedKeyVk(VK_UP));
+    assert(IsExtendedKeyVk(VK_DOWN));
+    assert(IsExtendedKeyVk(VK_LEFT));
+    assert(IsExtendedKeyVk(VK_RIGHT));
+    assert(IsExtendedKeyVk(VK_HOME));
+    assert(IsExtendedKeyVk(VK_END));
+    assert(IsExtendedKeyVk(VK_PRIOR));
+    assert(IsExtendedKeyVk(VK_NEXT));
+    assert(IsExtendedKeyVk(VK_INSERT));
+    assert(IsExtendedKeyVk(VK_DELETE));
+    assert(IsExtendedKeyVk(VK_RMENU));
+    assert(IsExtendedKeyVk(VK_RCONTROL));
+    assert(IsExtendedKeyVk(VK_RWIN));
+    assert(IsExtendedKeyVk(VK_APPS));
+    assert(IsExtendedKeyVk(VK_DIVIDE));
+    assert(IsExtendedKeyVk(VK_SNAPSHOT));
+    assert(IsExtendedKeyVk(VK_VOLUME_UP));
+    assert(IsExtendedKeyVk(VK_VOLUME_DOWN));
+    assert(IsExtendedKeyVk(VK_VOLUME_MUTE));
+    assert(IsExtendedKeyVk(VK_MEDIA_PLAY_PAUSE));
+    assert(IsExtendedKeyVk(VK_BROWSER_BACK));
+    assert(IsExtendedKeyVk(VK_BROWSER_HOME));
+    // 非扩展键：主键区字符/回车/退格/空格/左修饰键/功能键。
+    assert(!IsExtendedKeyVk(VK_RETURN));
+    assert(!IsExtendedKeyVk(VK_BACK));
+    assert(!IsExtendedKeyVk(VK_SPACE));
+    assert(!IsExtendedKeyVk('A'));
+    assert(!IsExtendedKeyVk('8'));
+    assert(!IsExtendedKeyVk(VK_CONTROL));
+    assert(!IsExtendedKeyVk(VK_SHIFT));
+    assert(!IsExtendedKeyVk(VK_LWIN));
+    assert(!IsExtendedKeyVk(VK_TAB));
+    assert(!IsExtendedKeyVk(VK_ESCAPE));
+    assert(!IsExtendedKeyVk(VK_F5));
+    assert(!IsExtendedKeyVk(VK_NUMPAD8));
 }
 
 void TestAppConfigEncoderRoundTrip() {
@@ -1422,6 +1463,7 @@ void RunDeviceInputMiscBatchTests() {
     TestInputInjectorKeyComboFakeWiring();
     TestKeySpecParse();
     TestKeySpecMakeFromVk();
+    TestKeySpecExtendedKeyFlag();
     TestAppConfigEncoderRoundTrip();
     TestAppConfigEncoderSettingsRoundTrip();
     TestAppConfigEncoderSettingsInvalidFallback();

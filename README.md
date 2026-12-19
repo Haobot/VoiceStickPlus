@@ -39,7 +39,7 @@ The ASR path does not decode Opus back to PCM; ASR and the debug audio cache bot
 ## Project Layout
 
 - `firmware/`: ESP-IDF C firmware for M5Stack StickS3 / ESP32-S3.
-- `desktop/macos/`: SwiftPM/AppKit menu bar app, macOS 12+.
+- `desktop/macos/`: SwiftPM/AppKit menu bar app, macOS 14+.
 - `desktop/windows/`: C++20 / Win32 / C++/WinRT tray app, Windows 10 1903+.
 - `desktop/linux/`: Linux desktop placeholder.
 - `website/`: Vue 3 + Vite site with a Web Serial firmware flasher, bilingual landing page, and appcast pages.
@@ -106,7 +106,7 @@ idf.py -p /dev/cu.usbmodemXXXX flash monitor
 
 On Windows, `python scripts/idf_cli.py -cus -p COM17` wraps build + flash + monitor. Devices still on the old single-app partition table need one `erase-flash` before the OTA partition table takes effect. The partition table is two 3 MB OTA app slots plus a ~1984 KB `storage` partition.
 
-### macOS desktop (SwiftPM, macOS 12+)
+### macOS desktop (SwiftPM, macOS 14+)
 
 ```sh
 cd desktop/macos

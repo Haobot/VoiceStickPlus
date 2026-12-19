@@ -5,6 +5,8 @@
 // interaction/encoder/buttons/output 转换器因依赖 App 域类型（KeySpec 等）暂留 AppConfig。
 
 public struct ConfigFile: Decodable {
+    /// 配置文件的迁移版本（app 保存时写入；缺失 = 2026-12 之前的版本写出的文件）。
+    public var config_version: Int?
     public var asr_provider: String?
     public var voicestick_api_key: String?
     public var voicestick_cloud_url: String?
@@ -28,6 +30,7 @@ public struct ConfigFile: Decodable {
     public var translation_target: String?
     public var resource_id: String?
     public var asr_hotwords: String?
+    public var punctuation_hotwords_enabled: Bool?
     public var paired_device_ids: String?
     public var device_theme_colors: String?
     public var device_overlay_positions: String?
@@ -165,14 +168,18 @@ public struct VoiceEditConfigFile: Decodable {
     public var local_align_timeout_ms: Int?
 }
 
-/// [local_asr] 表：本地离线 ASR（SenseVoice）。字段与 Windows app_config.cc
-/// 的 [local_asr] 同名（Windows 另有 push_to_talk_key/refine_* 等本机麦克风
-/// 模式键，macOS 无该模式、忽略不解析）。
+/// [local_asr] 表：本地离线 ASR（SenseVoice / Cohere Transcribe）。字段与 Windows
+/// app_config.cc 的 [local_asr] 同名（Windows 另有 push_to_talk_key/refine_* 等本机
+/// 麦克风模式键，macOS 无该模式、忽略不解析）。
 public struct LocalAsrConfigFile: Decodable {
     public var enabled: Bool?
+    /// 模型族（"sense-voice" / "cohere-transcribe"）；缺省回退默认（SenseVoice）。
+    public var model: String?
     public var models_dir: String?
     public var refine_model: String?
     public var refine_num_threads: Int?
+    /// partial 推理节流周期（ms）；缺省回退默认（300）。
+    public var partial_interval_ms: Int?
 }
 
 /// [device.<id>.interaction] 表：键名与顶层一致。

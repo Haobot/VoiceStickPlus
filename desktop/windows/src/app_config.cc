@@ -6,6 +6,7 @@
 #include "cJSON.h"
 #include "key_spec.h"
 #include "log.h"
+#include "tencent_asr_engine.h"
 #include "toml.hpp"
 #include "xiaomi_buttons.h"
 
@@ -377,7 +378,7 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "tencent_secret_id") config.tencent_secret_id = value;
     if (key == "tencent_secret_key") config.tencent_secret_key = value;
     if (key == "tencent_appid") config.tencent_appid = value;
-    if (key == "tencent_engine_model_type") config.tencent_engine_model_type = value;
+    if (key == "tencent_engine_model_type") config.tencent_engine_model_type = NormalizeTencentAsrEngine(value);
     if (key == "tencent_hotword_id") config.tencent_hotword_id = value;
     if (key == "llm_base_url") config.llm_base_url = value;
     if (key == "llm_api_key") config.llm_api_key = value;
@@ -396,6 +397,9 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "ui_language") config.ui_language = UiLanguageFromName(value);
     if (key == "resource_id") config.resource_id = value;
     if (key == "asr_hotwords") config.asr_hotwords = ParseHotwordList(value);
+    if (key == "punctuation_hotwords_enabled") {
+        config.punctuation_hotwords_enabled = BoolValue(value, config.punctuation_hotwords_enabled);
+    }
     if (key == "hotword_categories") config.hotword_categories = ParseHotwordCategories(value);
     if (key == "active_hotword_category") config.active_hotword_category = value;
     if (key == "paired_device_ids") config.paired_device_ids = ParseDeviceIdList(value);
@@ -573,6 +577,34 @@ XiaomiSettings ParseXiaomiSettings(const toml::table& table, const XiaomiSetting
     return settings;
 }
 
+// 从配置文件原文里取 config_version（没有/非法 = 0，即 config_version 引入前的旧文件）。
+// 逐行扫而不依赖 TOML 解析：legacy 逐行回退路径看不到未知键，同样要用它判断旧默认值迁移。
+// 句柄是函数内局部变量，返回前即关闭——随后的迁移回写要原子替换该文件，不能有占用句柄（B9）。
+int ConfigVersionInFile(const std::filesystem::path& path) {
+    std::ifstream input(path);
+    std::string line;
+    bool first_line = true;
+    while (std::getline(input, line)) {
+        if (first_line) {
+            first_line = false;
+            // 记事本存出的 UTF-8 可能带 BOM（toml++ 解析时会跳过它，这里得跟上），而 app 写出的
+            // 文件里 config_version 恒在首行：不剥掉就会把用户明确写的 16k_zh 误判成旧默认值。
+            constexpr std::string_view kUtf8Bom = "\xEF\xBB\xBF";
+            if (line.starts_with(kUtf8Bom)) line.erase(0, kUtf8Bom.size());
+        }
+        const std::string trimmed = Trim(line);
+        if (!trimmed.starts_with("config_version")) continue;
+        const auto eq = trimmed.find('=');
+        if (eq == std::string::npos) return 0;
+        // 去掉行内注释（config_version = 1  # …），IntValue 要求整串是整数。
+        std::string value = trimmed.substr(eq + 1);
+        const auto comment = value.find('#');
+        if (comment != std::string::npos) value.resize(comment);
+        return IntValue(Trim(value), 0);
+    }
+    return 0;
+}
+
 // 修复早期设置/引导对话框在 ASR 提供商切换时的字段映射 bug：Tencent SecretId
 // 被误写入 volcengine_api_key。触发回迁的条件：
 // - 当前提供商为 Tencent
@@ -607,6 +639,9 @@ AppConfig AppConfig::Load() {
 
 AppConfig AppConfig::Load(const std::filesystem::path& path) {
     AppConfig config = Defaults();
+    // 旧配置迁移要用的版本号：从原文取（两条解析路径共用，见 ConfigVersionInFile），
+    // 在打开下面的读句柄之前取好。
+    const int file_config_version = ConfigVersionInFile(path);
     std::ifstream input(path);
     if (!input) {
         // 首启无配置文件：也要预置热词分区并初始化活跃分类。
@@ -631,7 +666,16 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
         if (auto value = TomlTrimmedString(table, "tencent_secret_id")) config.tencent_secret_id = *value;
         if (auto value = TomlTrimmedString(table, "tencent_secret_key")) config.tencent_secret_key = *value;
         if (auto value = TomlTrimmedString(table, "tencent_appid")) config.tencent_appid = *value;
-        if (auto value = TomlString(table, "tencent_engine_model_type")) config.tencent_engine_model_type = *value;
+        if (auto value = TomlString(table, "tencent_engine_model_type")) {
+            config.tencent_engine_model_type = NormalizeTencentAsrEngine(*value);
+        }
+        // 旧配置迁移：config_version 引入前落盘的 16k_zh 是旧默认值而非用户选择，换用新默认值
+        // 并回写（见 IsLegacyTencentAsrDefault）。
+        const bool needs_engine_default_migration_save = IsLegacyTencentAsrDefault(
+            config.tencent_engine_model_type, file_config_version);
+        if (needs_engine_default_migration_save) {
+            config.tencent_engine_model_type = std::string(kTencentHyAsrEngine);
+        }
         if (auto value = TomlTrimmedString(table, "tencent_hotword_id")) config.tencent_hotword_id = *value;
         if (auto value = TomlTrimmedString(table, "llm_base_url")) config.llm_base_url = *value;
         if (auto value = TomlTrimmedString(table, "llm_api_key")) config.llm_api_key = *value;
@@ -654,6 +698,9 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
         if (auto value = TomlString(table, "ui_language")) config.ui_language = UiLanguageFromName(*value);
         if (auto value = TomlString(table, "resource_id")) config.resource_id = *value;
         if (auto value = TomlString(table, "asr_hotwords")) config.asr_hotwords = ParseHotwordList(*value);
+        if (auto value = TomlBool(table, "punctuation_hotwords_enabled")) {
+            config.punctuation_hotwords_enabled = *value;
+        }
         if (auto value = TomlString(table, "hotword_categories")) {
             config.hotword_categories = ParseHotwordCategories(*value);
         }
@@ -736,6 +783,9 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
             if (auto value = TomlString(*local_asr, "models_dir")) {
                 config.local_asr.models_dir = *value;
             }
+            if (auto value = TomlString(*local_asr, "model")) {
+                config.local_asr.model = Trim(*value);
+            }
             if (auto value = TomlString(*local_asr, "push_to_talk_key")) {
                 config.local_asr.push_to_talk_key = Trim(*value);
             }
@@ -755,6 +805,11 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
             }
             if (auto value = TomlBool(*local_asr, "refine_cross_turn")) {
                 config.local_asr.refine_cross_turn = *value;
+            }
+            if (auto value = TomlInt(*local_asr, "partial_interval_ms")) {
+                if (*value >= 50 && *value <= 2000) {
+                    config.local_asr.partial_interval_ms = *value;
+                }
             }
         }
         // [license]：离线授权（串码激活 + 试用锚点 + 防回拨 last_seen）。
@@ -799,10 +854,26 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
             if (auto value = TomlInt(*voice_edit, "unverified_seconds")) {
                 config.voice_edit.unverified_seconds = std::clamp(
                     *value, kVoiceEditUnverifiedSecondsMin, kVoiceEditUnverifiedSecondsMax);
+                // 2026-12-10 策略迁移：历史默认 8 秒盲删窗随「删除不要时限/读不到
+                // 字段一律拒绝」关闭。旧配置文件里显式写着 8（Save 会全量落盘，
+                // 分不清「用户主动设的 8」与「旧默认」）统一按未配置处理迁到 0；
+                // 想恢复盲删请改用 1..7 或 9..30。
+                if (config.voice_edit.unverified_seconds == 8) {
+                    config.voice_edit.unverified_seconds = 0;
+                }
             }
             if (auto value = TomlBool(*voice_edit, "field_scope")) {
                 config.voice_edit.field_scope = *value;
             }
+            if (auto value = TomlString(*voice_edit, "domain_mode")) {
+                config.voice_edit.domain_mode = VoiceEditDomainModeFromName(
+                    Trim(*value), config.voice_edit.domain_mode);
+            }
+        }
+        // whole_field 依赖整框域（批次 2）：强制启用 field_scope，避免「整框配置
+        // 却走旧批次 1 路径」的冲突。
+        if (config.voice_edit.domain_mode == VoiceEditDomainMode::kWholeField) {
+            config.voice_edit.field_scope = true;
         }
         // 顶层 [hotword_corrections]：热词纠错映射（错误文本 -> 正确文本）。
         if (const auto* corrections = table["hotword_corrections"].as_table()) {
@@ -914,9 +985,8 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
         // 热词分区对齐：预置/迁移/活跃分类回退/投影同步（先于迁移保存，
         // 使旧 asr_hotwords 迁入默认分类的结果随迁移 Save 一并落盘）。
         NormalizeHotwordCategories(config);
-        if (MaybeRecoverTencentSecretId(config)) {
-            config.Save(path);
-        } else if (needs_wechat_trigger_migration_save) {
+        if (MaybeRecoverTencentSecretId(config) || needs_wechat_trigger_migration_save ||
+            needs_engine_default_migration_save) {
             config.Save(path);
         }
         return config;
@@ -927,6 +997,11 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
         // legacy 扁平格式无 trigger_mode 字段：从顶层 interaction_mode 继承并重置为 hold。
         legacy_config.wechat_input_method.trigger_mode = legacy_config.interaction_mode;
         legacy_config.interaction_mode = InteractionMode::kHoldToTalk;
+        // 旧配置迁移在 legacy 路径只在内存里生效、不为此回写：逐行解析读不全嵌套表，
+        // 拿它回写会丢配置（macOS 侧同策略）。
+        if (IsLegacyTencentAsrDefault(legacy_config.tencent_engine_model_type, file_config_version)) {
+            legacy_config.tencent_engine_model_type = std::string(kTencentHyAsrEngine);
+        }
         NormalizeHotwordCategories(legacy_config);
         if (MaybeRecoverTencentSecretId(legacy_config)) {
             legacy_config.Save(path);
@@ -1050,6 +1125,7 @@ void AppConfig::WriteTo(const std::filesystem::path& path) const {
         if (i != 0) paired << ",";
         paired << paired_device_ids[i];
     }
+    output << "config_version = " << kConfigVersion << "\n";
     output << "asr_provider = \"" << AsrProviderName(asr_provider) << "\"\n";
     output << "voicestick_api_key = \"" << TomlEscape(voicestick_api_key) << "\"\n";
     output << "voicestick_cloud_url = \"" << TomlEscape(voicestick_cloud_url) << "\"\n";
@@ -1083,6 +1159,7 @@ void AppConfig::WriteTo(const std::filesystem::path& path) const {
         hotwords << asr_hotwords[i];
     }
     output << "asr_hotwords = \"" << TomlEscape(hotwords.str()) << "\"\n";
+    output << "punctuation_hotwords_enabled = " << (punctuation_hotwords_enabled ? "true" : "false") << "\n";
     // 热词分区事实源 + 活跃分类；asr_hotwords（上行）为活跃分类的投影，供老版本兼容。
     output << "hotword_categories = \"" << TomlEscape(EncodeHotwordCategories(hotword_categories)) << "\"\n";
     output << "active_hotword_category = \"" << TomlEscape(active_hotword_category) << "\"\n";
@@ -1183,10 +1260,12 @@ void AppConfig::WriteTo(const std::filesystem::path& path) const {
     output << "\n[local_asr]\n";
     output << "enabled = " << (local_asr.enabled ? "true" : "false") << "\n";
     output << "models_dir = \"" << TomlEscape(local_asr.models_dir) << "\"\n";
+    output << "model = \"" << TomlEscape(local_asr.model) << "\"\n";
     output << "push_to_talk_key = \"" << TomlEscape(local_asr.push_to_talk_key) << "\"\n";
     output << "refine_enabled = " << (local_asr.refine_enabled ? "true" : "false") << "\n";
     output << "refine_model = \"" << TomlEscape(local_asr.refine_model) << "\"\n";
     output << "refine_num_threads = " << local_asr.refine_num_threads << "\n";
+    output << "partial_interval_ms = " << local_asr.partial_interval_ms << "\n";
     if (!local_asr.refine_prompt.empty()) {  // 空=内置默认，不落盘降噪
         output << "refine_prompt = \"" << TomlEscape(local_asr.refine_prompt) << "\"\n";
     }
@@ -1205,6 +1284,8 @@ void AppConfig::WriteTo(const std::filesystem::path& path) const {
            << std::string(VoiceEditVerifyModeName(voice_edit.verify_mode)) << "\"\n";
     output << "unverified_seconds = " << voice_edit.unverified_seconds << "\n";
     output << "field_scope = " << (voice_edit.field_scope ? "true" : "false") << "\n";
+    output << "domain_mode = \""
+           << std::string(VoiceEditDomainModeName(voice_edit.domain_mode)) << "\"\n";
     output << "\n[license]\n";
     output << "serial = \"" << TomlEscape(license.serial) << "\"\n";
     if (license.trial_anchor_days) {  // 未锚定（试用未开始）不落盘

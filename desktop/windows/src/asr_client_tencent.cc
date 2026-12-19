@@ -179,12 +179,19 @@ void AsrClientTencent::KickHotwordVocabSync(const std::vector<std::string>& hotw
             TencentAsrVocabClient client(config);
             id = client.SyncHotwords(words);
         }
-        std::lock_guard lock(state->mu);
-        state->in_flight = false;
-        if (!id.empty()) {
-            state->vocab_id = id;
-            state->succeeded = true;
+        {
+            std::lock_guard lock(state->mu);
+            state->in_flight = false;
+            if (!id.empty()) {
+                state->vocab_id = id;
+                state->succeeded = true;
+            }
         }
+        // 词表同步成败必须可见：失败时热词（用户词 + 标点名）整批失效，
+        // 此前成功/失败都无日志、静默失联没法排障（2026-12-18 乘号漂移排查）。
+        Log("TASR", id.empty()
+                        ? "hotword vocab sync FAILED; hotwords inactive this run"
+                        : "hotword vocab synced, words=" + std::to_string(words.size()));
     }).detach();
 }
 
@@ -243,6 +250,17 @@ bool AsrClientTencent::Start(AsrSessionOptions options) {
     // 先彻底关闭可能存在的旧 worker 会话，避免它把我们刚设的 voice_id/state 清掉。
     ShutdownConnection();
 
+    // 本会话依次尝试的引擎（Hy-ASR 冷却期内直接跳过）与 Hy-ASR 上行要用的 Opus 解码器。
+    std::vector<std::string> engine_plan =
+        EffectiveTencentAsrEnginePlan(config_.tencent_engine_model_type);
+    std::unique_ptr<AudioOpusDecoder> opus_decoder;
+    for (const auto& engine : engine_plan) {
+        if (TencentAsrRequiresPcm(engine)) {
+            opus_decoder = std::make_unique<AudioOpusDecoder>(16000, 1);
+            break;
+        }
+    }
+
     {
         std::lock_guard lock(mutex_);
         current_voice_id_ = GenerateVoiceId();
@@ -254,6 +272,16 @@ bool AsrClientTencent::Start(AsrSessionOptions options) {
         session_state_ = SessionState::kStarting;
         connection_state_ = ConnectionState::kConnecting;
         cancelled_ = false;
+        engine_plan_ = std::move(engine_plan);
+        engine_index_ = 0;
+        opus_decoder_ = std::move(opus_decoder);
+        pcm_slicer_ = TencentPcmSlicer();
+        energy_gate_.Reset();
+        sent_audio_seconds_ = 0;
+        time_offset_ms_ = 0;
+        rollover_pending_ = false;
+        gated_sentence_count_ = 0;
+        decode_failure_logged_ = false;
     }
 
     worker_ = std::thread([this] { RunWebSocket(); });
@@ -377,7 +405,8 @@ std::string AsrClientTencent::UrlWithoutQuery(std::string_view url) {
 }
 
 std::string AsrClientTencent::BuildSignedUrl(const AppConfig& config,
-                                              std::string_view voice_id) {
+                                              std::string_view voice_id,
+                                              std::string_view engine) {
     // 收集签名参数（除 signature 外）
     struct Param { std::string key; std::string value; };
     std::vector<Param> params;
@@ -401,8 +430,10 @@ std::string AsrClientTencent::BuildSignedUrl(const AppConfig& config,
                           static_cast<std::uint32_t>(nonce_bytes[3]);
     params.push_back({"nonce", std::to_string(nonce)});
 
-    params.push_back({"engine_model_type", config.tencent_engine_model_type});
-    params.push_back({"voice_format", "10"});  // Opus
+    // 引擎与上行格式成对（见 tencent_asr_engine.h）：Hy-ASR 只收 PCM，其余直传 Opus。
+    // 引擎名归一化（服务端拒收小写 hy-asr），与 voice_format 的判定同源。
+    params.push_back({"engine_model_type", NormalizeTencentAsrEngine(engine)});
+    params.push_back({"voice_format", std::string(TencentAsrVoiceFormat(engine))});
     params.push_back({"needvad", "1"});
     params.push_back({"voice_id", std::string(voice_id)});
 
@@ -429,10 +460,7 @@ std::string AsrClientTencent::BuildSignedUrl(const AppConfig& config,
     auto hmac_bytes = std::span(reinterpret_cast<const std::uint8_t*>(hmac_result.data()),
                                  hmac_result.size());
     auto signature = UrlEncode(Base64Encode(hmac_bytes));
-
-    Log("TASR", "sign_str=" + sign_str.str());
-    Log("TASR", "signature=" + signature);
-
+    // C8：sign_str 含 secretid、signature 可直接当签名 URL 用，都不入日志。
     // 构建完整 URL
     std::ostringstream url;
     url << "wss://asr.cloud.tencent.com/asr/v2/" << config.ActiveTencentAppid() << "?";
@@ -503,11 +531,28 @@ void AsrClientTencent::HandleTextResponse(std::string_view json, HINTERNET webso
     auto root = ParseJson(json);
     if (!root) return;
 
+    // 这条连接还承载会话吗：被拒后放弃的连接不再处理；滚动退役的旧连接只收尾句。
+    bool draining = false;
+    {
+        std::lock_guard lock(mutex_);
+        if (connection_abandoned_) return;
+        draining = (draining_websocket_ == websocket);
+    }
+    if (draining) {
+        HandleDrainingTextResponse(json);
+        return;
+    }
+
     int code = JsonInt(root.get(), "code").value_or(-1);
     if (code != 0) {
         auto msg = ExtractErrorMessage(json);
         if (msg.empty()) {
             msg = "腾讯云 ASR 错误 (code=" + std::to_string(code) + ")";
+        }
+        // Hy-ASR 在握手确认帧之前被拒：不算识别失败，换通用引擎重来（冷却期内不再试）。
+        if (FallbackBeforeHandshakeConfirmed("code=" + std::to_string(code) + " " + msg,
+                                             /*server_rejection=*/true)) {
+            return;
         }
         // 某些错误码可以恢复（如资源包耗尽），通过 on_upgrade_url 通知
         if (code == 4004 || code == 4005) {
@@ -537,16 +582,24 @@ void AsrClientTencent::HandleTextResponse(std::string_view json, HINTERNET webso
 
         if (slice_type == 0 || slice_type == 1) {
             // 中间结果（非稳态）
+            std::vector<AsrSegment> segments;
+            bool emit_partial = false;
             {
                 std::lock_guard lock(mutex_);
-                if (voice_text.has_value() && !voice_text->empty()) {
-                    latest_transcript_ = *voice_text;
+                // Hy-ASR 且整段还没听到人声时不下发：多半是幻听，真开口后服务端的后续
+                // 中间结果自带全文，不会丢字。
+                if (GateOpenLocked()) {
+                    if (voice_text.has_value() && !voice_text->empty()) {
+                        latest_transcript_ = *voice_text;
+                        emit_partial = true;
+                    }
+                    segments = ExtractWordListSegments(json, &emitted_definite_segment_keys_,
+                                                       time_offset_ms_);
                 }
             }
-            if (on_partial && voice_text.has_value() && !voice_text->empty()) {
+            if (emit_partial && on_partial && voice_text.has_value()) {
                 on_partial(*voice_text);
             }
-            auto segments = ExtractWordListSegments(json, &emitted_definite_segment_keys_);
             for (const auto& seg : segments) {
                 if (on_segment) on_segment(seg);
             }
@@ -556,25 +609,84 @@ void AsrClientTencent::HandleTextResponse(std::string_view json, HINTERNET webso
             // 整段结束由顶层 final=1 标识。此处仅累积该句文本，不触发 on_final、
             // 不重置会话——保持 kStreaming 以便继续接收后续句子与 button_up 的 end。
             std::vector<AsrSegment> segments;
+            bool should_roll_over = false;
             {
                 std::lock_guard lock(mutex_);
-                const std::string sentence =
-                    (voice_text.has_value() && !voice_text->empty()) ? *voice_text : latest_transcript_;
-                accumulated_final_text_ = AccumulateSentence(accumulated_final_text_, sentence);
-                segments = ExtractWordListSegments(json, &emitted_definite_segment_keys_);
+                // Hy-ASR 且整段还没听到人声：这句多半是幻听，不累积（之后开口了也不找回）。
+                if (GateOpenLocked()) {
+                    const std::string sentence =
+                        (voice_text.has_value() && !voice_text->empty()) ? *voice_text
+                                                                        : latest_transcript_;
+                    accumulated_final_text_ = AccumulateSentence(accumulated_final_text_, sentence);
+                    segments = ExtractWordListSegments(json, &emitted_definite_segment_keys_,
+                                                       time_offset_ms_);
+                    should_roll_over = rollover_pending_ &&
+                                       session_state_ == SessionState::kStreaming;
+                } else {
+                    ++gated_sentence_count_;
+                }
                 // 当前句已稳态，清空中间结果缓冲，准备下一句；会话状态与累积文本保留。
                 latest_transcript_.clear();
             }
             for (const auto& seg : segments) {
                 if (on_segment) on_segment(seg);
             }
+            // 音频已到滚动线：稳态句结果就是句边界，在这里切（本地没判出句间停顿时的兜底）。
+            if (should_roll_over) RollOverSession(websocket);
         }
         return;
     }
 
     // 握手确认或控制消息确认（无 result 字段）：
     // 腾讯云实时 ASR 握手成功后会返回 {"code":0,"message":"success","voice_id":"..."}，
-    // 收到该消息后从 kStarting 进入 kStreaming 并刷新缓冲的音频。
+    // 收到该消息后从 kStarting 进入 kStreaming 并刷新缓冲的音频。通用引擎连上即发，
+    // 这里是空操作；Hy-ASR 到此才开始发音频。
+    CancelTimer(handshake_timer_);
+    MarkConnectionReadyAndFlush();
+}
+
+void AsrClientTencent::HandleDrainingTextResponse(std::string_view json) {
+    auto root = ParseJson(json);
+    if (!root) return;
+    if (JsonInt(root.get(), "code").value_or(-1) != 0 ||
+        JsonInt(root.get(), "final").value_or(0) == 1) {
+        // 这条连接结束了；它的 final=1 只表示这条连接结束，不是整段结束。
+        drain_done_ = true;
+        return;
+    }
+    std::vector<AsrSegment> segments;
+    {
+        std::lock_guard lock(mutex_);
+        const auto* result_obj = cJSON_GetObjectItemCaseSensitive(root.get(), "result");
+        if (!result_obj) return;
+        if (JsonInt(result_obj, "slice_type").value_or(-1) == 2 && GateOpenLocked()) {
+            auto sentence = JsonString(result_obj, "voice_text_str");
+            if (sentence.has_value() && !sentence->empty()) {
+                accumulated_final_text_ = AccumulateSentence(accumulated_final_text_, *sentence);
+            }
+        }
+        segments = ExtractWordListSegments(json, &emitted_definite_segment_keys_,
+                                           draining_time_offset_ms_);
+    }
+    for (const auto& seg : segments) {
+        if (on_segment) on_segment(seg);
+    }
+}
+
+bool AsrClientTencent::HandleConnectionEnded(HINTERNET websocket) {
+    std::lock_guard lock(mutex_);
+    if (connection_abandoned_) {
+        Log("TASR", "abandoned connection closed");
+        return true;
+    }
+    if (draining_websocket_ == websocket) {
+        Log("TASR", "retired connection closed after rollover");
+        return true;
+    }
+    return false;
+}
+
+void AsrClientTencent::MarkConnectionReadyAndFlush() {
     bool should_flush = false;
     {
         std::lock_guard lock(mutex_);
@@ -587,7 +699,7 @@ void AsrClientTencent::HandleTextResponse(std::string_view json, HINTERNET webso
         Log("TASR", "handshake confirmed, flushing queued audio");
         FlushQueuedAudioChunks();
     } else {
-        Log("TASR", "ignored non-result message (session not in kStarting)");
+        Log("TASR", "connection already streaming; nothing to flush");
     }
 }
 
@@ -600,6 +712,19 @@ void AsrClientTencent::EmitFinalText() {
         final_emitted_ = true;
         text = accumulated_final_text_;
         if (text.empty()) text = latest_transcript_;  // 兜底：仅有中间结果未稳态
+        // Hy-ASR 且门控判「没人说话」：最终文本置空（压幻听），照常触发 on_final 让会话收尾。
+        if (UsesPcmUplinkLocked() && !energy_gate_.HasSpeech()) {
+            if (!text.empty() || gated_sentence_count_ > 0) {
+                Log("TASR", "gate suppressed output: sentences=" +
+                                std::to_string(gated_sentence_count_) +
+                                " text_len=" + std::to_string(text.size()) +
+                                " max_frame_dbfs=" + std::to_string(energy_gate_.MaxFrameDbfs()) +
+                                " active_ms=" +
+                                std::to_string(static_cast<int>(energy_gate_.ActiveMilliseconds())));
+            }
+            text.clear();
+        }
+        rollover_pending_ = false;
         accumulated_final_text_.clear();
         latest_transcript_.clear();
         current_voice_id_.clear();
@@ -654,7 +779,8 @@ std::string AsrClientTencent::ExtractErrorMessage(std::string_view json) {
 
 std::vector<AsrSegment> AsrClientTencent::ExtractWordListSegments(
     std::string_view json,
-    std::set<std::string>* emitted_keys) {
+    std::set<std::string>* emitted_keys,
+    int time_offset_ms) {
     std::vector<AsrSegment> segments;
     auto root = ParseJson(json);
     if (!root) return segments;
@@ -683,8 +809,8 @@ std::vector<AsrSegment> AsrClientTencent::ExtractWordListSegments(
         if (!word.has_value()) continue;
 
         bool is_stable = stable.value_or(0) == 1;
-        int start = start_ms.value_or(0);
-        int end = end_ms.value_or(0);
+        int start = start_ms.value_or(0) + time_offset_ms;
+        int end = end_ms.value_or(0) + time_offset_ms;
 
         if (is_stable && !word->empty()) {
             accumulated_text += *word;
@@ -740,6 +866,10 @@ void AsrClientTencent::RunWebSocket() {
         }
     } fire_guard{this};
 
+    // 一个会话可以依次开多条连接：首轮连接、Hy-ASR 握手被拒后的回退重连、滚动会话的新连接。
+    // 每轮开一条；ReceiveLoop 退出后会话仍在 kStarting（音频还在缓冲里）就接着开下一条。
+    for (;;) {
+    if (cancelled_.load()) return;  // 上一条连接收尾期间被 Cancel/Shutdown
     // 热词表 ID：优先使用配置的 VocabId，否则用后台同步已完成的结果（B7：Start 不再
     // 内联同步，未就绪时本会话不带自动热词表，由构造预热/后续 Start 补上）。
     std::string hotword_id = config_.tencent_hotword_id;
@@ -747,11 +877,16 @@ void AsrClientTencent::RunWebSocket() {
         hotword_id = CachedVocabId();
     }
 
-    // 复制本次会话的 voice_id（在锁外使用）
+    // 复制本次连接的 voice_id 与引擎（在锁外使用）
     std::string voice_id;
+    std::string engine;
     {
         std::lock_guard lock(mutex_);
         voice_id = current_voice_id_;
+        engine = ActiveEngineLocked();
+        connection_abandoned_ = false;
+        drain_done_ = false;
+        connection_handle_closed_ = false;
     }
 
     // 临时修改 hotword_id 用于本次签名（不修改 config_，因为在锁外）
@@ -759,9 +894,10 @@ void AsrClientTencent::RunWebSocket() {
     if (!hotword_id.empty()) {
         signed_config.tencent_hotword_id = hotword_id;
     }
-    auto signed_url = BuildSignedUrl(signed_config, voice_id);
+    auto signed_url = BuildSignedUrl(signed_config, voice_id, engine);
     // C8：只记 scheme/host/path——签名串在 query 里，截前 150 字符照样会带出片段。
-    Log("TASR", "connecting to: " + UrlWithoutQuery(signed_url));
+    Log("TASR", "connecting to: " + UrlWithoutQuery(signed_url) + ", engine=" + engine +
+                ", voice_format=" + std::string(TencentAsrVoiceFormat(engine)));
 
     URL_COMPONENTSW components{};
     components.dwStructSize = sizeof(components);
@@ -772,14 +908,15 @@ void AsrClientTencent::RunWebSocket() {
 
     const auto url_wide = WinHttpUrlFromWebSocketUrl(signed_url);
     if (!url_wide.has_value() || !WinHttpCrackUrl(url_wide->c_str(), 0, 0, &components)) {
-        FailSession("无效的腾讯云 ASR URL");
+        // 连接阶段的失败经 FailSession 可能被转成「换引擎重连」（返回 true）：接着开下一条。
+        if (FailSession("无效的腾讯云 ASR URL")) continue;
         return;
     }
 
     HINTERNET session = WinHttpOpen(L"VoiceStick/Windows", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {
-        FailSession("腾讯云 ASR 网络初始化失败: " + LastErrorText());
+        if (FailSession("腾讯云 ASR 网络初始化失败: " + LastErrorText())) continue;
         return;
     }
     SetWinHttpTimeouts(session);
@@ -788,7 +925,7 @@ void AsrClientTencent::RunWebSocket() {
     HINTERNET connect = WinHttpConnect(session, host.c_str(), components.nPort, 0);
     if (!connect) {
         CloseHandles(session, nullptr, nullptr, nullptr);
-        FailSession("腾讯云 ASR 连接失败: " + LastErrorText());
+        if (FailSession("腾讯云 ASR 连接失败: " + LastErrorText())) continue;
         return;
     }
 
@@ -815,7 +952,7 @@ void AsrClientTencent::RunWebSocket() {
         if (!request) {
             last_err = GetLastError();
             CloseHandles(session, connect, nullptr, nullptr);
-            FailSession("腾讯云 ASR 请求创建失败: " + std::to_string(last_err));
+            if (FailSession("腾讯云 ASR 请求创建失败: " + std::to_string(last_err))) continue;
             return;
         }
         SetWinHttpTimeouts(request);
@@ -823,7 +960,9 @@ void AsrClientTencent::RunWebSocket() {
             last_err = GetLastError();
             WinHttpCloseHandle(request);
             CloseHandles(session, connect, nullptr, nullptr);
-            FailSession("腾讯云 ASR WebSocket 升级准备失败: " + std::to_string(last_err));
+            if (FailSession("腾讯云 ASR WebSocket 升级准备失败: " + std::to_string(last_err))) {
+                continue;
+            }
             return;
         }
         Log("TASR", "sending WebSocket handshake request (attempt " +
@@ -846,7 +985,7 @@ void AsrClientTencent::RunWebSocket() {
     }
     if (!request) {
         CloseHandles(session, connect, nullptr, nullptr);
-        FailSession("腾讯云 ASR WebSocket 握手失败: " + std::to_string(last_err));
+        if (FailSession("腾讯云 ASR WebSocket 握手失败: " + std::to_string(last_err))) continue;
         return;
     }
     const auto handshake_status = QueryStatusCode(request);
@@ -856,9 +995,11 @@ void AsrClientTencent::RunWebSocket() {
     if (!websocket) {
         const auto status_code = QueryStatusCode(request);
         CloseHandles(session, connect, request, nullptr);
-        FailSession(status_code.empty()
-                    ? "腾讯云 ASR WebSocket 升级失败: " + LastErrorText()
-                    : "腾讯云 ASR WebSocket 升级失败: HTTP " + status_code);
+        if (FailSession(status_code.empty()
+                            ? "腾讯云 ASR WebSocket 升级失败: " + LastErrorText()
+                            : "腾讯云 ASR WebSocket 升级失败: HTTP " + status_code)) {
+            continue;
+        }
         return;
     }
     SetWinHttpTimeouts(websocket);
@@ -871,20 +1012,37 @@ void AsrClientTencent::RunWebSocket() {
         connection_state_ = ConnectionState::kReady;
         // 腾讯云实时 ASR 官方文档：握手成功后客户端直接上传音频数据。
         // 不等待服务端握手确认文本帧，避免服务端不发送确认时无限阻塞。
-        if (session_state_ == SessionState::kStarting) {
+        // 例外：Hy-ASR 等到确认帧再发（见类注释）——确认之前被拒可以无损回退。
+        if (session_state_ == SessionState::kStarting && !UsesPcmUplinkLocked()) {
             session_state_ = SessionState::kStreaming;
         }
     }
 
-    Log("TASR", "WebSocket connected, voice_id=" + voice_id + ", flushing queued audio");
-    FlushQueuedAudioChunks();
+    if (UsesPcmUplink()) {
+        Log("TASR", "WebSocket connected, voice_id=" + voice_id + ", engine=" + engine +
+                    ", waiting for handshake ack");
+        ArmTimer(handshake_timer_, kTencentAsrHandshakeTimeoutMilliseconds, [this] {
+            Log("TASR", "handshake ack timeout; sending queued audio anyway");
+            MarkConnectionReadyAndFlush();
+        });
+    } else {
+        Log("TASR", "WebSocket connected, voice_id=" + voice_id + ", flushing queued audio");
+        FlushQueuedAudioChunks();
+    }
 
     ReceiveLoop(websocket);
+
+    // 滚动退役的旧连接：它的结束不代表会话结束，不走「断开兜底出字」。
+    bool retired = false;
+    {
+        std::lock_guard lock(mutex_);
+        retired = (draining_websocket_ == websocket);
+    }
 
     // 连接关闭兜底：正常流程服务端先发 final=1 再断开（EmitFinalText 已触发 on_final）。
     // 若服务端异常只断开未发 final=1，且本会话已发 end（kFinishing）并有累积文本，
     // 则补触发一次 on_final，避免 button_up 后丢文本。主动取消（cancelled_）不补。
-    if (!cancelled_.load()) {
+    if (!cancelled_.load() && !retired) {
         bool need_fallback = false;
         {
             std::lock_guard lock(mutex_);
@@ -898,19 +1056,32 @@ void AsrClientTencent::RunWebSocket() {
         }
     }
 
-    // websocket 句柄所有权判断：ShutdownConnection 强制关闭时已把成员置空并
-    // close 过句柄，此处只关闭仍归本 worker 所有的句柄，避免 double close。
+    // websocket 句柄所有权判断：ShutdownConnection 强制关闭、宽限定时器或回退已关过句柄时
+    // connection_handle_closed_ 为真，此处不再关，避免 double close。
     HINTERNET websocket_to_close = nullptr;
     {
         std::lock_guard lock(mutex_);
-        if (websocket_ == websocket) {
+        if (!connection_handle_closed_) {
             websocket_to_close = websocket;
-            websocket_ = nullptr;
+            connection_handle_closed_ = true;
         }
+        if (websocket_ == websocket) websocket_ = nullptr;
+        if (draining_websocket_ == websocket) draining_websocket_ = nullptr;
         connection_state_ = ConnectionState::kDisconnected;
     }
     if (websocket_to_close) handle_close_(websocket_to_close);
     CloseHandles(session, connect, request, nullptr);
+
+    // 会话还在等下一条连接（Hy-ASR 被拒后回退重连 / 滚动会话）：音频在缓冲里，接着开。
+    bool open_next = false;
+    {
+        std::lock_guard lock(mutex_);
+        open_next = !cancelled_.load() && session_state_ == SessionState::kStarting;
+        if (open_next) current_voice_id_ = GenerateVoiceId();
+    }
+    if (!open_next) return;
+    Log("TASR", "opening next connection (fallback or rollover)");
+    }
 }
 
 void AsrClientTencent::ReceiveLoop(HINTERNET websocket) {
@@ -930,12 +1101,17 @@ void AsrClientTencent::ReceiveLoop(HINTERNET websocket) {
         }
         if (result != ERROR_SUCCESS) {
             if (cancelled_.load()) break;
+            // 不再承载会话的连接（被拒后放弃 / 滚动退役）断开不算会话失败。
+            if (HandleConnectionEnded(websocket)) break;
             FailSession("腾讯云 ASR WebSocket 接收失败: " + std::to_string(result));
             break;
         }
         if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) {
             if (cancelled_.load()) break;
+            if (HandleConnectionEnded(websocket)) break;
             Log("TASR", "websocket received close frame");
+            // Hy-ASR：还没发 end 服务端就断开，按传输失败处理（滚动之后交付已有文本）。
+            if (UsesPcmUplink()) FailSession("腾讯云 ASR 连接被服务端断开");
             break;
         }
         if (bytes_read == 0) {
@@ -958,6 +1134,8 @@ void AsrClientTencent::ReceiveLoop(HINTERNET websocket) {
         {
             std::lock_guard lock(mutex_);
             if (final_emitted_) break;
+            // 被拒后放弃的连接不再读；滚动退役的旧连接读到它的 final=1 为止。
+            if (connection_abandoned_ || drain_done_.load()) break;
         }
     }
 }
@@ -965,12 +1143,26 @@ void AsrClientTencent::ReceiveLoop(HINTERNET websocket) {
 void AsrClientTencent::ShutdownConnection() {
     cancelled_ = true;
     const bool has_worker = worker_.joinable();
+    // 先停掉延时回调（回调可能要关句柄/补发音频，不能与下面的拆除并发）。
+    // CancelTimer 不持 mutex_：回调线程是「先 state->mu 再 mutex_」，这里反过来会死锁。
+    CancelTimer(handshake_timer_);
+    CancelTimer(retire_timer_);
     HINTERNET force_close = nullptr;
     {
         std::lock_guard lock(mutex_);
-        // 句柄所有权移交本函数：worker 收尾按所有权判断跳过已关闭的句柄，避免 double close。
-        force_close = websocket_;
+        // 句柄所有权移交本函数：worker 收尾按所有权标记跳过已关闭的句柄，避免 double close。
+        // 滚动会话中当前连接还是空的，在收尾的是退役的旧连接。
+        if (websocket_) {
+            force_close = websocket_;
+        } else if (draining_websocket_ && !connection_handle_closed_) {
+            force_close = draining_websocket_;
+        }
         websocket_ = nullptr;
+        draining_websocket_ = nullptr;
+        connection_handle_closed_ = true;
+        connection_abandoned_ = false;
+        rollover_pending_ = false;
+        drain_done_ = false;
         queued_audio_chunks_.clear();
         current_voice_id_.clear();
         latest_transcript_.clear();
@@ -993,7 +1185,28 @@ void AsrClientTencent::ShutdownConnection() {
     }
 }
 
-void AsrClientTencent::FailSession(const std::string& message) {
+bool AsrClientTencent::FailSession(const std::string& message) {
+    // Hy-ASR 握手确认之前失败（连接失败/传输错误/被拒）：音频还没发出去，换通用引擎重来。
+    if (FallbackBeforeHandshakeConfirmed(message, /*server_rejection=*/false)) {
+        return true;
+    }
+
+    // 滚动会话之后新连接才失败：前一段的文本是好的，交付已有的而不是整段报错。
+    bool salvage = false;
+    {
+        std::lock_guard lock(mutex_);
+        salvage = !cancelled_.load() && !final_emitted_ && time_offset_ms_ > 0 &&
+                  !accumulated_final_text_.empty();
+        if (salvage) {
+            Log("TASR", "connection after rollover failed (" + message + "); emitting accumulated text");
+        }
+    }
+    if (salvage) {
+        // 锁外触发：on_final 会被上层同步回调 Cancel()。
+        EmitFinalText();
+        return false;
+    }
+
     const bool was_cancelled = cancelled_.load();
     bool had_active_session = false;
     cancelled_ = true;
@@ -1017,6 +1230,7 @@ void AsrClientTencent::FailSession(const std::string& message) {
             pending_error_message_ = message;
         }
     }
+    return false;
 }
 
 bool AsrClientTencent::SendFrameOrFail(HINTERNET /*websocket*/,
@@ -1025,6 +1239,8 @@ bool AsrClientTencent::SendFrameOrFail(HINTERNET /*websocket*/,
                                         const std::string& context) {
     const auto message = "失败: " + context;
     bool should_notify = false;
+    bool salvage_after_rollover = false;
+    HINTERNET dead_socket = nullptr;
     {
         std::lock_guard lock(mutex_);
         if (websocket_ && WinHttpWebSocketSend(websocket_, type,
@@ -1036,6 +1252,21 @@ bool AsrClientTencent::SendFrameOrFail(HINTERNET /*websocket*/,
         const bool was_cancelled = cancelled_.load();
         const bool had_active_session = session_state_ != SessionState::kIdle;
         last_start_error_ = message;
+        // 滚动会话之后发送失败：连接已死，但前一段的文本是好的——不按整段失败处理
+        //（不置 cancelled_、不报错）。关掉句柄让阻塞中的接收立即返回，随后的接收失败路径
+        //（FailSession）会把已有文本交付出去。
+        salvage_after_rollover = !was_cancelled && !final_emitted_ && time_offset_ms_ > 0 &&
+                                 !accumulated_final_text_.empty();
+        if (salvage_after_rollover) {
+            dead_socket = websocket_;
+            websocket_ = nullptr;
+            if (dead_socket && !connection_handle_closed_) {
+                connection_handle_closed_ = true;  // 句柄所有权移到这里，worker 收尾不再关
+            } else {
+                dead_socket = nullptr;
+            }
+            queued_audio_chunks_.clear();
+        } else {
         cancelled_ = true;
         queued_audio_chunks_.clear();
         current_voice_id_.clear();
@@ -1044,6 +1275,11 @@ bool AsrClientTencent::SendFrameOrFail(HINTERNET /*websocket*/,
         connection_state_ = ConnectionState::kDisconnected;
         websocket_ = nullptr;
         should_notify = !was_cancelled && had_active_session;
+        }
+    }
+    if (dead_socket) {
+        Log("TASR", "send failed after a rollover (" + message + "); closing dead socket, will emit accumulated text");
+        handle_close_(dead_socket);
     }
     // 延后回调，避免跨线程锁竞争导致死锁
     if (should_notify) {
@@ -1060,7 +1296,7 @@ bool AsrClientTencent::SendFrameOrFail(HINTERNET /*websocket*/,
 // ============================================================
 
 // 将 Ogg Opus 页面中的单个 Opus 包转换为腾讯云实时 ASR 要求的封装格式：
-// "Opus"（4 字节）+ 帧数据长度（2 字节，大端）+ Opus 一帧压缩数据。
+// "Opus"（4 字节）+ 帧数据长度（2 字节，小端）+ Opus 一帧压缩数据。
 // 返回空 vector 表示该数据不是可发送的音频帧（如 OpusHead/OpusTags）。
 ByteVector AsrClientTencent::ExtractTencentOpusFrame(std::span<const std::uint8_t> data) {
     if (data.size() < 27) return {};
@@ -1084,6 +1320,37 @@ ByteVector AsrClientTencent::ExtractTencentOpusFrame(std::span<const std::uint8_
     return frame;
 }
 
+std::vector<ByteVector> AsrClientTencent::ExtractTencentOpusPackets(
+    std::span<const std::uint8_t> data) {
+    std::vector<ByteVector> packets;
+    // 跨页/跨段续着的包：凑齐（lacing 值 < 255）才算一个包。
+    ByteVector pending;
+    std::size_t offset = 0;
+    while (offset + 27 <= data.size() && data[offset] == 'O' && data[offset + 1] == 'g' &&
+           data[offset + 2] == 'g' && data[offset + 3] == 'S') {
+        const std::size_t page_segments = data[offset + 26];
+        const std::size_t table_start = offset + 27;
+        if (table_start + page_segments > data.size()) break;
+        std::size_t body = table_start + page_segments;
+        for (std::size_t i = 0; i < page_segments; ++i) {
+            const std::size_t length = data[table_start + i];
+            // 页被截断：凑齐的包照常返回
+            if (body + length > data.size()) return packets;
+            pending.insert(pending.end(), data.begin() + body, data.begin() + body + length);
+            body += length;
+            if (length < 255) {
+                // OpusHead/OpusTags 头包以 "Opus" 开头，但不是音频帧
+                const bool is_header = pending.size() >= 4 && pending[0] == 'O' &&
+                                       pending[1] == 'p' && pending[2] == 'u' && pending[3] == 's';
+                if (!is_header) packets.push_back(std::move(pending));
+                pending.clear();
+            }
+        }
+        offset = body;
+    }
+    return packets;
+}
+
 // ============================================================
 // 音频发送
 // ============================================================
@@ -1103,40 +1370,29 @@ void AsrClientTencent::SendAudio(std::span<const std::uint8_t> data, bool is_las
         if (state == SessionState::kIdle || state == SessionState::kFinishing) return;
     }
 
-    auto tencent_frame = ExtractTencentOpusFrame(data);
-    if (!tencent_frame.empty()) {
-        if (!SendFrameOrFail(websocket_,
-                             tencent_frame,
-                             WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE,
-                             "发送音频数据")) {
-            return;
-        }
-    }
-    if (is_last) {
-        FinishSessionIfNeeded();
-    }
+    // kDeferred（会话刚被别处打回 kStarting）时这一块已由 TransmitChunk 放回缓冲。
+    static_cast<void>(TransmitChunk(ByteVector(data.begin(), data.end()), is_last));
 }
 
 void AsrClientTencent::FlushQueuedAudioChunks() {
-    std::vector<QueuedAudioChunk> chunks;
+    HINTERNET retire = nullptr;
     {
+        // 不把队列换出去：滚动会话会把当前块放回队首，中途追加的块必须排在它后面，
+        // 整个补发过程对 SendAudio 是原子的。
         std::lock_guard lock(mutex_);
-        chunks.swap(queued_audio_chunks_);
-    }
-    for (const auto& chunk : chunks) {
-        auto tencent_frame = ExtractTencentOpusFrame(std::span(chunk.data));
-        if (!tencent_frame.empty()) {
-            if (!SendFrameOrFail(websocket_,
-                                 tencent_frame,
-                                 WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE,
-                                 "发送缓冲音频")) {
-                return;
+        while (!queued_audio_chunks_.empty()) {
+            QueuedAudioChunk chunk = std::move(queued_audio_chunks_.front());
+            queued_audio_chunks_.erase(queued_audio_chunks_.begin());
+            const TransmitResult result = TransmitChunkLocked(chunk.data, chunk.is_last, &retire);
+            if (result == TransmitResult::kSent) continue;
+            if (result == TransmitResult::kDeferred) {
+                queued_audio_chunks_.insert(queued_audio_chunks_.begin(), std::move(chunk));
             }
-        }
-        if (chunk.is_last) {
-            FinishSessionIfNeeded();
+            break;
         }
     }
+    // 滚动会话：旧连接在锁外发 end（CompleteRollover 内部会动定时器，不能持 mutex_）。
+    if (retire) CompleteRollover(retire);
 }
 
 void AsrClientTencent::FinishSessionIfNeeded() {
@@ -1159,6 +1415,14 @@ void AsrClientTencent::FinishSessionIfNeeded() {
             return;
         }
         session_state_ = SessionState::kFinishing;
+        // Hy-ASR：切片器里不足一片的零头在 end 之前补发
+        if (UsesPcmUplinkLocked()) {
+            const ByteVector tail = pcm_slicer_.Flush();
+            if (!tail.empty()) {
+                SendFrameOrFail(websocket_, tail,
+                                WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE, "发送 PCM 零头");
+            }
+        }
     }
     Log("TASR", "sending end message");
     auto end_msg = MakeEndMessage();
@@ -1166,6 +1430,283 @@ void AsrClientTencent::FinishSessionIfNeeded() {
                     ByteVector(end_msg.begin(), end_msg.end()),
                     WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,
                     "发送 end 消息");
+}
+
+// ============================================================
+// 音频发送（按引擎）
+// ============================================================
+
+AsrClientTencent::TransmitResult AsrClientTencent::TransmitChunk(const ByteVector& data,
+                                                                  bool is_last) {
+    HINTERNET retire = nullptr;
+    TransmitResult result = TransmitResult::kFailed;
+    {
+        std::lock_guard lock(mutex_);
+        result = TransmitChunkLocked(data, is_last, &retire);
+        if (result == TransmitResult::kDeferred && !cancelled_.load() && !final_emitted_ &&
+            session_state_ == SessionState::kStarting) {
+            if (retire) {
+                // 这次调用触发了滚动：这一块属于新连接，排在队首。
+                queued_audio_chunks_.insert(queued_audio_chunks_.begin(),
+                                            QueuedAudioChunk{data, is_last});
+            } else {
+                // 调用方已确认过 kStreaming，这里被打回 kStarting 说明别处刚滚动/回退：排到尾部。
+                queued_audio_chunks_.push_back(QueuedAudioChunk{data, is_last});
+            }
+        }
+    }
+    // 锁外收尾旧连接（CompleteRollover 内部会动定时器，不能持 mutex_）。
+    if (retire) CompleteRollover(retire);
+    return result;
+}
+
+AsrClientTencent::TransmitResult AsrClientTencent::TransmitChunkLocked(const ByteVector& data,
+                                                                        bool is_last,
+                                                                        HINTERNET* retire) {
+    if (cancelled_.load() || final_emitted_) return TransmitResult::kFailed;
+    if (session_state_ != SessionState::kStreaming) return TransmitResult::kDeferred;
+
+    if (UsesPcmUplinkLocked()) {
+        if (!rollover_pending_ &&
+            TencentAsrShouldRollOver(sent_audio_seconds_, ActiveEngineLocked())) {
+            rollover_pending_ = true;
+            Log("TASR", "connection audio reached " +
+                            std::to_string(static_cast<int>(sent_audio_seconds_)) +
+                            "s; rolling over at the next pause (forced at " +
+                            std::to_string(static_cast<int>(kTencentHyForcedRolloverSeconds)) + "s)");
+        }
+        // 滚动切分点：到了硬线，或已到软线且末尾是句间停顿（400ms）。这一块属于新连接——
+        // 留给调用方放回队首，旧连接手上的音频恰好是整句。最后一块（is_last）不滚：
+        // 它自己就带着 end，没必要再开一条连接。
+        if (rollover_pending_ && !is_last) {
+            const bool forced = TencentAsrMustRollOver(sent_audio_seconds_, ActiveEngineLocked());
+            if (forced ||
+                energy_gate_.TrailingQuietMilliseconds() >= kTencentAsrRolloverQuietMilliseconds) {
+                *retire = websocket_;
+                if (!BeginRolloverLocked(forced ? "forced (no pause found since the soft line)"
+                                                 : "at a local pause")) {
+                    *retire = nullptr;
+                    return TransmitResult::kFailed;
+                }
+                return TransmitResult::kDeferred;
+            }
+        }
+        for (const auto& packet : ExtractTencentOpusPackets(data)) {
+            if (!SendDecodedPcmLocked(packet)) return TransmitResult::kFailed;
+        }
+    } else {
+        auto tencent_frame = ExtractTencentOpusFrame(data);
+        if (!tencent_frame.empty()) {
+            if (!SendFrameOrFail(websocket_,
+                                 tencent_frame,
+                                 WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE,
+                                 "发送音频数据")) {
+                return TransmitResult::kFailed;
+            }
+        }
+    }
+    if (is_last) {
+        FinishSessionIfNeeded();
+    }
+    return TransmitResult::kSent;
+}
+
+bool AsrClientTencent::SendDecodedPcmLocked(const ByteVector& packet) {
+    if (!opus_decoder_ || !websocket_) return true;
+    // 一个 Opus 包最长 120ms = 1920 采样；留足余量。
+    std::int16_t pcm[5760];
+    const AudioOpusDecoder::Result decoded =
+        opus_decoder_->Decode(packet.data(), packet.size(), pcm, 5760);
+    if (decoded.decoded_samples <= 0) {
+        if (!decode_failure_logged_) {
+            decode_failure_logged_ = true;
+            Log("TASR", "Opus decode failed for PCM uplink (error=" +
+                            std::to_string(decoded.opus_error) + "); dropping packet");
+        }
+        return true;
+    }
+    const std::span<const std::int16_t> samples(pcm, static_cast<std::size_t>(decoded.decoded_samples));
+    energy_gate_.Feed(samples);
+    sent_audio_seconds_ += static_cast<double>(decoded.decoded_samples) / 16000.0;
+    for (const auto& slice : pcm_slicer_.Push(samples)) {
+        if (!SendFrameOrFail(websocket_, slice,
+                             WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE, "发送 PCM 音频")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// ============================================================
+// 滚动会话（Hy-ASR）
+// ============================================================
+
+void AsrClientTencent::RollOverSession(HINTERNET websocket) {
+    HINTERNET retire = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        // 这条连接已经不是当前连接（已滚过 / 已关停 / 已发 end）就不动。
+        if (cancelled_.load() || websocket_ != websocket ||
+            session_state_ != SessionState::kStreaming) {
+            return;
+        }
+        retire = websocket_;
+        if (!BeginRolloverLocked("at a server sentence boundary")) return;
+    }
+    CompleteRollover(retire);
+}
+
+bool AsrClientTencent::BeginRolloverLocked(const char* reason) {
+    // 切片器里不足一片的零头属于旧连接：先补发过去，再退役（时长在解码时已计入）。
+    const ByteVector tail = pcm_slicer_.Flush();
+    if (!tail.empty() && !SendFrameOrFail(websocket_, tail,
+                                          WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE,
+                                          "发送 PCM 零头")) {
+        return false;
+    }
+    Log("TASR", "connection audio reached " + std::to_string(static_cast<int>(sent_audio_seconds_)) +
+                    "s (quiet=" +
+                    std::to_string(static_cast<int>(energy_gate_.TrailingQuietMilliseconds())) +
+                    "ms); rolling over " + reason);
+    draining_websocket_ = websocket_;
+    draining_time_offset_ms_ = time_offset_ms_;
+    time_offset_ms_ += static_cast<int>(sent_audio_seconds_ * 1000.0);
+    websocket_ = nullptr;
+    session_state_ = SessionState::kStarting;
+    rollover_pending_ = false;
+    pcm_slicer_ = TencentPcmSlicer();
+    sent_audio_seconds_ = 0;
+    drain_done_ = false;
+    return true;
+}
+
+void AsrClientTencent::CompleteRollover(HINTERNET old) {
+    if (!old) return;
+    if (!SendTextFrame(old, MakeEndMessage())) {
+        Log("TASR", "sending end to retired connection failed; closing it");
+        ForceCloseDrainedConnection(old);
+        return;
+    }
+    Log("TASR", "sent end to retired connection; draining remaining results");
+    // 旧连接的 final=1 通常几百毫秒内到；万一不来就强制关，让 worker 去开新连接。
+    ArmTimer(retire_timer_, kTencentAsrRolloverRetireGraceMilliseconds, [this, old] {
+        Log("TASR", "retired connection did not finish in time; closing it");
+        ForceCloseDrainedConnection(old);
+    });
+}
+
+void AsrClientTencent::ForceCloseDrainedConnection(HINTERNET handle) {
+    bool close = false;
+    {
+        std::lock_guard lock(mutex_);
+        // worker 已收尾（句柄已关或已换连接）就什么都不做。
+        if (draining_websocket_ != handle || connection_handle_closed_) return;
+        connection_handle_closed_ = true;
+        drain_done_ = true;
+        close = true;
+    }
+    if (close) handle_close_(handle);
+}
+
+// ============================================================
+// Hy-ASR 引擎计划
+// ============================================================
+
+bool AsrClientTencent::UsesPcmUplink() const {
+    std::lock_guard lock(mutex_);
+    return UsesPcmUplinkLocked();
+}
+
+bool AsrClientTencent::UsesPcmUplinkLocked() const {
+    return TencentAsrRequiresPcm(ActiveEngineLocked());
+}
+
+bool AsrClientTencent::GateOpenLocked() const {
+    return !UsesPcmUplinkLocked() || energy_gate_.HasSpeech();
+}
+
+std::string AsrClientTencent::ActiveEngineLocked() const {
+    if (engine_index_ < engine_plan_.size()) return engine_plan_[engine_index_];
+    return std::string(kTencentAsrFallbackEngine);
+}
+
+bool AsrClientTencent::FallbackBeforeHandshakeConfirmed(const std::string& reason,
+                                                        bool server_rejection) {
+    HINTERNET stale = nullptr;
+    std::string next_engine;
+    {
+        std::lock_guard lock(mutex_);
+        // 只有「Hy-ASR、还没发音频、计划里还有下一个引擎」才回退；其余按普通失败处理。
+        if (cancelled_.load() || session_state_ != SessionState::kStarting ||
+            !UsesPcmUplinkLocked() || engine_index_ + 1 >= engine_plan_.size()) {
+            return false;
+        }
+        ++engine_index_;
+        next_engine = ActiveEngineLocked();
+        pcm_slicer_ = TencentPcmSlicer();
+        sent_audio_seconds_ = 0;
+        // 旧连接作废：worker 不再处理它的消息；句柄在这里关，worker 收尾按所有权标记跳过。
+        stale = websocket_;
+        websocket_ = nullptr;
+        connection_abandoned_ = true;
+    }
+    // CancelTimer 不持 mutex_（回调线程是「先 state->mu 再 mutex_」）。
+    CancelTimer(handshake_timer_);
+    if (stale) {
+        handle_close_(stale);
+        std::lock_guard lock(mutex_);
+        connection_handle_closed_ = true;
+    }
+
+    if (server_rejection) {
+        // 服务端明确拒绝：10 分钟内不再试（进程级冷却），这次会话用回退引擎出字。
+        SuppressTencentHyAsr();
+        Log("TASR", "Hy-ASR rejected before handshake ack (" + reason + "); falling back to " +
+                    next_engine + " for this session, suppressed for " +
+                    std::to_string(kTencentAsrHySuppressCooldownSeconds / 60) + " minutes");
+        NotifyEngineUnavailable(reason);
+    } else {
+        // 连接失败/传输错误：只这一次会话回退，下次照常先试 Hy-ASR。
+        Log("TASR", "Hy-ASR connection failed before handshake ack (" + reason +
+                    "); falling back to " + next_engine + " for this session");
+    }
+    return true;
+}
+
+void AsrClientTencent::NotifyEngineUnavailable(const std::string& reason) {
+    if (!on_upgrade_url) return;
+    on_upgrade_url("https://console.cloud.tencent.com/asr",
+                   "腾讯 Hy-ASR 引擎不可用（" + reason +
+                       "），已自动改用 16k_zh，10 分钟内不再尝试。请到控制台确认已开通大模型"
+                       "实时识别，或在 config.toml 里把 tencent_engine_model_type 改回 16k_zh。");
+}
+
+// ============================================================
+// 延时回调
+// ============================================================
+
+void AsrClientTencent::ArmTimer(std::shared_ptr<TimerState>& slot, int milliseconds,
+                                std::function<void()> fire) {
+    CancelTimer(slot);
+    slot = std::make_shared<TimerState>();
+    std::thread([state = slot, milliseconds, fire = std::move(fire)]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+        std::lock_guard lock(state->mu);
+        if (state->cancelled) return;
+        state->cancelled = true;
+        fire();
+    }).detach();
+}
+
+void AsrClientTencent::CancelTimer(std::shared_ptr<TimerState>& slot) {
+    if (!slot) return;
+    {
+        // 等正在执行的回调结束（回调全程持 state->mu）；之后不可能再有回调启动。
+        std::lock_guard lock(slot->mu);
+        slot->cancelled = true;
+    }
+    // 锁外释放：定时器线程自己还持有一份 state，这里析构的未必是最后一个引用。
+    slot.reset();
 }
 
 void AsrClientTencent::SetLastStartError(std::string message) {

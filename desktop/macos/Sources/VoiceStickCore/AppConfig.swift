@@ -10,7 +10,7 @@ public struct AppConfig {
     public var voiceStickAPIKey: String
     public var voiceStickCloudURL: String
     public var volcengineAPIKey: String
-    /// 腾讯云实时语音识别凭据（对齐 Windows tencent_*；加载时 Trim，引擎模型默认 16k_zh）。
+    /// 腾讯云实时语音识别凭据（对齐 Windows tencent_*；加载时 Trim，引擎模型默认 Hy-ASR）。
     public var tencentSecretID: String
     public var tencentSecretKey: String
     public var tencentAppid: String
@@ -30,6 +30,10 @@ public struct AppConfig {
     public var uiLanguage: UiLanguage
     public var resourceID: String
     public var asrHotwords: [String]
+    /// 标点名进 ASR 热词（分层垫底，PunctuationHotwords；对齐 Windows
+    /// punctuation_hotwords_enabled，默认开）：治 ASR 对低频标点名的语言模型
+    /// 漂移（破折号→或者好等，2026-12-18 采样实证热词可纠正）。关闭回落旧行为。
+    public var punctuationHotwordsEnabled: Bool = true
     public var pairedDeviceIDs: [String]
     public var deviceThemeColors: [String: OverlayThemeColor]
     public var deviceOverlayPositions: [String: OverlayPosition]
@@ -172,7 +176,8 @@ public struct AppConfig {
             tencentSecretID: "",
             tencentSecretKey: "",
             tencentAppid: "",
-            tencentEngineModelType: "16k_zh",
+            // 默认引擎 Hy-ASR（2026-12-17 起；能力与回退见 TencentAsrEngine）。
+            tencentEngineModelType: TencentAsrEngine.hy,
             tencentHotwordID: "",
             llmBaseURL: "https://api.openai.com/v1",
             llmAPIKey: "",
@@ -184,6 +189,7 @@ public struct AppConfig {
             uiLanguage: .system,
             resourceID: supportedResourceIDs[0],
             asrHotwords: [],
+            punctuationHotwordsEnabled: true,
             pairedDeviceIDs: [],
             deviceThemeColors: [:],
             deviceOverlayPositions: [:],
@@ -221,14 +227,31 @@ public struct AppConfig {
             return defaults
         }
 
-        return parse(text: text, defaults: defaults)
+        let parsed = parseWithMigration(text: text, defaults: defaults)
+        // 旧配置迁移回写（仅 TOML 解析成功的文件；逐行兜底解析是有损的，不拿它回写）：
+        // 把 config_version 落盘，之后用户再明确写 16k_zh 才会被当成选择保留下来，
+        // 否则每次启动都又被迁回新默认值。
+        if parsed.migratedDefaultEngine {
+            try? parsed.config.save()
+            NSLog("AppConfig: migrated legacy default Tencent engine \(TencentAsrEngine.fallback) -> \(parsed.config.tencentEngineModelType)")
+        }
+        return parsed.config
     }
 
     /// 从 TOML 文本解析配置（纯函数，不触碰磁盘；单测直接喂字符串）。
     /// TOML 解码失败回退 legacy 逐行解析（兼容古早配置），与原 load() 行为一致。
     public static func parse(text: String, defaults: AppConfig = Self.defaults) -> AppConfig {
+        parseWithMigration(text: text, defaults: defaults).config
+    }
+
+    /// `parse` 的完整结果。`migratedDefaultEngine` = 本次解析把旧配置里的默认引擎
+    /// `16k_zh` 换成了新默认值（见 `TencentAsrEngine.isLegacyDefault`），且文件是 TOML
+    /// 解析成功的（可以安全回写）；`load()` 据此回写 `config_version`。
+    public static func parseWithMigration(text: String, defaults: AppConfig = Self.defaults)
+        -> (config: AppConfig, migratedDefaultEngine: Bool) {
         guard let file = try? TOMLDecoder().decode(ConfigFile.self, from: TOMLTable(string: text)) else {
-            return loadLegacy(text: text, defaults: defaults)
+            // 逐行兜底解析是有损的（device 等表读不全），迁移只在内存里生效、不回写。
+            return (loadLegacy(text: text, defaults: defaults), false)
         }
 
         let interaction = interactionSettingsValue(file, default: defaults.interactionSettings)
@@ -241,7 +264,10 @@ public struct AppConfig {
             tencentSecretID: trimmed(file.tencent_secret_id, default: defaults.tencentSecretID),
             tencentSecretKey: trimmed(file.tencent_secret_key, default: defaults.tencentSecretKey),
             tencentAppid: trimmed(file.tencent_appid, default: defaults.tencentAppid),
-            tencentEngineModelType: file.tencent_engine_model_type ?? defaults.tencentEngineModelType,
+            // 引擎名归一化（Hy-ASR 别名收敛）+ 旧配置迁移，见 engineModelType(_:fileConfigVersion:defaults:)。
+            tencentEngineModelType: engineModelType(file.tencent_engine_model_type,
+                                                     fileConfigVersion: file.config_version,
+                                                     defaults: defaults),
             tencentHotwordID: trimmed(file.tencent_hotword_id, default: defaults.tencentHotwordID),
             llmBaseURL: file.llm_base_url ?? defaults.llmBaseURL,
             llmAPIKey: file.llm_api_key ?? defaults.llmAPIKey,
@@ -253,6 +279,8 @@ public struct AppConfig {
             uiLanguage: uiLanguageValue(file.ui_language, default: defaults.uiLanguage),
             resourceID: resourceIDValue(file.resource_id, default: defaults.resourceID),
             asrHotwords: hotwordList(file.asr_hotwords ?? ""),
+            punctuationHotwordsEnabled: file.punctuation_hotwords_enabled
+                ?? defaults.punctuationHotwordsEnabled,
             pairedDeviceIDs: deviceIDList(file.paired_device_ids ?? ""),
             deviceThemeColors: deviceThemeColorMap(file.device_theme_colors ?? ""),
             deviceOverlayPositions: deviceOverlayPositionMap(file.device_overlay_positions ?? ""),
@@ -313,7 +341,19 @@ public struct AppConfig {
             VoiceStickCore.buttonsSettings(from: $0)
         } ?? defaults.globalButtonsSettings
         recoverTencentSecretID(&config)
-        return config
+        return (config, TencentAsrEngine.isLegacyDefault(file.tencent_engine_model_type ?? "",
+                                                         fileConfigVersion: file.config_version))
+    }
+
+    /// 引擎键取值：归一化（Hy-ASR 别名收敛）+ 旧配置迁移——没有 `config_version` 的文件里
+    /// `16k_zh` 是旧默认值被 app 原样落盘的，不是用户选择，换成当前默认值
+    ///（见 `TencentAsrEngine.isLegacyDefault`）。
+    private static func engineModelType(_ fileValue: String?, fileConfigVersion: Int?,
+                                        defaults: AppConfig) -> String {
+        let engine = TencentAsrEngine.normalize(fileValue ?? defaults.tencentEngineModelType)
+        return TencentAsrEngine.isLegacyDefault(engine, fileConfigVersion: fileConfigVersion)
+            ? defaults.tencentEngineModelType
+            : engine
     }
 
     /// air_mouse_* 顶层键解析（对齐 Windows：越界/非法回落默认，见 AirMouseSettings.applyClamps）。
@@ -348,6 +388,7 @@ public struct AppConfig {
     /// 序列化为 TOML 文本（纯函数，不触碰磁盘；单测与 parse(text:) 对拍 round-trip）。
     public func serializedText() -> String {
         var text = """
+        config_version = \(TencentAsrEngine.configVersion)
         asr_provider = "\(asrProvider.rawValue)"
         voicestick_api_key = "\(voiceStickAPIKey.tomlEscaped)"
         voicestick_cloud_url = "\(voiceStickCloudURL.tomlEscaped)"
@@ -367,6 +408,7 @@ public struct AppConfig {
         ui_language = "\(uiLanguage.rawValue)"
         resource_id = "\(resourceID.tomlEscaped)"
         asr_hotwords = "\(asrHotwords.joined(separator: ",").tomlEscaped)"
+        punctuation_hotwords_enabled = \(punctuationHotwordsEnabled.tomlValue)
         paired_device_ids = "\(pairedDeviceIDs.joined(separator: ",").tomlEscaped)"
         device_theme_colors = "\(deviceThemeColorText.tomlEscaped)"
         device_overlay_positions = "\(deviceOverlayPositionText.tomlEscaped)"
@@ -472,7 +514,9 @@ public struct AppConfig {
             tencentSecretID: trimmed(values["tencent_secret_id"], default: defaults.tencentSecretID),
             tencentSecretKey: trimmed(values["tencent_secret_key"], default: defaults.tencentSecretKey),
             tencentAppid: trimmed(values["tencent_appid"], default: defaults.tencentAppid),
-            tencentEngineModelType: values["tencent_engine_model_type"] ?? defaults.tencentEngineModelType,
+            tencentEngineModelType: engineModelType(values["tencent_engine_model_type"],
+                                                     fileConfigVersion: values["config_version"].flatMap(Int.init),
+                                                     defaults: defaults),
             tencentHotwordID: trimmed(values["tencent_hotword_id"], default: defaults.tencentHotwordID),
             llmBaseURL: values["llm_base_url"] ?? defaults.llmBaseURL,
             llmAPIKey: values["llm_api_key"] ?? defaults.llmAPIKey,
@@ -484,6 +528,8 @@ public struct AppConfig {
             uiLanguage: uiLanguageValue(values["ui_language"], default: defaults.uiLanguage),
             resourceID: resourceIDValue(values["resource_id"], default: defaults.resourceID),
             asrHotwords: hotwordList(values["asr_hotwords"] ?? ""),
+            punctuationHotwordsEnabled: boolValue(values["punctuation_hotwords_enabled"],
+                                                  default: defaults.punctuationHotwordsEnabled),
             pairedDeviceIDs: deviceIDList(values["paired_device_ids"] ?? ""),
             deviceThemeColors: deviceThemeColorMap(values["device_theme_colors"] ?? ""),
             deviceOverlayPositions: deviceOverlayPositionMap(values["device_overlay_positions"] ?? ""),
@@ -907,9 +953,11 @@ public struct AppConfig {
 
         [local_asr]
         enabled = \(localAsr.enabled.tomlValue)
+        model = "\(localAsr.model.rawValue)"
         models_dir = "\(localAsr.modelsDir.tomlEscaped)"
         refine_model = "\(localAsr.refineModel.tomlEscaped)"
         refine_num_threads = \(localAsr.refineNumThreads)
+        partial_interval_ms = \(localAsr.partialIntervalMs)
         """
     }
 
@@ -919,9 +967,11 @@ public struct AppConfig {
     private static func localAsrValues(_ values: [String: String]) -> LocalAsrConfigFile? {
         var file = LocalAsrConfigFile()
         file.enabled = values["enabled"].map { boolValue($0, default: false) }
+        file.model = values["model"]
         file.models_dir = values["models_dir"]
         file.refine_model = values["refine_model"]
         file.refine_num_threads = values["refine_num_threads"].flatMap { Int($0) }
+        file.partial_interval_ms = values["partial_interval_ms"].flatMap { Int($0) }
         return file
     }
 

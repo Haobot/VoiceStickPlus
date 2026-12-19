@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "voice_edit_anchor.h"
 #include "voice_targeted_edit.h"
@@ -66,6 +67,10 @@ struct VoiceTargetedDomainOutcome {
     Kind kind = Kind::kFailure;
     VoiceTargetedDomainKind domain = VoiceTargetedDomainKind::kLastInjection;
     VoiceTargetedOccurrence selected;         // kExecute 有效
+    // 批量（kAll / kRange 命中 ≥1 处）：按文档顺序的全部目标区间。
+    // is_batch=true 时以 batch 为准（selected 未使用）。
+    std::vector<VoiceTargetedOccurrence> batch;
+    bool is_batch = false;
     int count = 0;                            // kClarify / kOutOfRange 有效
     VoiceTargetedFailure failure = VoiceTargetedFailure::kNone;  // kFailure 有效
 };
@@ -100,6 +105,14 @@ std::string MapWholeFieldEditToRemaining(std::string_view remaining_text,
                                          std::size_t length_utf16,
                                          std::string_view replacement_utf8);
 
+// 整框域终验文本比较：逐字节相等，或「期望为空且实际仅由换行符组成」——后者是
+// Chromium 系 contenteditable 空文档的 GetText 表示（空输入框返回 "\n" 占位
+// 段落，2026-11-05 ZCode 真机实测：删空后 actual="\n" 与期望 "" 永不相等，
+// 轮询 5 次后误报「修改结果未能确认」）。非空期望严格比较，避免把真实差异
+// 当成功。
+bool VoiceTargetedWholeFieldMatches(std::string_view actual,
+                                    std::string_view expected);
+
 // ============================ 序数应答解析（交付 B） ============================
 
 struct VoiceEditOrdinalReply {
@@ -107,9 +120,13 @@ struct VoiceEditOrdinalReply {
         kOrdinal,  // 第 N 个（1 基）
         kFromEnd,  // 倒数第 N 个（1 基）
         kCancel,
+        kAll,    // 批量：全部（Doc/Plan/voice-edit-batch-replace.md）
+        kRange,  // 批量：范围（range_start/range_end 有效）
     };
     Kind kind = Kind::kOrdinal;
     int n = 0;
+    int range_start = 0;  // kRange：>0 正序 1 基，<0 倒数
+    int range_end = 0;
 
     bool operator==(const VoiceEditOrdinalReply& other) const = default;
 };

@@ -1,0 +1,32 @@
+OK   command_02 r1 dur=2.74s cer=0.0000 first_partial=670ms tail=97ms partials=6
+     ref : 把这段文字翻译成英文。
+     hyp : 把这段文字翻译成英文。
+OK   fast_02 r1 dur=4.10s cer=0.0800 first_partial=789ms tail=114ms partials=8
+     ref : 明天上午十点的会议改到下午两点，请大家提前准备好材料。
+     hyp : 明天上午10点的会议改到下午两点，请大家提前准备好材料。
+OK   fast_03 r1 dur=4.73s cer=0.0000 first_partial=826ms tail=105ms partials=9
+     ref : 这个功能的实现需要考虑网络不稳定情况下的重试机制和数据一致性。
+     hyp : 这个功能的实现需要考虑网络不稳定情况下的重试机制和数据一致性。
+OK   noise_03 r1 dur=4.03s cer=0.0000 first_partial=807ms tail=106ms partials=8
+     ref : 蓝牙连接不稳定会导致音频数据丢失。
+     hyp : 蓝牙连接不稳定会导致音频数据丢失。
+OK   short_03 r1 dur=1.73s cer=0.0000 first_partial=659ms tail=126ms partials=4
+     ref : 现在几点了？
+     hyp : 现在几点了？
+OK   slow_02 r1 dur=4.20s cer=0.0000 first_partial=799ms tail=90ms partials=8
+     ref : 下周三之前要完成代码审查。
+     hyp : 下周三之前要完成代码审查。
+OK   tech_04 r1 dur=5.21s cer=0.0000 first_partial=801ms tail=84ms partials=10
+     ref : 在 GitHub 上创建一个 pull request 并请求代码审查。
+     hyp : 在github上创建一个pull request, 并请求代码审查。
+OK   verylong_02 r1 dur=18.91s cer=0.0114 first_partial=717ms tail=139ms partials=33
+     ref : 语音输入设备的核心价值在于让用户能够在双手被占用的场景下高效地完成文字录入，因此我们必须在准确率、响应速度和稳定性三个维度上同时达到可用的水平，任何一个维度的短板都会严重影响用户体验。
+     hyp : 语音输入设备的核心价值在于让用户能够在双手被占用的场景下，高效的完成文字录入。因此我们必须在准确率、响应速度和稳定性三个维度上同时达到可用的水平，任何一个维度的短板都会严重影响用户体验。
+OK   verylong_03 r1 dur=18.62s cer=0.0000 first_partial=737ms tail=105ms partials=33
+     ref : 经过三个月的测试我们发现，设备在安静办公室环境下的识别准确率可以达到百分之九十五以上，但是在地铁、商场等嘈杂环境中准确率会下降到百分之八十左右，这说明我们的降噪算法还有很大的改进空间。
+     hyp : 经过3个月的测试，我们发现，设备在安静办公室环境下的识别准确率可以达到95%以上，但是在地铁、商场等嘈杂环境中，准确率会下降到80%左右，这说明我们的降噪算法还有很大的改进空间。
+OK   voice_02 r1 dur=3.98s cer=0.0000 first_partial=708ms tail=97ms partials=8
+     ref : 不同说话人的发音习惯会影响识别结果。
+     hyp : 不同说话人的发音习惯会影响识别结果。
+
+== engine=16k_zh format=ogg hw_mode=baseline: success=10/10 cer_mean=0.0091 tail_p50=105ms first_p50=789ms

@@ -790,7 +790,8 @@ void Win32App::StartHomeIconChange(const std::string& device_id) {
     ofn.lpstrFile = path;
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
-    ofn.lpstrTitle = TrW(StringId::kMenuHomeIconChange, language).c_str();
+    const std::wstring dialog_title = TrW(StringId::kMenuHomeIconChange, language);
+    ofn.lpstrTitle = dialog_title.c_str();
     if (!GetOpenFileNameW(&ofn)) return;  // 用户取消
 
     std::string error;

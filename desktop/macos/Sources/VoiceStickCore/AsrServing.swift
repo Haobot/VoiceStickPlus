@@ -32,9 +32,36 @@ public struct ASRSessionOptions {
 
 /// 火山 bigmodel corpus.context 直传载荷（纯函数，双端对拍口径）：
 /// `{"hotwords":[{"word":..}],"dialog_ctx":[..]}`，两段皆空返回 nil（不带 corpus）。
-/// 预算约束（kHotwordCorpusTokenBudget 直传热词 80 tokens；dialog_ctx 800 tokens/20 轮）
-/// 由调用方负责，本函数只做序列化与空白过滤。
+/// 预算裁剪由调用方经 fitToCorpusBudget 负责（2026-12-18 起 macOS 补上——
+/// 旧实现直传未裁剪，与 Windows AsrProtocol::FitHotwordsToCorpusBudget 不对齐；
+/// 标点名垫底注入后预算纪律必须双端一致，否则标点名会挤爆用户热词预算）。
 public enum ASRCorpus {
+    /// 与 Windows AsrProtocol.h 同值：直传热词 80 tokens、单词上限 10 tokens。
+    public static let tokenBudget = 80
+    public static let maxWordTokens = 10
+
+    /// 与 Windows AsrProtocol::EstimateHotwordTokens / hotword_select.py
+    /// estimate_tokens 同口径：非 ASCII 码点数 + (ASCII 数 + 2) / 3。
+    public static func estimateTokens(_ word: String) -> Int {
+        let cjk = word.unicodeScalars.filter { $0.value >= 0x80 }.count
+        let ascii = word.count - cjk
+        return max(cjk + (ascii + 2) / 3, word.isEmpty ? 0 : 1)
+    }
+
+    /// 按给定顺序逐词装入预算（超单词上限或累计超预算的丢弃）——调用方保证
+    /// 用户热词在前、标点名垫底，装不下时先丢标点。
+    public static func fitToCorpusBudget(_ hotwords: [String]) -> [String] {
+        var fitted: [String] = []
+        var used = 0
+        for word in hotwords {
+            let tokens = estimateTokens(word)
+            if tokens > maxWordTokens || used + tokens > tokenBudget { continue }
+            fitted.append(word)
+            used += tokens
+        }
+        return fitted
+    }
+
     public static func contextJSON(hotwords: [String], dialogContext: [String]) -> String? {
         var context: [String: Any] = [:]
         let words = hotwords

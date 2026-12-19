@@ -8,7 +8,7 @@
 
 - Control（control_rx，JSON）：`{"event":"home_icon_begin","size":50192}` → 二进制 chunk 裸写 ota_rx（icon 会话激活期间 voice_ble 路由到 SPIRAM 缓冲）→ `{"event":"home_icon_end","crc32":N}` → `{"event":"home_icon_reset"}`
 - State（state_tx）：`{"event":"home_icon_status","result":"<ok|crc|size|io|timeout|busy>"}`（短码控预算）
-- 文件头：`magic "VSI1" + version + w + h + bg(RGB888) + size`，后接 50176B ARGB8888 像素
+- 文件头（16B，小端，与固件 `home_icon_header_t` 同布局，见 `firmware/components/ui_status/ui_status.c`）：`magic "VSI1"(4) + version(1) + bg(RGB888,3) + width(2) + height(2) + data_size(4)`，后接 50176B ARGB8888 像素
 - bg 采样：图标边框像素众数（跳过 alpha<16）；全透明 → 保持默认 0xD8E6F0
 
 ## 实施步骤

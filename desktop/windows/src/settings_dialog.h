@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -103,6 +104,10 @@ private:
     // 启动频谱查看器（scripts/e2e_test/spectrogram_server.py，经 py/python 启动）。
     void OpenSpectrogramViewer();
     bool IsLabelControl(HWND control) const;
+    // 说明文字悬浮提示：更新 ⓘ 图标绑定的 Tooltip 文案。
+    void UpdateInfoTipText(HWND icon, const std::wstring& text);
+    // 自绘 ⓘ 图标（圆环 + 居中 i；颜色随系统热链接色）。
+    void DrawInfoIcon(const DRAWITEMSTRUCT& draw) const;
     int Dp(int px) const;
     // 按声明式布局表重新定位所有控件并按可见行数动态调整窗口高度。
     void Relayout();
@@ -112,6 +117,14 @@ private:
     void ApplyApiKeyLayout();
     // 提供方下拉框当前是否选中「本地语音识别」末位虚拟项（索引映射见 provider_combo.h）。
     bool ProviderComboLocalSelected() const;
+    // 提供方下拉框当前云端项对应的提供方（选中本地虚项时回退 config_.asr_provider；
+    // 调用方判断云端行显隐时须先排除本地项）。
+    AsrProvider SelectedCloudProvider() const;
+    // 重填「腾讯引擎模型」下拉：可选引擎 + 配置了列表外引擎时追加的原值
+    //（对齐 macOS rebuildTencentEnginePopupItems），并选中当前配置值。
+    void RebuildTencentEngineCombo();
+    // 识别模型族下拉当前选中项（索引 0=SenseVoice、1=Cohere；无控件时回退 SenseVoice）。
+    LocalAsrModel SelectedLocalModel() const;
 
     // 布局模型：把每行/块抽象为可独立显隐的条目，Relayout 统一应用定位。
     struct LayoutPart {
@@ -150,6 +163,10 @@ private:
     HWND api_key_edit_ = nullptr;
     HWND apply_trial_button_ = nullptr;
     HWND resource_combo_ = nullptr;
+    // 腾讯引擎模型下拉（选腾讯云时显示，对所有用户可见；对齐 macOS 设置页）。
+    HWND tencent_engine_combo_ = nullptr;
+    // 下拉各项对应的引擎 ID（显示文案随语言/翻译变化，保存时按索引映射回 ID）。
+    std::vector<std::string> tencent_engine_ids_;
     HWND hotwords_edit_ = nullptr;
     // 热词分区管理：分类下拉 + 新增/删除按钮；编辑框始终显示 loaded_hotword_category_
     // 分类的内容。分类增删改仅驻内存，随"保存"落盘，取消丢弃。
@@ -164,7 +181,19 @@ private:
     HWND tray_label_ = nullptr;
     HWND tray_refresh_button_ = nullptr;
     HWND tray_edit_ = nullptr;
-    HWND tray_hint_ = nullptr;
+    HWND tray_info_ = nullptr;
+    // 说明文字改悬浮提示后，各 ⓘ 图标与 Tooltip 文案存储（Tooltip 注册期间的稳定指针）。
+    HWND tooltip_hwnd_ = nullptr;
+    // 实际生效的 TOOLINFO 大小：无 comctl32 v6 清单时 v5 控件只接受 V1 大小。
+    UINT tooltip_toolinfo_size_ = 0;
+    std::vector<HWND> info_icon_controls_;
+    HWND voice_edit_info_ = nullptr;
+    HWND tencent_engine_info_ = nullptr;
+    HWND hotwords_info_ = nullptr;
+    std::wstring voice_edit_info_text_;
+    std::wstring tencent_engine_info_text_;
+    std::wstring hotwords_info_text_;
+    std::wstring tray_info_text_;
     HWND candidates_label_ = nullptr;
     HWND candidates_list_ = nullptr;
     HWND candidate_add_button_ = nullptr;
@@ -197,6 +226,9 @@ private:
     // 本地语音识别（原「本机麦克风」区合并进「语音识别」，见
     // Doc/Plan/asr-settings-local-provider-merge.md）：模型目录 + 有效性回显，
     // 选中提供方下拉框「本地语音识别」时显示；按住说话热键移托管盘菜单。
+    // 识别模型族（[local_asr].model）：SenseVoice 或 Cohere Transcribe 2.0 Nano
+    //（均多语种自动识别）。
+    HWND local_model_combo_ = nullptr;
     HWND local_mic_models_dir_edit_ = nullptr;
     HWND local_mic_models_dir_browse_button_ = nullptr;
     // 模型目录有效性回显（✓ 就绪 / ✗ 缺文件），与 Resolve+Validate 同口径。
@@ -286,6 +318,10 @@ private:
     static constexpr UINT kIdHotwordActivity = 2058;
     static constexpr UINT kIdHotwordTrayRefresh = 2059;
     static constexpr UINT kIdHotwordTrayEdit = 2060;
+    // 识别模型族下拉（本地语音识别区，选中「本地语音识别」时可见）。
+    static constexpr UINT kIdLocalModelCombo = 2061;
+    // 腾讯引擎模型下拉（选腾讯云时显示；对齐 macOS 设置页）。
+    static constexpr UINT kIdTencentEngineCombo = 2062;
 };
 
 } // namespace voicestick

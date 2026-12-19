@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import VoiceStickCore
 
@@ -6,7 +5,8 @@ import VoiceStickCore
 ///
 /// 通过 CreateAsrVocab / UpdateAsrVocab / GetAsrVocabList 接口自动管理名为
 /// "VoiceStick-Hotwords" 的热词表，返回 VocabId 供 WebSocket ASR 引用。
-/// 签名采用 TC3-HMAC-SHA256（腾讯云 API 3.0 标准）。
+/// 签名与请求头构造在 Core `TencentTC3Signer`（TC3-HMAC-SHA256，腾讯云 API 3.0 标准），
+/// 与 Windows `TencentAsrVocabClient::BuildRequestHeaders` 同口径。
 ///
 /// 所有公共方法同步阻塞（内部 semaphore 等待 URLSession），调用方必须在后台线程调用。
 final class TencentASRVocabClient {
@@ -17,9 +17,6 @@ final class TencentASRVocabClient {
 
     private let config: AppConfig
 
-    private static let host = "asr.tencentcloudapi.com"
-    private static let service = "asr"
-    private static let version = "2019-06-14"
     private static let defaultVocabName = "VoiceStick-Hotwords"
     private static let requestTimeout: TimeInterval = 10
 
@@ -75,98 +72,60 @@ final class TencentASRVocabClient {
     }
 
     // ============================================================
-    // TC3-HMAC-SHA256 签名
-    // ============================================================
-
-    static func hmacSHA256(key: Data, message: Data) -> Data {
-        Data(HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: key)))
-    }
-
-    static func sha256Hex(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// 返回完整 Authorization 头值。
-    static func tc3Authorization(secretID: String, secretKey: String, action: String,
-                                 payload: String, timestamp: Int64) -> String {
-        let date = utcDateString(from: timestamp)
-        let credentialScope = "\(date)/\(service)/tc3_request"
-
-        let canonicalHeaders =
-            "content-type:application/json; charset=utf-8\n" +
-            "host:\(host)\n" +
-            "x-tc-action:\(action.lowercased())\n"
-        let signedHeaders = "content-type;host;x-tc-action"
-        let hashedPayload = sha256Hex(Data(payload.utf8))
-        let canonicalRequest =
-            "POST\n/\n\n" +
-            canonicalHeaders + "\n" +
-            signedHeaders + "\n" +
-            hashedPayload
-
-        let stringToSign =
-            "TC3-HMAC-SHA256\n" +
-            "\(timestamp)\n" +
-            credentialScope + "\n" +
-            sha256Hex(Data(canonicalRequest.utf8))
-
-        let secretDate = hmacSHA256(key: Data("TC3\(secretKey)".utf8), message: Data(date.utf8))
-        let secretService = hmacSHA256(key: secretDate, message: Data(service.utf8))
-        let secretSigning = hmacSHA256(key: secretService, message: Data("tc3_request".utf8))
-        let signature = hmacSHA256(key: secretSigning, message: Data(stringToSign.utf8))
-            .map { String(format: "%02x", $0) }.joined()
-
-        return "TC3-HMAC-SHA256 Credential=\(secretID)/\(credentialScope), " +
-            "SignedHeaders=\(signedHeaders), Signature=\(signature)"
-    }
-
-    private static func utcDateString(from timestamp: Int64) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
-    }
-
-    // ============================================================
     // REST API 调用（同步）
     // ============================================================
 
     private func callAPI(_ action: String, payload: String) -> String {
         let timestamp = Int64(Date().timeIntervalSince1970)
-        let authorization = Self.tc3Authorization(
+
+        var request = URLRequest(url: URL(string: "https://\(TencentTC3Signer.asrHost)/")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = Self.requestTimeout
+        // X-TC-Action 必须保持 Action 原始大小写（腾讯云大小写敏感，小写回 InvalidAction）。
+        // 修复前这里发的是 action.lowercased()，热词表自动同步因此从未生效。
+        for header in TencentTC3Signer.asrHTTPHeaders(
             secretID: config.activeTencentSecretID,
             secretKey: config.activeTencentSecretKey,
             action: action,
             payload: payload,
             timestamp: timestamp
-        )
-
-        var request = URLRequest(url: URL(string: "https://\(Self.host)/")!)
-        request.httpMethod = "POST"
-        request.timeoutInterval = Self.requestTimeout
-        request.setValue(authorization, forHTTPHeaderField: "Authorization")
-        request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.setValue(action.lowercased(), forHTTPHeaderField: "X-TC-Action")
-        request.setValue("\(timestamp)", forHTTPHeaderField: "X-TC-Timestamp")
-        request.setValue(Self.version, forHTTPHeaderField: "X-TC-Version")
-        request.setValue("ap-guangzhou", forHTTPHeaderField: "X-TC-Region")
+        ) {
+            request.setValue(header.value, forHTTPHeaderField: header.name)
+        }
         request.httpBody = Data(payload.utf8)
 
         let semaphore = DispatchSemaphore(value: 0)
         var responseBody = ""
-        URLSession.shared.dataTask(with: request) { data, _, error in
+        URLSession.shared.dataTask(with: request) { data, response, error in
             defer { semaphore.signal() }
             if let error {
                 NSLog("Tencent vocab API \(action) failed: \(error.localizedDescription)")
                 return
+            }
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                NSLog("Tencent vocab API \(action) failed: HTTP \(http.statusCode)")
             }
             if let data {
                 responseBody = String(data: data, encoding: .utf8) ?? ""
             }
         }.resume()
         semaphore.wait()
+        Self.logAPIError(action: action, body: responseBody)
         return responseBody
+    }
+
+    /// 业务错误（Response.Error）落日志：此前失败完全静默（InvalidAction 被吞成「没查到词表」），
+    /// 热词同步失效数月无人察觉。只记日志，不改变调用方语义。
+    private static func logAPIError(action: String, body: String) {
+        guard let data = body.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let responseObject = root["Response"] as? [String: Any],
+              let errorObject = responseObject["Error"] as? [String: Any] else { return }
+        let code = errorObject["Code"] as? String ?? ""
+        // 腾讯云部分鉴权类错误消息会回显 SecretId，落日志前抹掉。
+        let message = (errorObject["Message"] as? String ?? "")
+            .replacingOccurrences(of: "AKID[A-Za-z0-9]+", with: "AKID***", options: .regularExpression)
+        NSLog("Tencent vocab API \(action) error: \(code) \(message)")
     }
 
     private func createVocab(name: String, words: [HotwordEntry], description: String) -> String {

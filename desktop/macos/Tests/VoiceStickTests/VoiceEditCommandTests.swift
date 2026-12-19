@@ -599,10 +599,72 @@ private func runVoiceEditCaretFallbackTests() {
 
 // ---- 入口 ----
 
+// ---- 2026-12-10「删除不要时限 / 鼠标选中的内容可以删除」：选区删除资格与盲删窗 ----
+//（与 Windows core_tests_voice_edit.cc 的 TestVoiceEditSelectionDeleteAndWindow 同向量）
+private func runVoiceEditSelectionDeleteTests() {
+    // 选区删除资格 = 字段可读（state 非 nil）+ 选区非空；长度任意 = 不限字数。
+    check(VoiceEditPlanner.selectionDeleteEligible(
+        FocusedFieldState(text: "手打的这一段", caretUTF16: 10, selectionLength: 6)),
+        "selection: 有选区可删")
+    check(!VoiceEditPlanner.selectionDeleteEligible(nil),
+          "selection: 读不到字段不删（不盲删）")
+    check(!VoiceEditPlanner.selectionDeleteEligible(
+        FocusedFieldState(text: "你好世界", caretUTF16: 4, selectionLength: 0)),
+        "selection: 折叠光标回落注入文本删除")
+    check(!VoiceEditPlanner.selectionDeleteEligible(
+        FocusedFieldState(text: "", caretUTF16: 0, selectionLength: nil)),
+        "selection: selectionLength 未知不删")
+
+    // 盲删窗：0/负数 = 关闭（2026-12-10 起默认 0，含刚注入的 elapsed=0）；
+    // >0 才按注入后秒数开窗（旧 8s 行为作为显式配置的逃生舱保留）。
+    check(!VoiceEditPlanner.unverifiedWindowOpen(seconds: 0, elapsed: 0),
+          "window: 0 关闭（刚注入也不盲删）")
+    check(!VoiceEditPlanner.unverifiedWindowOpen(seconds: 0, elapsed: 3),
+          "window: 0 关闭")
+    check(!VoiceEditPlanner.unverifiedWindowOpen(seconds: -1, elapsed: 0),
+          "window: 负数关闭")
+    check(VoiceEditPlanner.unverifiedWindowOpen(seconds: 8, elapsed: 0),
+          "window: 8s 内开")
+    check(VoiceEditPlanner.unverifiedWindowOpen(seconds: 8, elapsed: 8),
+          "window: 边界含 8s")
+    check(!VoiceEditPlanner.unverifiedWindowOpen(seconds: 8, elapsed: 8.5),
+          "window: 超窗关")
+}
+
+// ---- WIN命令（2026-12-10 F13）：整句白名单（与 Windows ParseWinCommand 同向量）----
+private func runWinCommandParserTests() {
+    let copy: VoiceWinCommand? = .copy
+    let paste: VoiceWinCommand? = .paste
+    let cut: VoiceWinCommand? = .cut
+    check(VoiceEditParser.parseWinCommand("复制") == copy, "winCommand: 复制")
+    check(VoiceEditParser.parseWinCommand("拷贝") == copy, "winCommand: 拷贝")
+    check(VoiceEditParser.parseWinCommand("复制一下") == copy, "winCommand: 复制一下")
+    check(VoiceEditParser.parseWinCommand("请复制") == copy, "winCommand: 礼貌前缀")
+    check(VoiceEditParser.parseWinCommand("帮我复制") == copy, "winCommand: 帮我前缀")
+    check(VoiceEditParser.parseWinCommand("复制。") == copy, "winCommand: 尾标点剥离")
+    check(VoiceEditParser.parseWinCommand("复制吧") == copy, "winCommand: 语气尾剥离")
+    check(VoiceEditParser.parseWinCommand("  复制  ") == copy, "winCommand: 首尾空白")
+    check(VoiceEditParser.parseWinCommand("粘贴") == paste, "winCommand: 粘贴")
+    check(VoiceEditParser.parseWinCommand("粘贴一下") == paste, "winCommand: 粘贴一下")
+    check(VoiceEditParser.parseWinCommand("请帮我粘贴") == paste, "winCommand: 请帮我粘贴")
+    check(VoiceEditParser.parseWinCommand("剪切") == cut, "winCommand: 剪切")
+    check(VoiceEditParser.parseWinCommand("剪切一下") == cut, "winCommand: 剪切一下")
+    check(VoiceEditParser.parseWinCommand("麻烦剪切") == cut, "winCommand: 麻烦剪切")
+    // 非整句/歧义一律不命中（按普通文本上屏，避免吞掉正常口述）。
+    check(VoiceEditParser.parseWinCommand("复制粘贴") == nil, "winCommand: 并列词不命中")
+    check(VoiceEditParser.parseWinCommand("复制一下试试") == nil, "winCommand: 后接文字不命中")
+    check(VoiceEditParser.parseWinCommand("请把这段复制到别处") == nil, "winCommand: 长句不命中")
+    check(VoiceEditParser.parseWinCommand("删除") == nil, "winCommand: 删除走语音删除")
+    check(VoiceEditParser.parseWinCommand("") == nil, "winCommand: 空串")
+    check(VoiceEditParser.parseWinCommand("。。") == nil, "winCommand: 纯标点")
+}
+
 func runVoiceEditCommandTests() {
     runVoiceEditParserPositiveTests()
     runVoiceEditParserNegativeTests()
     runVoiceEditPlannerTests()
     runVoiceEditUndoPhraseTests()
     runVoiceEditCaretFallbackTests()
+    runVoiceEditSelectionDeleteTests()
+    runWinCommandParserTests()
 }
