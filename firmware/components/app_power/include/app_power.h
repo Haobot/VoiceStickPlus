@@ -34,10 +34,13 @@ extern power_mode_t s_power_reported_mode;
 
 // 电源/显示定时器与状态推导入口（原 main.c）。
 bool display_keep_awake(void);
+bool primary_button_held(void);
+void release_recording_pm_locks(void);
 bool poweroff_allowed_now(void);
 bool is_external_powered(void);
 void power_log_refresh_mode(void);
 void sensor_poll_kick(uint32_t bit);
+void enter_power_off(void);
 void restart_display_dim_timer(void);
 void restart_display_off_timer(void);
 void restart_poweroff_timer(void);

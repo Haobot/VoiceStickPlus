@@ -163,6 +163,11 @@
   `sensor_poll_kick`；**main.c 2,608 → 2,545 行（−63；累计 4,204 → 2,545，−1,659 / 39.5%）**，
   bin 0x1cd700。验证：build、9 host、size guard、release_guard 全过；真机 flash 后
   latency bench 1 个 boot+audio session 正常（init 68566µs first frame / 322.9ms host cold）。
+- 第六批再补：`enter_power_off`（116 行，deep sleep 收尾+唤醒源保护）也移入 app_power；
+  `primary_button_held` / `release_recording_pm_locks` 改 extern 并加原型；补 bmi270/stick_s3_board/
+  esp_sleep/gpio/rtc_io include + REQUIRES。**main.c 2,545 → 2,428 行（−117；累计 4,204 → 2,428，
+  −1,776 / 42.2%）**，bin 0x1cd620。验证：build、9 host、size guard、release_guard 全过；真机
+  flash 后 latency bench 1 个 boot+audio session：boot→广播 1004ms，first frame 67566µs，host 96.6ms。
 
 
 ## 3. 验证

@@ -276,7 +276,7 @@ static void sensor_poll_imu(void);
 // app 任务上下文（如关机前按住检查）用此活读判定；编码器 absent 时退化为纯 GPIO 判定。
 // 小米语音键无本地 GPIO：以 ATVV 会话 STREAMING 态代替（MIC_OPEN 后未 STOP）。
 // esp_timer 上下文（双击/hold 阈值定时器）改用 primary_button_held_from_timer()。
-static bool primary_button_held(void)
+bool primary_button_held(void)
 {
     if (gpio_get_level(STICK_S3_PIN_BUTTON_FRONT) == 0) {
         return true;
@@ -342,7 +342,7 @@ static esp_err_t acquire_recording_pm_locks(void)
     return ESP_OK;
 }
 
-static void release_recording_pm_locks(void)
+void release_recording_pm_locks(void)
 {
     if (!s_recording_pm_locked) {
         return;
@@ -521,123 +521,6 @@ static void start_host_response_timer(void)
 
 // S3 关机。阶段 2 走路径 B（deep sleep），阶段 3 升级为路径 A（M5PM1 真关机 + IMU 唤醒）。
 // 允许 BLE 连接态关机（关机即断连）；USB 供电/录音/OTA 时跳过并重启计时器。
-static void enter_power_off(void)
-{
-    if (s_recording || s_ota_updating || voice_ble_ota_is_active() ||
-        voice_net_ota_is_active()) {
-        restart_poweroff_timer();
-        return;
-    }
-
-    if (is_external_powered()) {
-        ESP_LOGI(TAG, "skip power off while charging or USB powered");
-        restart_poweroff_timer();
-        return;
-    }
-
-    bool charging = false;
-    bool usb_powered = false;
-    esp_err_t power_err = stick_s3_board_battery_charging(&charging);
-    if (power_err == ESP_OK) {
-        power_err = stick_s3_board_usb_powered(&usb_powered);
-    }
-    if (power_err == ESP_OK && (charging || usb_powered)) {
-        s_battery_charging = charging;
-        s_usb_powered = usb_powered;
-        ESP_LOGI(TAG, "skip power off after fresh power check charging=%d usb=%d",
-                 charging, usb_powered);
-        restart_poweroff_timer();
-        return;
-    }
-
-    const gpio_num_t wake_gpio = STICK_S3_PIN_BUTTON_FRONT;
-
-    // 关机前收尾：关背光、停录音 PM 锁。
-    release_recording_pm_locks();
-    ESP_ERROR_CHECK_WITHOUT_ABORT(ui_status_set_brightness(0));
-
-    // 路径 A（M5PM1 真关机 + BMI270 拿起唤醒）暂禁用：关机位 0x0C=0xA1 与 PYG4 WAKE 配置
-    // 在无法获取串口日志的情况下难以验证，且若关机未真正执行会污染后续 deep sleep 唤醒源。
-    // 待串口日志恢复后单独调试启用。当前 S3 走路径 B（deep sleep），前键 ext1 唤醒。
-#if 0
-    if (bmi270_present()) {
-        esp_err_t wake_err = bmi270_enable_pickup_wake();
-        if (wake_err == ESP_OK) {
-            ESP_LOGI(TAG, "power off via M5PM1 shutdown (path A), IMU pickup wake armed");
-            stick_s3_board_power_off();
-            ESP_LOGW(TAG, "M5PM1 shutdown did not power off, fallback to deep sleep");
-        } else {
-            ESP_LOGW(TAG, "pickup wake setup failed, fallback to deep sleep: %s",
-                     esp_err_to_name(wake_err));
-        }
-    } else {
-        ESP_LOGI(TAG, "BMI270 absent, power off via deep sleep (path B)");
-    }
-#endif
-
-    // 路径 B：ESP32 deep sleep，前键 ext1 唤醒。
-    ESP_LOGI(TAG, "entering power off (deep sleep path B), wake on front button GPIO%d",
-             wake_gpio);
-
-    /* 关机前优雅断开 BLE：直接 deep sleep 会让链路无声消失，对端只能靠
-       supervision timeout 发现（WinRT 对静默消失的空闲连接甚至可能不投递
-       断连事件，主机侧留存"已连接"僵尸会话，设备唤醒重播后无法回连，
-       卡 pairing 屏）。先 terminate 让主机立刻收到断连事件再睡。超时也
-       继续睡，不阻塞关机。 */
-    if (voice_ble_is_connected()) {
-        (void)voice_ble_disconnect(1000);
-    }
-
-    /* 关机准备（关背光/面板、断 L3B 麦克风供电）必须放在所有可能中止的分支之后：
-       旧顺序在 ext1 配置失败或主键仍按住而中止时已执行不可逆准备，导致设备仍在运行
-       但屏幕永久黑、麦克风断电。见 Doc/Plan/architecture-review-... P1-A5。 */
-
-    /* Clear any stale wakeup source bits left over from light sleep / esp_pm
-       configuration (e.g. gpio_wakeup_enable on the PMIC IRQ line). Without
-       this the chip can wake immediately from an unrelated trigger. */
-    (void)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-
-    /* Keep RTC peripherals powered so the internal pull-up on the wake pin
-       remains effective in deep sleep; combined with the explicit RTC pull-up
-       below this prevents GPIO%d from floating low and self-waking. */
-    (void)esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
-    (void)rtc_gpio_pulldown_dis(wake_gpio);
-    (void)rtc_gpio_pullup_en(wake_gpio);
-
-    esp_err_t err = esp_sleep_enable_ext1_wakeup_io(1ULL << wake_gpio,
-                                                    ESP_EXT1_WAKEUP_ANY_LOW);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "enable deep sleep wake failed: %s", esp_err_to_name(err));
-        restart_poweroff_timer();
-        return;
-    }
-
-    /* Wait for the wake pin to settle high (button release bounce, parasitic
-       capacitance, etc.). If it stays low we would just wake up immediately
-       after esp_deep_sleep_start(), so abort and retry later. */
-    int wait_ms = 0;
-    while (primary_button_held() && wait_ms < 200) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-        wait_ms += 10;
-    }
-    if (primary_button_held()) {
-        ESP_LOGW(TAG, "front button still low after %d ms, abort power off", wait_ms);
-        restart_poweroff_timer();
-        return;
-    }
-
-    ESP_LOGI(TAG, "power off go (wait_ms=%d level=%d)", wait_ms,
-             gpio_get_level(wake_gpio));
-    // 进 S3 前记录关机段起点；RTC RAM 锚点与 flush 由 power_log 组件内部处理。
-    // 放在所有中止检查之后，确保只在真正 commit 深睡时落一条 S3 记录。
-    s_power_reported_mode = POWER_MODE_S3_POWER_OFF;
-    power_log_note_mode(POWER_MODE_S3_POWER_OFF);
-    // 到这里已不可能中止：执行不可逆的关机准备，然后立刻深睡。
-    ui_status_prepare_deep_sleep();
-    stick_s3_board_prepare_deep_sleep();
-    esp_deep_sleep_start();
-}
-
 static bool app_ui_allows_recording_start(void)
 {
     return s_app_ui_state != APP_UI_STATE_PENDING_CONFIRMATION;
