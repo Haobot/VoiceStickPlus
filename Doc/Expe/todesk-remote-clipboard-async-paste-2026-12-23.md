@@ -4,7 +4,7 @@
 - 现场：macOS 本机 VoiceStick（2.6.0）→ ToDesk Mac 主控端（bundle `com.youqu.todesk.mac`，会话 GT37）→ Windows 被控端 → 记事本
 - 相关文件：`desktop/macos/Sources/VoiceStickCore/RemoteDesktopClipboard.swift`、`desktop/macos/Sources/VoiceStickApp/InputInjector.swift`、`desktop/macos/Sources/VoiceStickCore/VoiceStickCoordinator.swift`（成对符号回移）、`desktop/macos/Tests/VoiceStickTests/RemoteDesktopClipboardTests.swift`
 - 相关反馈：`Doc/Plan/user-feedback-backlog.md` F3
-- 修复 commit：本轮（`git log --grep 'ToDesk'`）
+- 修复 commit：`64056023`
 
 ## 症状
 
