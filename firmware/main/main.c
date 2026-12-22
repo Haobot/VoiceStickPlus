@@ -174,7 +174,7 @@ static QueueHandle_t s_app_event_queue;
 static button_handle_t s_front_button;
 static button_handle_t s_side_button;
 static int64_t s_primary_down_us;
-static int64_t s_secondary_down_us;
+int64_t s_secondary_down_us;
 static uint32_t s_primary_session_id;
 bool s_double_click_pending;          // 等待第二次按下（双击窗口内）
 static bool s_double_click_second_press;     // 第二次按下进行中，忽略其释放
@@ -187,9 +187,9 @@ static int64_t s_click_to_talk_first_click_us;  // click_to_talk 模式首次点
 bool s_click_to_talk_pending_start;      // click_to_talk 首击后等双击窗口确认启动
 // 侧键双击检测：与主键独立。单击延迟到双击窗口超时后确认为 button_click；窗口内第二击发
 // button_double_click。用于桌面端把侧键单击/双击映射到不同语义（进体感 vs 恢复上次输入）。
-static bool s_side_click_pending;                // 侧键等待第二击（双击窗口内）
-static uint32_t s_side_pending_duration_ms;      // 暂存第一次侧键短按时长（窗口超时后补发 button_click）
-static esp_timer_handle_t s_side_double_click_timer;
+bool s_side_click_pending;                // 侧键等待第二击（双击窗口内）
+uint32_t s_side_pending_duration_ms;      // 暂存第一次侧键短按时长（窗口超时后补发 button_click）
+esp_timer_handle_t s_side_double_click_timer;
 
 // power_log 模式钩子状态：叠加优先级 录音/OTA > 广播 > 屏幕态（S0/S1/S2）。
 // s_power_screen_mode 单独跟踪屏幕态，录音/广播/OTA 结束后据此恢复上报模式；
@@ -525,69 +525,6 @@ void queue_ui_state_event(const char *state, const char *text)
 // ---- 运行时主页图标（Windows 托盘「更换设备图标」）----
 // voice_ble 校验 CRC 后在 app 任务内回调（APP_EVENT_HOME_ICON_APPLY 路径），
 // SPIFFS 写 + LVGL 换图/恢复都封装在 ui_status（组件内聚，main 只接线）。
-static void side_double_click_timer_cb(void *arg)
-{
-    (void)arg;
-    if (!s_side_click_pending) {
-        return;
-    }
-    s_side_click_pending = false;
-    ESP_LOGI(TAG, "button side single-click (double-click window timeout)");
-    (void)voice_ble_send_button_click("secondary", s_side_pending_duration_ms, 0, NULL);
-}
-
-// 侧键释放：单击延迟到双击窗口超时后确认；窗口内第二击直接发 button_double_click。
-// 桌面端据此把侧键单击/双击映射到不同语义（单击进体感、双击恢复上次输入）。
-// 网关模式下侧键改为「设备切换器」（本地处理，不进双击窗口）：短按一次预览当前目标，
-// 3s 内再短按一次轮流切换；录音进行中保留取消语义（转发桌面端）。
-static void handle_side_up(void)
-{
-    const uint32_t duration_ms = elapsed_button_ms(s_secondary_down_us);
-    s_secondary_down_us = 0;
-    ESP_LOGI(TAG, "side_up: gateway=%d rec=%d preview=%d dur=%" PRIu32,
-             gateway_mode_get() == GATEWAY_MODE_GATEWAY, (int)s_recording,
-             (int)s_side_switch_preview, duration_ms);
-
-    if (gateway_mode_get() == GATEWAY_MODE_GATEWAY) {
-        if (s_recording) {
-            ESP_LOGI(TAG, "侧键: 录音中，转发取消语义");
-            (void)voice_ble_send_button_click("secondary", duration_ms, 0, NULL);
-            return;
-        }
-        if (s_side_switch_preview) {
-            side_switch_cycle();
-        } else {
-            side_switch_show_current();
-        }
-        return;
-    }
-
-    // 双击窗口内第二次释放：确认双击。
-    if (s_side_click_pending) {
-        s_side_click_pending = false;
-        (void)esp_timer_stop(s_side_double_click_timer);
-        ESP_LOGI(TAG, "button side double-click");
-        (void)voice_ble_send_button_double_click("secondary", NULL);
-        return;
-    }
-
-    // 第一次释放：进入双击窗口，暂缓单击语义。
-    s_side_click_pending = true;
-    s_side_pending_duration_ms = duration_ms;
-    (void)esp_timer_start_once(s_side_double_click_timer,
-                               DOUBLE_CLICK_WINDOW_MS * 1000ULL);
-}
-
-static esp_err_t init_side_double_click_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = side_double_click_timer_cb,
-        .name = "side_double_click",
-        .skip_unhandled_events = true,
-    };
-    return esp_timer_create(&timer_args, &s_side_double_click_timer);
-}
-
 static void handle_primary_down(app_input_source_t source, uint32_t request_id)
 {
     (void)request_id;

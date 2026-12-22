@@ -3,6 +3,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include "esp_timer.h"
 #include "esp_err.h"
 #include <stdint.h>
 
@@ -39,3 +40,11 @@ void front_button_up_cb(void *button_handle, void *usr_data);
 void side_button_down_cb(void *button_handle, void *usr_data);
 void side_button_up_cb(void *button_handle, void *usr_data);
 void ble_connection_cb(bool connected);
+
+void side_double_click_timer_cb(void *arg);
+void handle_side_up(void);
+esp_err_t init_side_double_click_timer(void);
+extern int64_t s_secondary_down_us;
+extern bool s_side_click_pending;
+extern esp_timer_handle_t s_side_double_click_timer;
+extern uint32_t s_side_pending_duration_ms;

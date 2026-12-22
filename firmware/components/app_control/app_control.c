@@ -15,6 +15,7 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "gateway_keymap.h"
+#include "gateway_mode.h"
 #include "gateway_targets.h"
 #include "nvs.h"
 #include "voice_ble.h"
@@ -22,6 +23,8 @@
 #include "ui_status.h"
 
 static const char *TAG = "voice_stick";
+
+#define DOUBLE_CLICK_WINDOW_MS 500
 
 // 过渡期共享状态（声明见 app_control.h）。
 bool s_show_imu_debug = false;
@@ -468,4 +471,67 @@ void side_button_up_cb(void *button_handle, void *usr_data)
 void ble_connection_cb(bool connected)
 {
     queue_app_event(connected ? APP_EVENT_BLE_CONNECTED : APP_EVENT_BLE_DISCONNECTED);
+}
+
+void side_double_click_timer_cb(void *arg)
+{
+    (void)arg;
+    if (!s_side_click_pending) {
+        return;
+    }
+    s_side_click_pending = false;
+    ESP_LOGI(TAG, "button side single-click (double-click window timeout)");
+    (void)voice_ble_send_button_click("secondary", s_side_pending_duration_ms, 0, NULL);
+}
+
+// 侧键释放：单击延迟到双击窗口超时后确认；窗口内第二击直接发 button_double_click。
+// 桌面端据此把侧键单击/双击映射到不同语义（单击进体感、双击恢复上次输入）。
+// 网关模式下侧键改为「设备切换器」（本地处理，不进双击窗口）：短按一次预览当前目标，
+// 3s 内再短按一次轮流切换；录音进行中保留取消语义（转发桌面端）。
+void handle_side_up(void)
+{
+    const uint32_t duration_ms = elapsed_button_ms(s_secondary_down_us);
+    s_secondary_down_us = 0;
+    ESP_LOGI(TAG, "side_up: gateway=%d rec=%d preview=%d dur=%" PRIu32,
+             gateway_mode_get() == GATEWAY_MODE_GATEWAY, (int)s_recording,
+             (int)s_side_switch_preview, duration_ms);
+
+    if (gateway_mode_get() == GATEWAY_MODE_GATEWAY) {
+        if (s_recording) {
+            ESP_LOGI(TAG, "侧键: 录音中，转发取消语义");
+            (void)voice_ble_send_button_click("secondary", duration_ms, 0, NULL);
+            return;
+        }
+        if (s_side_switch_preview) {
+            side_switch_cycle();
+        } else {
+            side_switch_show_current();
+        }
+        return;
+    }
+
+    // 双击窗口内第二次释放：确认双击。
+    if (s_side_click_pending) {
+        s_side_click_pending = false;
+        (void)esp_timer_stop(s_side_double_click_timer);
+        ESP_LOGI(TAG, "button side double-click");
+        (void)voice_ble_send_button_double_click("secondary", NULL);
+        return;
+    }
+
+    // 第一次释放：进入双击窗口，暂缓单击语义。
+    s_side_click_pending = true;
+    s_side_pending_duration_ms = duration_ms;
+    (void)esp_timer_start_once(s_side_double_click_timer,
+                               DOUBLE_CLICK_WINDOW_MS * 1000ULL);
+}
+
+esp_err_t init_side_double_click_timer(void)
+{
+    const esp_timer_create_args_t timer_args = {
+        .callback = side_double_click_timer_cb,
+        .name = "side_double_click",
+        .skip_unhandled_events = true,
+    };
+    return esp_timer_create(&timer_args, &s_side_double_click_timer);
 }

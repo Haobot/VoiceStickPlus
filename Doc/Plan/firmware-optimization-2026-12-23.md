@@ -211,6 +211,9 @@
 - 第六批再补 13：front/side button + ble connection 的 5 个薄回调包装移入 app_control。
   **main.c 1,879 → 1,846 行（−33；累计 4,204 → 1,846，−56.1%）**，bin 0x1cd3d0。
   build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第六批再补 14：侧键双击窗口/`handle_side_up`/init 移入 app_control；暴露 4 个侧键状态，
+  补 gateway_mode include + DOUBLE_CLICK_WINDOW_MS。**main.c 1,846 → 1,783 行（−63；累计
+  4,204 → 1,783，−57.6%）**，bin 0x1cd3e0。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证
