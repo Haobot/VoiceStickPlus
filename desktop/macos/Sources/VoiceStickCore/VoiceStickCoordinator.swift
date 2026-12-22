@@ -159,6 +159,13 @@ public final class VoiceStickCoordinator {
     /// 选区长度；App 侧 AX 实现，nil=不可验证）。隐私约束同 readFocusedFieldText：
     /// 字段全文只在内存参与校验，不落库、不上传、不写日志内容。
     public var readFocusedFieldState: (() -> FocusedFieldState?)?
+    /// 2026-12-23 远控窗口字段探针（ToDesk 等）：macOS AX 只能看到主控窗口，
+    /// 读不到被控端字段/光标。App 层用「Cmd+A → Cmd+C → 读本机剪贴板 → Cmd+End」
+    /// 读出字段全文并把光标置于文末，返回合成 FocusedFieldState（caret=UTF-16 长度、
+    /// selectionLength=0）；失败/非远控返回 nil。必须只在语音编辑指令轮调用。
+    public var probeRemoteFocusedFieldState: (() -> FocusedFieldState?)?
+    /// 远控窗口全选（targeted 整字段重写路径用）：App 层发带真实修饰键事件的 Cmd+A。
+    public var selectAllRemoteFocusedField: (() -> Void)?
     /// targeted 编辑平台出口（App 侧 AX 实现）：设置焦点字段选区（UTF-16
     /// location+length，只写选区不写 Value），成功返回 true；nil/失败 = 平台能力
     /// 不可用时按不可验证拒绝（targeted 恒 verified，严禁盲改）。
@@ -3187,7 +3194,7 @@ public final class VoiceStickCoordinator {
 
         // 字段读取提前（2026-12-10）：一次读取同时供「选区删除」与 L1 校验使用，
         // 因此必须早于 L0 注入记录闸（手打文本 + 鼠标全选时根本没有注入记录）。
-        let fieldState = readFocusedFieldStateForVoiceEdit()
+        let fieldState = readFocusedFieldStateForVoiceEdit(allowRemoteProbe: true)
 
         // 选区删除（2026-12-10「鼠标选中的内容可以删除 / 不要时限 / 不限字数」）：
         // 选区非空 → 一次退格整段删除（长度任意），不依赖注入记录、不看任何时间窗。
@@ -3471,16 +3478,31 @@ public final class VoiceStickCoordinator {
     /// `voice_edit ax_manual=0/1 bundle=…`。闭包未装配/无 bundle id = 无第三级。
     private var manualAccessibilityRetriedBundles: Set<String> = []
 
-    private func readFocusedFieldStateForVoiceEdit() -> FocusedFieldState? {
+    private func readFocusedFieldStateForVoiceEdit(allowRemoteProbe: Bool = false) -> FocusedFieldState? {
         if let state = readFocusedFieldState?() { return state }
-        guard let enable = enableFocusedAppManualAccessibility,
-              let bundle = frontmostAppBundleID?(), !bundle.isEmpty,
-              !manualAccessibilityRetriedBundles.contains(bundle) else { return nil }
-        manualAccessibilityRetriedBundles.insert(bundle)
-        let enabled = enable()
-        NSLog("voice_edit ax_manual=%d bundle=%@", enabled ? 1 : 0, bundle)
-        guard enabled else { return nil }
-        return readFocusedFieldState?()
+        if let enable = enableFocusedAppManualAccessibility,
+           let bundle = frontmostAppBundleID?(), !bundle.isEmpty,
+           !manualAccessibilityRetriedBundles.contains(bundle) {
+            manualAccessibilityRetriedBundles.insert(bundle)
+            let enabled = enable()
+            NSLog("voice_edit ax_manual=%d bundle=%@", enabled ? 1 : 0, bundle)
+            if enabled, let state = readFocusedFieldState?() { return state }
+        }
+        // 2026-12-23：远控窗口（ToDesk 等）的 AX 只有主控窗口，字段状态读不到。
+        // 仅语音编辑指令轮显式打开 allowRemoteProbe：经远控双向剪贴板摸一遍字段
+        // （App 层 probe；返回的 state 光标在文末）。applyMidlinePeriodStrip 等
+        // 每次粘贴都会跑的路径不传这个开关 —— 否则会在粘贴前发 Cmd+A/C 乱动字段。
+        if allowRemoteProbe,
+           RemoteDesktopClipboard.isRemoteDesktopViewer(frontmostAppBundleID?()),
+           let probe = probeRemoteFocusedFieldState {
+            if let state = probe() {
+                NSLog("voice_edit remote_probe=1 field_len=%d caret=%d sel=%d",
+                      state.text.utf16.count, state.caretUTF16 ?? -1, state.selectionLength ?? -1)
+                return state
+            }
+            NSLog("voice_edit remote_probe=0 bundle=%@", frontmostAppBundleID?() ?? "nil")
+        }
+        return nil
     }
 
     /// 失败日志（一行，只在失败路径打）：fail_stage 对应读取链失败环节；L0 类
@@ -3628,7 +3650,7 @@ public final class VoiceStickCoordinator {
             }
             if !inRecent {
                 if config.voiceEdit.fieldScope,
-                   let fieldState = readFocusedFieldStateForVoiceEdit(),
+                   let fieldState = readFocusedFieldStateForVoiceEdit(allowRemoteProbe: true),
                    fieldState.text.utf16.count <= kVoiceEditMaxVerifiableFieldUTF16,
                    !VoiceTargetedMatcher.occurrences(
                        of: command.target, in: fieldState.text).isEmpty {
@@ -3825,7 +3847,7 @@ public final class VoiceStickCoordinator {
             rejectChanged()
             return
         }
-        guard let fieldState = readFocusedFieldStateForVoiceEdit(),
+        guard let fieldState = readFocusedFieldStateForVoiceEdit(allowRemoteProbe: true),
               let caret = fieldState.caretUTF16, let selection = fieldState.selectionLength,
               fieldState.text.utf16.count <= kVoiceEditMaxVerifiableFieldUTF16 else {
             pendingClarification = nil
@@ -3963,7 +3985,7 @@ public final class VoiceStickCoordinator {
         _ command: VoiceTargetedCommand
     ) -> VoiceTargetedOutcome {
         guard isProcessTrusted?() ?? false else { return .failure(.accessibilityDenied) }
-        guard let fieldState = readFocusedFieldStateForVoiceEdit(),
+        guard let fieldState = readFocusedFieldStateForVoiceEdit(allowRemoteProbe: true),
               let caret = fieldState.caretUTF16, let selection = fieldState.selectionLength,
               fieldState.text.utf16.count <= kVoiceEditMaxVerifiableFieldUTF16 else {
             return .failure(.verifyUnavailable)
@@ -4185,6 +4207,11 @@ public final class VoiceStickCoordinator {
         context: VoiceTargetedEditContext
     ) {
         let generation = voiceEditGeneration
+        // 2026-12-23：远控窗口的 AX 选区写不到被控端字段 → 走整字段重写路径。
+        if RemoteDesktopClipboard.isRemoteDesktopViewer(frontmostAppBundleID?()) {
+            executeRemoteVoiceTargetedEdit(command: command, plan: plan, context: context)
+            return
+        }
         guard let writer = writeTargetedSelection, readTargetedSelectedText != nil else {
             // 平台能力缺失 = 不可验证：targeted 恒 verified → 拒绝（不修改）。
             logVoiceEditFailure(stage: "selected_range", code: VoiceTargetedFailureCode.verifyUnavailable.rawValue)
@@ -4208,6 +4235,50 @@ public final class VoiceStickCoordinator {
         verifyTargetedSelectionThenAct(
             command: command, plan: plan, context: context,
             generation: generation, fieldUTF16: fieldUTF16, attempt: 0)
+    }
+
+    /// 远控窗口的 targeted 编辑（2026-12-23）：AX 选区写不了被控端，改走
+    /// 「全选 → 粘贴整段终态文本」的整字段重写（当前 ToDesk 实测）。终态文本由
+    /// 计划时刻的 context + plan 确定（等价于把 occurrence 换成 replacement 后的
+    /// 字段全文）；终验复用 finalizeTargetedEdit 的字段文本比对。
+    private func executeRemoteVoiceTargetedEdit(
+        command: VoiceTargetedCommand, plan: VoiceTargetedPlan,
+        context: VoiceTargetedEditContext
+    ) {
+        let generation = voiceEditGeneration
+        guard let selectAll = selectAllRemoteFocusedField else {
+            logVoiceEditFailure(stage: "focused_element", code: VoiceTargetedFailureCode.verifyUnavailable.rawValue)
+            showVoiceTargetedFailureToast(.verifyUnavailable)
+            return
+        }
+        let expectedFinalText = context.fieldPrefix + plan.newRemainingText
+            + (context.hasRecordedNewline ? "\n" : "") + context.textAfterAnchor
+        let insertedLength: Int
+        switch plan.action {
+        case .delete: insertedLength = 0
+        case .replace(let replacement): insertedLength = replacement.utf16.count
+        }
+        let restoreCaretUTF16 = VoiceTargetedCursorMath.restoredCaret(
+            originalCaretUTF16: context.originalCaretUTF16,
+            rangeStartUTF16: context.anchorStartUTF16 + plan.occurrence.utf16Start,
+            rangeLengthUTF16: plan.occurrence.utf16Length,
+            insertedLengthUTF16: insertedLength)
+        NSLog("voice_targeted remote_rewrite=1 expected_len=%d", expectedFinalText.utf16.count)
+
+        selectAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            guard let self, generation == self.voiceEditGeneration else { return }
+            self.inputInjector.paste(text: expectedFinalText, pressEnter: false)
+            let verifyDelay = RemoteDesktopClipboard.remoteDesktopSettleDelay
+                + RemoteDesktopClipboard.remoteDesktopRestoreDelay + 0.2
+            DispatchQueue.main.asyncAfter(deadline: .now() + verifyDelay) { [weak self] in
+                guard let self, generation == self.voiceEditGeneration else { return }
+                self.finalizeTargetedEdit(
+                    expectedFinalText: expectedFinalText, preActionText: context.preActionText,
+                    plan: plan, restoreCaretUTF16: restoreCaretUTF16, context: context,
+                    command: command, generation: generation, attempt: 0)
+            }
+        }
     }
 
     /// 步骤 2（读回确认，可重试）+ 步骤 3（执行单次动作）+ 步骤 4/5 排程。
@@ -4308,7 +4379,7 @@ public final class VoiceStickCoordinator {
         // 光标恢复 best-effort（批次 2 交付 C：原位置+平移；末尾追加情形与批次 1
         // 「恢复段末/字段末」结果一致）。
         _ = writeTargetedSelection?(restoreCaretUTF16, 0)
-        let state = readFocusedFieldStateForVoiceEdit()
+        let state = readFocusedFieldStateForVoiceEdit(allowRemoteProbe: true)
         let textMatches = state?.text == expectedFinalText
         if textMatches,
            state?.caretUTF16 == restoreCaretUTF16,

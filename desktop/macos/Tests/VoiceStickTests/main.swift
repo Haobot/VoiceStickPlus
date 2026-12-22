@@ -68,6 +68,7 @@ runVoiceTargetedClarifyCoordinatorTests()
 runVoiceTargetedFieldScopeCoordinatorTests()
 runVoiceEditCaretFallbackCoordinatorTests()
 runVoiceEditUndoCoordinatorTests()
+runRemoteVoiceEditCoordinatorTests()
 runRemoteDesktopClipboardTests()
 
 let passed = totalChecks - failedChecks

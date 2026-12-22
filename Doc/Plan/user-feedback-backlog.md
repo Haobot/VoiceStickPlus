@@ -19,7 +19,7 @@
 |---|---|---|---|---|---|---|---|
 | F1 | 1 | `，。？！` 能识别；`（）——《 “”` 不能 | Bug / 能力边界 | ASR 标点、标点独词 | 2026-12-18 全量采样分层定位（裸词=映射层、破折号=引擎漂移、近音=同音表），热词注入 + 裸词成对已修，双端测试绿 | P1 | 代码已修，待真人验收 |
 | F2 | 2 前（未编号） | 可删单字、整句；不能删整行、整段 | 需求 / 澄清 | 语音删除粒度 | 动作只有 字/句/本次注入全部；行/段语义未定义 | P2 | 待澄清 |
-| F3 | 2 | AI 机器经 ToDesk 远程使用，VoiceStick 不生效 | Bug / 远控窗口注入 | 桌面端剪贴板注入 | **已复现（macOS 主控→ToDesk→Windows）：远端剪贴板异步同步，立即 Cmd+V 粘到旧剪贴板**；已加远控窗口 settle 0.5s + 还原 1.0s，真机通过；语音删除未验 | P1 | 已修复（macOS 语音输入） |
+| F3 | 2 | AI 机器经 ToDesk 远程使用，VoiceStick 不生效 | Bug / 远控窗口注入 | 桌面端剪贴板注入 | **已复现（macOS 主控→ToDesk→Windows）：远端剪贴板异步同步，立即 Cmd+V 粘到旧剪贴板**；已加远控窗口 settle 0.5s + 还原 1.0s，真机通过；并补远控字段探针，删除/替换已单测（真机复测待） | P1 | 已修复（macOS 输入 + 删除/替换） |
 | F4 | 3 | 多按键映射后，物理键盘方向键/回车按住只触发一次 | Bug | Windows 按键映射 LL 钩子 | **代码层实锤**：物理键被误判为遥控器键，吞掉后只补偿一次 down+up | **P0** | 已修复（待真机验收） |
 | F5 | 4 | 上下左右映射出来是小键盘数字 | Bug | Windows 按键注入 | **代码层实锤**：扩展键未带 `KEYEVENTF_EXTENDEDKEY` | **P0** | 已修复（待真机验收） |
 | F6 | 5 | 整句全选后删除，之前可用、后来不行 | Bug / 回归待查 | 语音删除选区校验 | 当前设计对非空选区明确拒绝；旧版行为需按版本复核 | P1 | 已修复（2026-12-10 选区删除） |
@@ -157,7 +157,7 @@ VoiceStick 跑在哪台机器、ToDesk 往哪个方向连，决定完全不同�
   - 若 A 的合成键被过滤 → 评估「本地中转」不可行，明确列为不支持场景；
   - 若 B → 先解决蓝牙可达性（USB 蓝牙适配器/配对），再验证会话内注入。
 - **验收口径**：在明确拓扑下，远程目标应用内完成一次语音输入 + 一次语音删除，日志可追溯注入目标。
-- **状态**：**已修复（macOS 语音输入，2026-12-23）；语音删除未验；Windows 版未改未验。**
+- **状态**：**已修复（macOS 语音输入 + 删除/替换，2026-12-23）；Windows 版未改未验。**
 
 **2026-12-23 现场复现与修复（拓扑 A：本机 macOS VoiceStick → ToDesk Mac 主控端 GT37 → Windows 记事本）**：
 
@@ -166,8 +166,9 @@ VoiceStick 跑在哪台机器、ToDesk 往哪个方向连，决定完全不同�
 - **不是合成键被过滤 / 不是修饰键问题**：CGEvent 鼠标点击菜单/滚轮、普通字符键都到达被控端；ToDesk 键鼠设置当时映射 `Command→Ctrl`、`Control→Win`、`Option→Alt`，实测 Control+V 打开 Windows 的 Win+V 剪贴板历史，证明 Cmd→Ctrl 映射成立——VoiceStick 原发的 **Cmd+V 是对的，别改成 Ctrl+V**。
 - **修复（macOS）**：新增 `RemoteDesktopClipboard`（bundle 子串判据含 todesk/anydesk/rustdesk/teamviewer/rdc.macos/screensharing 等）；远控窗口前台时 `settleDelay=0.5s` 再 Cmd+V、`restoreDelay=1.0s` 后再还原（普通 app 仍 0s / 0.2s）；`pairSymbolCaretDelay=0.15s+settleDelay`（成对符号 Left 回移须排在真正粘贴之后）；`InputInjector` 加 `pasteGeneration` 守卫。日志 `InputInjector paste remote_desktop bundle=… settle_ms=500 restore_ms=1000`。
 - **验证**：`swift run VoiceStickTests` **2653/2653**；release 重编 + 自签覆盖安装 `/Applications/VoiceStick.app` 并重启；02:21:43 用户真机说「一二三四。」→ 日志见 `InputInjector paste remote_desktop …` 与 `voice_edit record: len=5 app=com.youqu.todesk.mac` → 截图记事本出现「一二三四。」。
-- **未验/观察项**：语音删除/编辑未验（ToDesk AX 读不到被控端字段，`voice_edit ax_manual=0 bundle=com.youqu.todesk.mac`，依赖字段校验的语音编辑预计仍会拒绝）；重连前 0.5s 延迟也曾失败，断开重连后 0.2s 起成功（疑似会话级共享剪贴板状态，未确证；若再遇先确认 ToDesk 会话工具栏「共享剪贴板」开启）；其它远控 app 未实测；Windows 版 `input_injector_win.cc` 未改。
+- **未验/观察项**：语音删除/编辑（当日晚已修，见下条）；此前未验（ToDesk AX 读不到被控端字段，`voice_edit ax_manual=0 bundle=com.youqu.todesk.mac`，依赖字段校验的语音编辑预计仍会拒绝）；重连前 0.5s 延迟也曾失败，断开重连后 0.2s 起成功（疑似会话级共享剪贴板状态，未确证；若再遇先确认 ToDesk 会话工具栏「共享剪贴板」开启）；其它远控 app 未实测；Windows 版 `input_injector_win.cc` 未改。
 - **经验文档**：`Doc/Expe/todesk-remote-clipboard-async-paste-2026-12-23.md`。
+- **2026-12-23 晚追加（语音删除/替换）**：粘贴通过后，在远控记事本说「删除」「把 X 改成 Y」→ toast「当前应用无法确认光标位置，未删除」，日志 `voice_edit ... code=verify_unavailable` / `voice_targeted result=failure code=verify_unavailable`（根因：ToDesk 的 AX 只有主控窗口，读不到被控端字段/光标，`voice_edit ax_manual=0`）。修：新增 App 层 `RemoteDesktopFieldProbe`（快照剪贴板 → Cmd+A → Cmd+C → 轮询 changeCount 读回全文 → Cmd+End → 还原剪贴板）返回 `RemoteDesktopClipboard.probedFieldState(text:)`（caret=文末）；`readFocusedFieldStateForVoiceEdit(allowRemoteProbe:)` 只在语音编辑指令读点启用；删除走原 planner+Backspace；targeted 替换走整字段重写（全选→粘贴 `expectedFinalText`→复探针终验，`voice_targeted remote_rewrite=1`）；`InputInjector.sendKeyCombo` 补真实 modifier keyDown/Up（ToDesk 不认仅 flags 的组合键）。验证：swift tests **2669/2669**（新增 coordinator 回归：远控删除 + 远控替换「我去北京上班」→「我去上海上班」）；release 重编安装 02:43 PID 28914；**真机语音复测待用户确认**。边界：探针把光标移到文末；未适配「撤回/撤销」；其它远控 app 未测。
 
 ### F4 映射按键后物理键盘方向键/回车失去长按连发【P0】
 

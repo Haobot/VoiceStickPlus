@@ -126,12 +126,35 @@ final class InputInjector {
         if spec.command { flags.insert(.maskCommand) }
 
         guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+        // 2026-12-23：ToDesk 等远控窗口只认「真实修饰键按下序列」——只给主键设 flags
+        // 的 CGEvent（原实现）在 ToDesk 里 Cmd+A 不选中、Cmd+C 不复制；补上显式
+        // modifier keyDown → 主键 → modifier keyUp（对齐 sendCommandV 的事件形态）
+        // 后，全选/复制/语音编辑用的组合键才在远控窗口生效。普通 app 等价于真键盘。
+        var modifierKeys: [(CGKeyCode, CGEventFlags)] = []
+        if spec.control { modifierKeys.append((0x3B, .maskControl)) }
+        if spec.option { modifierKeys.append((0x3A, .maskAlternate)) }
+        if spec.shift { modifierKeys.append((0x38, .maskShift)) }
+        if spec.command { modifierKeys.append((0x37, .maskCommand)) }
+
+        var held = CGEventFlags()
+        for (code, flag) in modifierKeys {
+            held.insert(flag)
+            let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
+            down?.flags = held
+            down?.post(tap: .cghidEventTap)
+        }
         let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
         let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
         keyDown?.flags = flags
         keyUp?.flags = flags
         keyDown?.post(tap: .cghidEventTap)
         keyUp?.post(tap: .cghidEventTap)
+        for (code, flag) in modifierKeys.reversed() {
+            held.remove(flag)
+            let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+            up?.flags = held
+            up?.post(tap: .cghidEventTap)
+        }
     }
 
     func sendArrowUp() {

@@ -57,4 +57,12 @@ public enum RemoteDesktopClipboard {
     public static func pairSymbolCaretDelay(for bundleIdentifier: String?) -> TimeInterval {
         pairSymbolCaretBaseDelay + settleDelay(for: bundleIdentifier)
     }
+
+    /// 远控字段探针（App 层 Cmd+A → Cmd+C → 读剪贴板 → Cmd+End）读到全文后的
+    /// 合成字段状态：选区已折叠，光标在字段 UTF-16 末尾。语音编辑命令的读链在
+    /// 普通 AX 读不到 + 前台是远控窗口时用这个 state 继续走 planner（与 AX 读到
+    /// 「文末光标」的状态完全同形）。
+    public static func probedFieldState(text: String) -> FocusedFieldState {
+        FocusedFieldState(text: text, caretUTF16: text.utf16.count, selectionLength: 0)
+    }
 }

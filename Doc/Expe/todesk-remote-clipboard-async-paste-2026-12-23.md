@@ -68,7 +68,7 @@ InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 res
   `InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 restore_ms=1000`
   → `voice_edit record: len=5 app=com.youqu.todesk.mac` → 被控端记事本出现「一二三四。」（截图/日志均留存）。
 - 未验证：其它远控 app（AnyDesk/RustDesk/TeamViewer/RDP/屏幕共享等已在判据里，但未实测）；
-  语音删除/编辑（ToDesk AX 读不到被控端字段，`voice_edit ax_manual=0`，依赖字段校验的语音编辑预计仍拒绝）；Windows 端 `input_injector_win.cc` 未改。
+  语音删除/编辑（当日晚已另修：见下「追加」节）；Windows 端 `input_injector_win.cc` 未改。
 
 ## 长期技术记忆
 
@@ -77,3 +77,22 @@ InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 res
 - 远控主控端的键盘映射先看设置：ToDesk Mac→Windows 是 Command→Ctrl（Control→Win！），别想当然把 Cmd+V 改成 Ctrl+V。
 - 「剪贴板 + 粘贴」注入依赖两个时长：写入→发键的 settle 与发键→还原的 restore；远控窗口不能再沿用 0.2s。
 - 延迟注入必须同时检查所有以 0.15s 假设排队的后续动作（如成对符号的 Left 回移）。
+
+---
+
+## 追加（2026-12-23 晚）：语音「删除/替换」也报光标位置不对 —— 远控窗口 AX 读不到被控端字段
+
+- 症状：粘贴修好后，在 ToDesk 被控记事本说「删除」「把 X 换成 Y」都弹出「当前应用无法确认光标位置，未删除」（L10n key `voiceEditVerifyUnavailable`）。日志：
+  `voice_edit command=deleteLastChars(1) result=failure code=verify_unavailable`、
+  `voice_edit fail_stage=focused_element bundle=com.youqu.todesk.mac code=verify_unavailable`、
+  `voice_targeted result=failure code=verify_unavailable`。
+- 根因：语音编辑需要 `readFocusedFieldStateForVoiceEdit()`（macOS AX）拿字段全文 + 光标/选区；ToDesk 的 AX 只暴露主控窗口，读不到被控端（`voice_edit ax_manual=0 bundle=com.youqu.todesk.mac`）→ state=nil → auto + unverified_seconds=0 → verify_unavailable；targeted 还需要 AX 写选区。不是「光标真的错了」，是读不到/不能写。
+- 实测可用的远控替代（ToDesk 双向剪贴板）：Cmd+A → 被控端全选（蓝底 共 N 个）→ Cmd+C → 本机 NSPasteboard 在 ≤0.25s 内出现全文（changeCount 变）→ Cmd+End → 折叠选区并到文末（UTF-16 count）；Backspace 可删。**仅给主键设 flags 的旧 `InputInjector.sendKeyCombo` 在 ToDesk 里 Cmd+A 不选中**（flags-only 失败；真实 modifier keyDown→主键→modifier keyUp 才成，与 sendCommandV 同形）；方向键未验证到可用。
+- 修复（macOS）：
+  1. 新 App 层 `RemoteDesktopFieldProbe`：快照本机剪贴板 → Cmd+A → 0.1s → Cmd+C → 轮询 changeCount（≤1s）读全文 → Cmd+End → 0.15s → 还原剪贴板 → 返回 `RemoteDesktopClipboard.probedFieldState(text:)`（caret=utf16.count、sel=0）。
+  2. `VoiceStickCoordinator` 新增闭包 `probeRemoteFocusedFieldState` / `selectAllRemoteFocusedField`（AppDelegate 装配）；`readFocusedFieldStateForVoiceEdit(allowRemoteProbe: Bool = false)` 仅在语音编辑指令字段读点传 true（删除、targeted 门控/evaluate、追问应答、targeted 终验），`applyMidlinePeriodStrip`（每次粘贴都跑）不传，防粘贴前乱动字段。成功日志 `voice_edit remote_probe=1 field_len=… caret=… sel=0`。
+  3. 普通删除/删字/删句/删整段：探针 state 走原 planner → 原 Backspace 链。
+  4. targeted 替换：`executeRemoteVoiceTargetedEdit` 走整字段重写——由 context+plan 算 `expectedFinalText` → `selectAllRemoteFocusedField()` → 0.15s → `inputInjector.paste(expectedFinalText)`（0.5s settle）→ 等 settle+restore+0.2s → 原 `finalizeTargetedEdit` 复验（探针再读）。日志 `voice_targeted remote_rewrite=1 expected_len=…`。
+  5. `InputInjector.sendKeyCombo` 补真实 modifier keyDown→主键→modifier keyUp（修饰键：control 0x3B / option 0x3A / shift 0x38 / command 0x37）。
+- 验证：`swift run --arch arm64 --scratch-path .build-arm64 VoiceStickTests` → **2669/2669**（新增 probedFieldState/planner 回归 + CoordinatorFsmTests 两条：远控删除出 `voiceEditDeletedChars`；远控 targeted 替换「我去北京上班」→「我去上海上班」并弹 `voiceTargetedReplaced`，均不再 verify_unavailable）。release 构建 142.66s，自签安装 `/Applications/VoiceStick.app` 并重启（02:43 PID 28914，已重连 VS-53A8）。**真机语音复测待用户确认。**
+- 边界：探针用 Cmd+End 把光标视为文末（用户把光标移到中间后再下语音编辑命令会被挪到末尾）；「撤回/撤销」的既有 AX 选区链未适配；其它远控 app 未测。

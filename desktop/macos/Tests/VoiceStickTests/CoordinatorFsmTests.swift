@@ -509,6 +509,26 @@ func runVoiceEditCoordinatorTests() {
     checkEqual(h.input.sentKeyCombos.count, 0, "voiceEdit: 不可验证且窗口关闭零注入")
     checkEqual(h.sink.timedMessages.last, "voiceEditVerifyUnavailable",
                "voiceEdit: 不可验证 toast key")
+    // 2026-12-23：远控窗口（ToDesk）AX 读不到被控端字段 → 双向剪贴板探针给出
+    // 「文末光标」state → 删除命令照常出 verified 计划并退格，不再 verify_unavailable。
+    h = makeVoiceEditHarness()
+    h.coordinator.frontmostAppBundleID = { "com.youqu.todesk.mac" }
+    h.asr.onFinal?("你好世界。")
+    pumpMainRunLoop(0.1)
+    h.field.state = nil   // AX 读不到被控端字段（ToDesk 窗口的真实表现）
+    h.coordinator.probeRemoteFocusedFieldState = {
+        RemoteDesktopClipboard.probedFieldState(text: "你好世界。")
+    }
+    h.input.sentKeyCombos.removeAll()
+    h.sink.timedMessages.removeAll()
+    h.asr.onFinal?("删除")
+    pumpMainRunLoop(0.4)
+    checkEqual(h.input.sentKeyCombos, voiceEditBackspaces(1),
+               "voiceEdit 远控：探针 state 后删 1 字退格 1 次")
+    check(h.sink.timedMessages.contains("voiceEditDeletedChars"),
+          "voiceEdit 远控：删除成功 toast")
+    check(!h.sink.timedMessages.contains("voiceEditVerifyUnavailable"),
+          "voiceEdit 远控：不再 verify_unavailable")
 
     // auto + 不可验证 + 显式开窗（unverified_seconds=8，2026-12-10 起默认 0，
     // 8 是兼容逃生舱）→ 盲删（1 字 + 换行 = 2 次退格）。
@@ -2141,4 +2161,45 @@ func runVoiceEditAnchorCoordinatorTests() {
         $0.contains("fail_stage=anchor") && $0.contains("bundle=com.test.app")
             && $0.contains("code=anchor_ambiguous")
     }, "anchor T15: targeted anchor_ambiguous 失败日志（field_scope=false）")
+}
+
+func runRemoteVoiceEditCoordinatorTests() {
+    // 2026-12-23 ToDesk 远控：AX 读不到被控端字段 → 剪贴板探针 state → 删除能出 verified 计划；
+    // targeted 替换走整字段重写（全选 → 粘贴终态全文）。
+    var h = makeTargetedHarness()
+    h.coordinator.frontmostAppBundleID = { "com.youqu.todesk.mac" }
+    h.asr.onFinal?("我去北京上班")
+    pumpMainRunLoop(0.1)
+    checkEqual(h.input.pastedTexts.count, 1, "远控 targeted: 普通输入注入一次")
+
+    let field = h.field
+    field.text = "我去北京上班"
+    field.selectionLocation = 6
+    field.selectionLength = 0
+    // ToDesk 主控窗口的 AX 只暴露主控窗口本身，读不到被控端字段（voice_edit ax_manual=0）
+    h.coordinator.readFocusedFieldState = { nil }
+    h.coordinator.probeRemoteFocusedFieldState = {
+        field.selectionLocation = field.text.utf16.count
+        field.selectionLength = 0
+        return FocusedFieldState(text: field.text, caretUTF16: field.text.utf16.count,
+                                 selectionLength: 0)
+    }
+    h.coordinator.selectAllRemoteFocusedField = {
+        field.selectionLocation = 0
+        field.selectionLength = field.text.utf16.count
+    }
+    h.input.sentKeyCombos.removeAll()
+    h.input.pastedTexts.removeAll()
+    h.sink.timedMessages.removeAll()
+    h.ops.clear()
+
+    h.asr.onFinal?("把刚才的北京改成上海")
+    pumpMainRunLoop(3.0)
+    checkEqual(field.text, "我去上海上班", "远控 targeted: 替换后字段全文")
+    checkEqual(h.input.pastedTexts.last, "我去上海上班",
+               "远控 targeted: 全字段重写粘贴终态文本")
+    check(h.sink.timedMessages.contains("voiceTargetedReplaced"),
+          "远控 targeted: 替换成功 toast")
+    check(!h.sink.timedMessages.contains("voiceTargetedVerifyUnavailable"),
+          "远控 targeted: 不再 verify_unavailable")
 }

@@ -48,4 +48,30 @@ func runRemoteDesktopClipboardTests() {
                "远控：成对符号光标回移叠 settle")
     checkEqual(RemoteDesktopClipboard.pairSymbolCaretDelay(for: "com.apple.TextEdit"), 0.15,
                "普通 app：成对符号光标回移保持 0.15s")
+
+    // 2026-12-23 远控字段探针：读回全文后合成「文末光标、无选区」的 state。
+    let probed = RemoteDesktopClipboard.probedFieldState(text: "一二三四。")
+    checkEqual(probed.text, "一二三四。", "探针 state：字段全文")
+    checkEqual(probed.caretUTF16, 5, "探针 state：光标在 UTF-16 文末")
+    checkEqual(probed.selectionLength, 0, "探针 state：选区折叠")
+    let probedEmoji = RemoteDesktopClipboard.probedFieldState(text: "a😀b")
+    checkEqual(probedEmoji.caretUTF16, 4, "探针 state：代理对按 UTF-16 计长")
+
+    // 回归：ToDesk 的 verify_unavailable 场景——AX 读不到 → 探针 state（文末光标）
+    // 交给 VoiceEditPlanner 后应出 verified 计划（不再拒绝）。
+    let field = "一二三四。"
+    let state = RemoteDesktopClipboard.probedFieldState(text: field)
+    if let caret = state.caretUTF16, let selection = state.selectionLength,
+       case .plan(let plan) = VoiceEditPlanner.plan(
+           remainingText: field, pressedEnter: false, action: .deleteLastChars(1),
+           fieldText: state.text, caretUTF16: caret, selectionLength: selection,
+           maxChars: 20, verifyMode: .auto, unverifiedWindowOpen: false,
+           fieldScopeEnabled: true) {
+        checkEqual(plan.count, 1, "探针 state 回归：删 1 字出 1 次退格")
+        checkEqual(plan.verification, .verified, "探针 state 回归：verified 计划")
+        check(!plan.needsCaretMove, "探针 state 回归：文末光标无需移光标")
+        checkEqual(plan.newRemainingText, "一二三四", "探针 state 回归：剩余文本更新")
+    } else {
+        check(false, "探针 state 回归：应出 plan 而非 verify_unavailable")
+    }
 }

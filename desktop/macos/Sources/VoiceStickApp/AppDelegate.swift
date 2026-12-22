@@ -90,6 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             launchAtLogin: config.launchAtLogin
         )
         // N1 切5 第二步：BLE 具体类外置构造注入（协调器只持协议）。
+        let inputInjector = InputInjector()
         let coordinator = VoiceStickCoordinator(
             config: config,
             statusController: statusController,
@@ -113,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return LLMRefinementClient(config: config)
             },
-            inputInjector: InputInjector(),
+            inputInjector: inputInjector,
             subtitleController: SubtitleController(),
             makeDebugRecorder: { cfg in
                 DebugAudioRecorder(enabled: cfg.debugAudioCache,
@@ -147,6 +148,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 返回 nil = 不可验证。macOS 27 实测 system-wide 取焦点元素返回 -25204
         //（kAXErrorCannotComplete），reader 内置前台应用级 AX 树 fallback（Lead spike 结论）。
         coordinator.readFocusedFieldState = { FocusedFieldAXReader.readState() }
+        // 2026-12-23：远控窗口（ToDesk 等）AX 只能看到主控窗口，读不到被控端字段 /
+        // 光标 → 语音编辑指令轮用双向剪贴板探针兜底（Cmd+A/C → 读全文 → Cmd+End）。
+        let remoteFieldProbe = RemoteDesktopFieldProbe(injector: inputInjector)
+        coordinator.probeRemoteFocusedFieldState = { remoteFieldProbe.probeState() }
+        coordinator.selectAllRemoteFocusedField = { remoteFieldProbe.selectAll() }
         // targeted 编辑平台出口（Doc/Plan/voice-edit-commands.md targeted 章节）：
         // AX 精确选区写入 + 实际选中文本读回；能力缺失时协调器按不可验证拒绝
         // （targeted 恒 verified，严禁盲改/全选重贴/系统撤销）。
