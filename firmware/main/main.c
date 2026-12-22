@@ -26,6 +26,7 @@
 #include "app_gateway.h"
 #include "app_control.h"
 #include "app_ota.h"
+#include "app_power.h"
 #include "audio_pipeline.h"
 #include "bmi270.h"
 #include "gateway_hid_host.h"
@@ -116,8 +117,8 @@ static const char *TAG = "voice_stick";
 
 bool s_recording;
 bool s_ota_updating;
-static bool s_display_dimmed;   // S1 Resting：背光降到 8
-static bool s_screen_off;       // S2 ScreenOff：背光 0 + L3B 关，BLE 保连
+bool s_display_dimmed;   // S1 Resting：背光降到 8
+bool s_screen_off;       // S2 ScreenOff：背光 0 + L3B 关，BLE 保连
 static bool s_recording_pm_locked;
 static bool s_ota_pm_locked;
 static bool s_battery_charging;
@@ -132,12 +133,12 @@ static esp_pm_lock_handle_t s_cpu_freq_lock;
 // 录音/OTA 期间禁止 light sleep：SAVE 档（S2 息屏）下 light sleep 若切入会扰动
 // I2S/Opus 时序；两对 acquire/release 在现有 CPU_FREQ 锁之外对称追加（方案 §4.4）。
 static esp_pm_lock_handle_t s_no_light_sleep_lock;
-static esp_timer_handle_t s_display_dim_timer;
-static esp_timer_handle_t s_display_off_timer;   // S1→S2
-static esp_timer_handle_t s_poweroff_timer;      // S2→S3（原 deep_sleep_timer 改造）
-static esp_timer_handle_t s_disc_poweroff_timer; // BLE 断连→S3
-static esp_timer_handle_t s_battery_refresh_timer;
-static esp_timer_handle_t s_host_response_timer;
+esp_timer_handle_t s_display_dim_timer;
+esp_timer_handle_t s_display_off_timer;   // S1→S2
+esp_timer_handle_t s_poweroff_timer;      // S2→S3（原 deep_sleep_timer 改造）
+esp_timer_handle_t s_disc_poweroff_timer; // BLE 断连→S3
+esp_timer_handle_t s_battery_refresh_timer;
+esp_timer_handle_t s_host_response_timer;
 // A19：PMIC IRQ ISR 队列满时置位，由周期电池刷新（清源后）补臂中断线。
 static volatile bool s_pmic_irq_dropped;
 static esp_timer_handle_t s_pickup_poll_timer;
@@ -175,15 +176,15 @@ static button_handle_t s_side_button;
 static int64_t s_primary_down_us;
 static int64_t s_secondary_down_us;
 static uint32_t s_primary_session_id;
-static bool s_double_click_pending;          // 等待第二次按下（双击窗口内）
+bool s_double_click_pending;          // 等待第二次按下（双击窗口内）
 static bool s_double_click_second_press;     // 第二次按下进行中，忽略其释放
-static bool s_hold_threshold_pending;        // 按住阈值计时中（300ms 后确认为长按）
-static bool s_recording_retry_pending;       // ble_ready 未就绪，按住等待录音启动重试中
+bool s_hold_threshold_pending;        // 按住阈值计时中（300ms 后确认为长按）
+bool s_recording_retry_pending;       // ble_ready 未就绪，按住等待录音启动重试中
 static int64_t s_recording_retry_deadline_us;  // 录音启动重试放弃时刻
-static esp_timer_handle_t s_double_click_timer;
+esp_timer_handle_t s_double_click_timer;
 static uint32_t s_pending_button_up_duration_ms; // 暂存第一次短按的时长（窗口超时后补发 button_up）
 static int64_t s_click_to_talk_first_click_us;  // click_to_talk 模式首次点击时刻（用于双击检测）
-static bool s_click_to_talk_pending_start;      // click_to_talk 首击后等双击窗口确认启动
+bool s_click_to_talk_pending_start;      // click_to_talk 首击后等双击窗口确认启动
 // 侧键双击检测：与主键独立。单击延迟到双击窗口超时后确认为 button_click；窗口内第二击发
 // button_double_click。用于桌面端把侧键单击/双击映射到不同语义（进体感 vs 恢复上次输入）。
 static bool s_side_click_pending;                // 侧键等待第二击（双击窗口内）
@@ -194,7 +195,7 @@ static esp_timer_handle_t s_side_double_click_timer;
 // s_power_screen_mode 单独跟踪屏幕态，录音/广播/OTA 结束后据此恢复上报模式；
 // s_power_reported_mode 记录已上报模式用于去重，避免 note_activity 等高频路径
 // 对同一模式重复落日志。POWER_MODE_COUNT 表示尚未上报，首次刷新必产生一条记录。
-static power_mode_t s_power_screen_mode = POWER_MODE_S0_ACTIVE;
+power_mode_t s_power_screen_mode = POWER_MODE_S0_ACTIVE;
 static power_mode_t s_power_reported_mode = POWER_MODE_COUNT;
 
 typedef enum {
@@ -271,7 +272,7 @@ static void sensor_poll_encoder(void);
 static void sensor_poll_air_mouse(void);
 static void sensor_poll_power_log(void);
 static void sensor_poll_imu(void);
-static bool is_external_powered(void)
+bool is_external_powered(void)
 {
     return s_battery_charging || s_usb_powered;
 }
@@ -279,14 +280,14 @@ static bool is_external_powered(void)
 // 供电态屏幕常亮：外部供电（充电/USB）且用户未开启 usb_auto_off 时跳过 dim/off
 // 空闲降级。网关模式下灭屏/深睡会让小米遥控器链路「像失联」（深睡只能按主键
 // 唤醒）；插电即常驻是桌面网关的预期形态，拔电回到电池空闲策略。
-static bool display_keep_awake(void)
+bool display_keep_awake(void)
 {
     return is_external_powered() && !g_app_settings.usb_auto_off;
 }
 
 // 由当前状态推导上报模式并去重记录。各转移点只更新 s_power_screen_mode 或
 // 直接调用本函数；模式未变化时不产生日志条目。
-static void power_log_refresh_mode(void)
+void power_log_refresh_mode(void)
 {
     power_mode_t mode;
     if (s_ota_updating || voice_ble_ota_is_active() || voice_net_ota_is_active()) {
@@ -322,7 +323,7 @@ static void power_log_refresh_mode(void)
 // S3 关机准入：允许 BLE 连接态关机（关机即断连），但录音/OTA 时禁止。
 // USB 供电默认禁止；g_app_settings.usb_auto_off 开启时放行（空闲 T_usb 后关机）。
 // 阶段 2 走 deep sleep 路径 B，阶段 3 升级为 M5PM1 真关机（路径 A）。
-static bool poweroff_allowed_now(void)
+bool poweroff_allowed_now(void)
 {
     if (s_recording || s_ota_updating || voice_ble_ota_is_active() ||
         voice_net_ota_is_active()) {
@@ -497,7 +498,7 @@ static void set_poll_timer_period(esp_timer_handle_t timer, uint64_t normal_us,
 
 // S2 进入（display_off_timer_cb 与供电态兜底路径）：切 SAVE 档并把周期轮询定时器降频（§4.3）。
 // 拿起轮询退出 S2 后即由 note_activity 停止，无需在 exit 侧恢复周期。
-static void enter_s2_pm_save(void)
+void enter_s2_pm_save(void)
 {
     if (s_pm_save_active || !s_screen_off || s_recording || s_ota_updating ||
         voice_ble_ota_is_active() || voice_net_ota_is_active() || is_external_powered()) {
@@ -527,67 +528,6 @@ static void exit_s2_pm_save(void)
     apply_pm_config_perf();
 }
 
-static void restart_display_dim_timer(void)
-{
-    if (!s_display_dim_timer) {
-        return;
-    }
-    (void)esp_timer_stop(s_display_dim_timer);
-    if (display_keep_awake()) {
-        return;  // 供电态常亮：不进入 S1 dim 降级（空闲时也无操作可省）
-    }
-    if (!s_recording && !s_ota_updating) {
-        esp_err_t err = esp_timer_start_once(s_display_dim_timer, DISPLAY_DIM_TIMEOUT_US);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "start dim timer failed: %s", esp_err_to_name(err));
-        }
-    }
-}
-
-// S1→S2 计时器：仅当已进入 Resting（dimmed）且无录音/OTA 时才推进。
-static void restart_display_off_timer(void)
-{
-    if (!s_display_off_timer) {
-        return;
-    }
-    (void)esp_timer_stop(s_display_off_timer);
-    if (s_display_dimmed && !s_screen_off && !display_keep_awake() &&
-        !s_recording && !s_ota_updating) {
-        esp_err_t err = esp_timer_start_once(s_display_off_timer, DISPLAY_OFF_TIMEOUT_US);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "start display-off timer failed: %s", esp_err_to_name(err));
-        }
-    }
-}
-
-// S2→S3 关机计时器（原 deep_sleep_timer 改造，T_pwr=5min；USB 供电且开关开启时 T_usb=10min）。
-// 允许 BLE 连接态关机；录音/OTA 时暂停；USB 供电仅在 usb_auto_off 开启时计时。
-void restart_poweroff_timer(void)
-{
-    if (!s_poweroff_timer) {
-        return;
-    }
-    (void)esp_timer_stop(s_poweroff_timer);
-    if (poweroff_allowed_now()) {
-        const uint64_t timeout_us = is_external_powered() ? USB_POWEROFF_TIMEOUT_US
-                                                          : POWEROFF_TIMEOUT_US;
-        esp_err_t err = esp_timer_start_once(s_poweroff_timer, timeout_us);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "start poweroff timer failed: %s", esp_err_to_name(err));
-        }
-    } else if (is_external_powered()) {
-        ESP_LOGD(TAG, "poweroff timer paused while external power is present");
-    } else if (s_recording || s_ota_updating || voice_ble_ota_is_active() ||
-               voice_net_ota_is_active()) {
-        ESP_LOGD(TAG, "poweroff timer paused while recording or OTA is active");
-    }
-}
-
-// 前向声明：拿起轮询定时器在 note_activity 之后定义，但 note_activity 需调用其启停接口。
-static void set_pickup_polling_enabled(bool enabled);
-// 前向声明：断连关机定时器在事件循环之后定义，但 BLE 连接/断连 case 需调用其启停接口。
-static void start_disc_poweroff_timer(void);
-static void cancel_disc_poweroff_timer(void);
 
 // 活动复位钩子：按键/拿起/BLE事件/UI变化时调用，回到 S0 Active 态并重启全部空闲计时器。
 void note_activity(void)
@@ -2051,212 +1991,10 @@ static esp_err_t init_buttons(void)
     return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
-static void display_dim_timer_cb(void *arg)
-{
-    (void)arg;
-
-    if (!s_display_dimmed && !s_recording && !s_ota_updating) {
-        esp_err_t err = ui_status_set_brightness(DISPLAY_DIM_BRIGHTNESS);
-        if (err == ESP_OK) {
-            s_display_dimmed = true;
-            ui_status_set_idle_dimmed(true);
-            // 进入 S1 Resting：启动拿起轮询 + S1→S2 与 S2→S3 计时器。
-            set_pickup_polling_enabled(true);
-            restart_display_off_timer();
-            restart_poweroff_timer();
-            s_power_screen_mode = POWER_MODE_S1_RESTING;
-            power_log_refresh_mode();
-            ESP_LOGI(TAG, "display dimmed after inactivity (S1)");
-        } else {
-            ESP_LOGW(TAG, "dim display failed: %s", esp_err_to_name(err));
-        }
-    }
-}
-
-static esp_err_t init_display_dim_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = display_dim_timer_cb,
-        .name = "display_dim",
-    };
-    return esp_timer_create(&timer_args, &s_display_dim_timer);
-}
-
-static void poweroff_timer_cb(void *arg)
-{
-    (void)arg;
-    queue_app_event(APP_EVENT_ENTER_POWER_OFF);
-}
-
-static void display_off_timer_cb(void *arg)
-{
-    (void)arg;
-    // 仅在 S1(Resting) 态推进到 S2。S2 只把背光 PWM 设为 0，不关 L3B 层电源。
-    // 关 L3B 会让 LCD panel 也掉电，唤醒后 panel 状态丢失需要重新 init 才能显示
-    // （PWM 即使恢复 duty=32 也只是背光通电、panel 仍黑屏）。
-    // 背光 PWM duty=0 时 LED 不通电，省电等价于关 L3B 的背光部分；MIC/SPK 在 S2 不工作
-    // 时本就不耗电，因此 L3B 实际省电收益有限。BLE 与 panel 持续供电换取唤醒即亮屏。
-    if (s_display_dimmed && !s_screen_off && !s_recording && !s_ota_updating) {
-        (void)ui_status_set_brightness(0);
-        s_screen_off = true;
-        s_power_screen_mode = POWER_MODE_S2_SCREEN_OFF;
-        power_log_refresh_mode();
-        // 电池供电时切 SAVE 档（40MHz DFS + light sleep）并把轮询定时器降频（§4.3）；
-        // USB 供电保持 PERF 不变，COM 口调试行为不回归。
-        enter_s2_pm_save();
-        ESP_LOGI(TAG, "display off after inactivity (S2), BLE & panel kept");
-    }
-}
-
-static void host_response_timer_cb(void *arg)
-{
-    (void)arg;
-    queue_app_event(APP_EVENT_HOST_RESPONSE_TIMEOUT);
-}
-
-// 双击/按住阈值共用定时器回调。
-// 阶段一（s_hold_threshold_pending）：按住 300ms 确认 → 启动录音，发送 button_down。
-// 阶段二（s_double_click_pending）：双击窗口 500ms 超时 → 单次短击，发送 button_click。
-static void double_click_timer_cb(void *arg)
-{
-    (void)arg;
-
-    // A9：双击回调原在此内联启动录音（I2S/ES8311/Opus 初始化，毫秒~百毫秒级）
-    // 并发 BLE 帧，全部挤在 esp_timer 共享任务里 → 手势窗口/空闲计时/OTA 看门狗
-    // 抖动。现只派发事件，重活移交 app_event_task（同 disc_poweroff 范式）；
-    // 处理器以**标志复核**领取（派发延迟窗口内被新按键周期消费则安全空操作）。
-    // click_to_talk 首击延迟确认：双击窗口超时无第二次 click -> 确认启动录音。
-    if (s_click_to_talk_pending_start) {
-        queue_app_event(APP_EVENT_CLICK_TO_TALK_CONFIRM);
-        return;
-    }
-
-    if (s_recording_retry_pending) {
-        // A9：重活（start_recording + BLE 帧 + 重试续臂）移交 app_event_task。
-        queue_app_event(APP_EVENT_RECORDING_RETRY_TICK);
-        return;
-    }
-
-    if (s_hold_threshold_pending) {
-        // A9：重活（start_recording + button_down + 可能的重试续臂）移交 app_event_task。
-        queue_app_event(APP_EVENT_HOLD_THRESHOLD_CONFIRM);
-        return;
-    }
-
-    if (s_double_click_pending) {
-        // A9：BLE 帧发送（mbuf 分配 + 协议编码）也移交 app_event_task。
-        queue_app_event(APP_EVENT_DOUBLE_CLICK_TIMEOUT);
-    }
-}
-
-static esp_err_t init_double_click_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = double_click_timer_cb,
-        .name = "double_click",
-    };
-    return esp_timer_create(&timer_args, &s_double_click_timer);
-}
-
-static esp_err_t init_poweroff_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = poweroff_timer_cb,
-        .name = "poweroff",
-    };
-    return esp_timer_create(&timer_args, &s_poweroff_timer);
-}
-
-// BLE 断连关机：断连后 T_disc 内若未重连则关机。USB 供电且 usb_auto_off 关闭时不启动。
-static void disc_poweroff_timer_cb(void *arg)
-{
-    (void)arg;
-    // 二次确认：重连后取消，或 USB 供电且未开启供电态关机则放弃。
-    if (voice_ble_is_connected() || (is_external_powered() && !g_app_settings.usb_auto_off)) {
-        return;
-    }
-    queue_app_event(APP_EVENT_ENTER_POWER_OFF);
-}
-
-static esp_err_t init_disc_poweroff_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = disc_poweroff_timer_cb,
-        .name = "disc_poweroff",
-    };
-    return esp_timer_create(&timer_args, &s_disc_poweroff_timer);
-}
-
-// BLE 断连时启动 T_disc 倒计时（USB 供电仅在 usb_auto_off 开启时也计时，充电常亮默认关闭）。
-static void start_disc_poweroff_timer(void)
-{
-    if (!s_disc_poweroff_timer) {
-        return;
-    }
-    (void)esp_timer_stop(s_disc_poweroff_timer);
-    if (!is_external_powered() || g_app_settings.usb_auto_off) {
-        esp_err_t err = esp_timer_start_once(s_disc_poweroff_timer, DISC_POWEROFF_TIMEOUT_US);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "start disc poweroff timer failed: %s", esp_err_to_name(err));
-        } else {
-            ESP_LOGI(TAG, "BLE disconnected, will power off in %d min if not reconnected",
-                     DISC_POWEROFF_TIMEOUT_MS / 60000);
-        }
-    } else {
-        ESP_LOGD(TAG, "disc poweroff timer skipped while external power present");
-    }
-}
-
-static void cancel_disc_poweroff_timer(void)
-{
-    if (s_disc_poweroff_timer && esp_timer_is_active(s_disc_poweroff_timer)) {
-        (void)esp_timer_stop(s_disc_poweroff_timer);
-        ESP_LOGI(TAG, "BLE reconnected, disc poweroff timer cancelled");
-    }
-}
-
-static esp_err_t init_display_off_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = display_off_timer_cb,
-        .name = "display_off",
-    };
-    return esp_timer_create(&timer_args, &s_display_off_timer);
-}
-
-static esp_err_t init_host_response_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = host_response_timer_cb,
-        .name = "host_response",
-    };
-    return esp_timer_create(&timer_args, &s_host_response_timer);
-}
-
-static void battery_refresh_timer_cb(void *arg)
-{
-    (void)arg;
-    queue_app_event(APP_EVENT_BATTERY_REFRESH);
-}
-
-static esp_err_t init_battery_refresh_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = battery_refresh_timer_cb,
-        .name = "battery_refresh",
-        .skip_unhandled_events = true,
-    };
-    esp_err_t err = esp_timer_create(&timer_args, &s_battery_refresh_timer);
-    if (err != ESP_OK) {
-        return err;
-    }
-    return esp_timer_start_periodic(s_battery_refresh_timer, BATTERY_REFRESH_FALLBACK_US);
-}
-
 // 拿起检测轮询：仅在 S1(Resting) 态启用。
 // 进入 Resting 时启动，回到 Active 或进入录音/OTA 时停止，避免无谓的 I2C 读与功耗。
 // IMU 不在线时定时器仍启动但 bmi270_pickup_detected 返回 false，轮询空转无开销。
-static void set_pickup_polling_enabled(bool enabled)
+void set_pickup_polling_enabled(bool enabled)
 {
     if (!s_pickup_poll_timer) {
         return;

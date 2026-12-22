@@ -1,0 +1,47 @@
+// app_power.h — 电源/显示空闲定时器域，从 main.c 拆出（2026-12-23 第六批）。
+// 过渡期：状态定义仍在 main.c，app_power 以 extern 访问；另在 main 提供若干 helper。
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "esp_err.h"
+#include "esp_timer.h"
+#include "power_log.h"
+
+extern bool s_display_dimmed;
+extern bool s_screen_off;
+extern esp_timer_handle_t s_display_dim_timer;
+extern esp_timer_handle_t s_display_off_timer;
+extern esp_timer_handle_t s_poweroff_timer;
+extern esp_timer_handle_t s_disc_poweroff_timer;
+extern esp_timer_handle_t s_host_response_timer;
+extern esp_timer_handle_t s_battery_refresh_timer;
+extern esp_timer_handle_t s_double_click_timer;
+extern bool s_double_click_pending;
+extern bool s_hold_threshold_pending;
+extern bool s_click_to_talk_pending_start;
+extern bool s_recording_retry_pending;
+extern power_mode_t s_power_screen_mode;
+
+// 电源/显示定时器入口（原 main.c）。
+void restart_display_dim_timer(void);
+void restart_display_off_timer(void);
+void restart_poweroff_timer(void);
+void start_disc_poweroff_timer(void);
+void cancel_disc_poweroff_timer(void);
+esp_err_t init_display_dim_timer(void);
+esp_err_t init_display_off_timer(void);
+esp_err_t init_poweroff_timer(void);
+esp_err_t init_disc_poweroff_timer(void);
+esp_err_t init_host_response_timer(void);
+esp_err_t init_double_click_timer(void);
+esp_err_t init_battery_refresh_timer(void);
+
+// main.c 提供（过渡期；待后续迁走）。
+bool display_keep_awake(void);
+bool poweroff_allowed_now(void);
+bool is_external_powered(void);
+void power_log_refresh_mode(void);
+void enter_s2_pm_save(void);
+void set_pickup_polling_enabled(bool enabled);

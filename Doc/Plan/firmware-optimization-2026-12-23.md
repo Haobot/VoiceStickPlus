@@ -1,6 +1,6 @@
 # 固件性能/可维护性优化（2026-12-23）
 
-> 状态：**第一至第五批已实施并验证通过**（`idf.py build` + 9 个 host 单测目标）；
+> 状态：**第一至第六批已实施并验证通过**（`idf.py build` + 9 个 host 单测目标）；
 > 2026-12-23 追加真机 -O2 vs -Og 初测（§2.9，N=5）。
 > 结论：VoiceStickPlus 固件已是 100% ESP-IDF 原生，**没有 Arduino 代码**，不存在“全量迁移 IDF”待办；
 > 本轮做的是框架之外的工程优化（见 `Doc/Plan` 体系）。
@@ -140,6 +140,22 @@
   `ROLLBACK_SIGNOFF_DELAY_MS` / timer cb / 创建启动块）。**main.c 2,918 → 2,870 行（−48；累计
   4,204 → 2,870，−1,334 / 31.7%）**，bin 0x1cd710。真机烧入后日志：`rollback signoff scheduled
   in 15000 ms`（1677ms）→ `rollback signoff after 15000 ms stable uptime (A6)`（16678ms）。
+
+
+### 2.11 第六批：显示/电源空闲定时器域 → `app_power` 组件
+
+- 新增 `firmware/components/app_power/`：搬出 `restart_display_dim_timer` / `restart_display_off_timer` /
+  `restart_poweroff_timer`、display dim/off/poweroff/host_response/double_click/disc_poweroff 定时器
+  callbacks 与 `init_*`（display_dim、display_off、poweroff、disc_poweroff、host_response、
+  double_click、battery_refresh）及 `start/cancel_disc_poweroff_timer`。
+- 过渡期：14 个状态（`s_display_dimmed` / `s_screen_off` / 6 个 timer handle / double-click 等）
+  改 extern 仍定义于 main.c；6 个 main helper（`display_keep_awake` / `poweroff_allowed_now` /
+  `is_external_powered` / `power_log_refresh_mode` / `enter_s2_pm_save` / `set_pickup_polling_enabled`）
+  改非 static + `app_power.h` 声明；时间宏复制到 app_power.c。
+- **main.c 2,870 → 2,608 行（−262；累计 4,204 → 2,608，−1,596 / 38.0%）**；组件 14 → 15；bin 0x1cd6e0。
+- 验证：build OK、9 host 通过、firmware_size_guard PASS、release_guard 通过；真机 flash 后
+  `rollback signoff scheduled in 15000 ms` (1710ms) → `rollback signoff after 15000 ms` (16710ms)。
+  USB 供电下 display_keep_awake 会让 dim 不触发，故本次未把无 USB 的 S1/S2 当验证项。
 
 
 ## 3. 验证

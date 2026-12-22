@@ -1,0 +1,286 @@
+#include "app_power.h"
+
+#include "app_logic.h"
+#include "app_gateway.h"
+#include "app_settings.h"
+#include "app_ota.h"
+#include "esp_log.h"
+#include "ui_status.h"
+#include "voice_ble.h"
+#include "voice_net.h"
+
+static const char *TAG = "voice_stick";
+
+#define BATTERY_REFRESH_FALLBACK_MS (10 * 1000)
+#define DISPLAY_DIM_TIMEOUT_MS (10 * 1000)
+#define DISPLAY_OFF_TIMEOUT_MS (20 * 1000)
+#define POWEROFF_TIMEOUT_MS (5 * 60 * 1000)
+#define DISC_POWEROFF_TIMEOUT_MS (10 * 60 * 1000)
+#define USB_POWEROFF_TIMEOUT_MS (10 * 60 * 1000)
+#define DISPLAY_DIM_BRIGHTNESS 4
+#define DISPLAY_DIM_TIMEOUT_US (DISPLAY_DIM_TIMEOUT_MS * 1000ULL)
+#define DISPLAY_OFF_TIMEOUT_US (DISPLAY_OFF_TIMEOUT_MS * 1000ULL)
+#define POWEROFF_TIMEOUT_US (POWEROFF_TIMEOUT_MS * 1000ULL)
+#define DISC_POWEROFF_TIMEOUT_US (DISC_POWEROFF_TIMEOUT_MS * 1000ULL)
+#define USB_POWEROFF_TIMEOUT_US (USB_POWEROFF_TIMEOUT_MS * 1000ULL)
+#define BATTERY_REFRESH_FALLBACK_US (BATTERY_REFRESH_FALLBACK_MS * 1000ULL)
+
+void restart_display_dim_timer(void)
+{
+    if (!s_display_dim_timer) {
+        return;
+    }
+    (void)esp_timer_stop(s_display_dim_timer);
+    if (display_keep_awake()) {
+        return;  // 供电态常亮：不进入 S1 dim 降级（空闲时也无操作可省）
+    }
+    if (!s_recording && !s_ota_updating) {
+        esp_err_t err = esp_timer_start_once(s_display_dim_timer, DISPLAY_DIM_TIMEOUT_US);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "start dim timer failed: %s", esp_err_to_name(err));
+        }
+    }
+}
+
+// S1→S2 计时器：仅当已进入 Resting（dimmed）且无录音/OTA 时才推进。
+void restart_display_off_timer(void)
+{
+    if (!s_display_off_timer) {
+        return;
+    }
+    (void)esp_timer_stop(s_display_off_timer);
+    if (s_display_dimmed && !s_screen_off && !display_keep_awake() &&
+        !s_recording && !s_ota_updating) {
+        esp_err_t err = esp_timer_start_once(s_display_off_timer, DISPLAY_OFF_TIMEOUT_US);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "start display-off timer failed: %s", esp_err_to_name(err));
+        }
+    }
+}
+
+// S2→S3 关机计时器（原 deep_sleep_timer 改造，T_pwr=5min；USB 供电且开关开启时 T_usb=10min）。
+// 允许 BLE 连接态关机；录音/OTA 时暂停；USB 供电仅在 usb_auto_off 开启时计时。
+void restart_poweroff_timer(void)
+{
+    if (!s_poweroff_timer) {
+        return;
+    }
+    (void)esp_timer_stop(s_poweroff_timer);
+    if (poweroff_allowed_now()) {
+        const uint64_t timeout_us = is_external_powered() ? USB_POWEROFF_TIMEOUT_US
+                                                          : POWEROFF_TIMEOUT_US;
+        esp_err_t err = esp_timer_start_once(s_poweroff_timer, timeout_us);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "start poweroff timer failed: %s", esp_err_to_name(err));
+        }
+    } else if (is_external_powered()) {
+        ESP_LOGD(TAG, "poweroff timer paused while external power is present");
+    } else if (s_recording || s_ota_updating || voice_ble_ota_is_active() ||
+               voice_net_ota_is_active()) {
+        ESP_LOGD(TAG, "poweroff timer paused while recording or OTA is active");
+    }
+}
+
+
+static void display_dim_timer_cb(void *arg)
+{
+    (void)arg;
+
+    if (!s_display_dimmed && !s_recording && !s_ota_updating) {
+        esp_err_t err = ui_status_set_brightness(DISPLAY_DIM_BRIGHTNESS);
+        if (err == ESP_OK) {
+            s_display_dimmed = true;
+            ui_status_set_idle_dimmed(true);
+            // 进入 S1 Resting：启动拿起轮询 + S1→S2 与 S2→S3 计时器。
+            set_pickup_polling_enabled(true);
+            restart_display_off_timer();
+            restart_poweroff_timer();
+            s_power_screen_mode = POWER_MODE_S1_RESTING;
+            power_log_refresh_mode();
+            ESP_LOGI(TAG, "display dimmed after inactivity (S1)");
+        } else {
+            ESP_LOGW(TAG, "dim display failed: %s", esp_err_to_name(err));
+        }
+    }
+}
+
+esp_err_t init_display_dim_timer(void)
+{
+    const esp_timer_create_args_t timer_args = {
+        .callback = display_dim_timer_cb,
+        .name = "display_dim",
+    };
+    return esp_timer_create(&timer_args, &s_display_dim_timer);
+}
+
+static void poweroff_timer_cb(void *arg)
+{
+    (void)arg;
+    queue_app_event(APP_EVENT_ENTER_POWER_OFF);
+}
+
+static void display_off_timer_cb(void *arg)
+{
+    (void)arg;
+    // 仅在 S1(Resting) 态推进到 S2。S2 只把背光 PWM 设为 0，不关 L3B 层电源。
+    // 关 L3B 会让 LCD panel 也掉电，唤醒后 panel 状态丢失需要重新 init 才能显示
+    // （PWM 即使恢复 duty=32 也只是背光通电、panel 仍黑屏）。
+    // 背光 PWM duty=0 时 LED 不通电，省电等价于关 L3B 的背光部分；MIC/SPK 在 S2 不工作
+    // 时本就不耗电，因此 L3B 实际省电收益有限。BLE 与 panel 持续供电换取唤醒即亮屏。
+    if (s_display_dimmed && !s_screen_off && !s_recording && !s_ota_updating) {
+        (void)ui_status_set_brightness(0);
+        s_screen_off = true;
+        s_power_screen_mode = POWER_MODE_S2_SCREEN_OFF;
+        power_log_refresh_mode();
+        // 电池供电时切 SAVE 档（40MHz DFS + light sleep）并把轮询定时器降频（§4.3）；
+        // USB 供电保持 PERF 不变，COM 口调试行为不回归。
+        enter_s2_pm_save();
+        ESP_LOGI(TAG, "display off after inactivity (S2), BLE & panel kept");
+    }
+}
+
+static void host_response_timer_cb(void *arg)
+{
+    (void)arg;
+    queue_app_event(APP_EVENT_HOST_RESPONSE_TIMEOUT);
+}
+
+// 双击/按住阈值共用定时器回调。
+// 阶段一（s_hold_threshold_pending）：按住 300ms 确认 → 启动录音，发送 button_down。
+// 阶段二（s_double_click_pending）：双击窗口 500ms 超时 → 单次短击，发送 button_click。
+static void double_click_timer_cb(void *arg)
+{
+    (void)arg;
+
+    // A9：双击回调原在此内联启动录音（I2S/ES8311/Opus 初始化，毫秒~百毫秒级）
+    // 并发 BLE 帧，全部挤在 esp_timer 共享任务里 → 手势窗口/空闲计时/OTA 看门狗
+    // 抖动。现只派发事件，重活移交 app_event_task（同 disc_poweroff 范式）；
+    // 处理器以**标志复核**领取（派发延迟窗口内被新按键周期消费则安全空操作）。
+    // click_to_talk 首击延迟确认：双击窗口超时无第二次 click -> 确认启动录音。
+    if (s_click_to_talk_pending_start) {
+        queue_app_event(APP_EVENT_CLICK_TO_TALK_CONFIRM);
+        return;
+    }
+
+    if (s_recording_retry_pending) {
+        // A9：重活（start_recording + BLE 帧 + 重试续臂）移交 app_event_task。
+        queue_app_event(APP_EVENT_RECORDING_RETRY_TICK);
+        return;
+    }
+
+    if (s_hold_threshold_pending) {
+        // A9：重活（start_recording + button_down + 可能的重试续臂）移交 app_event_task。
+        queue_app_event(APP_EVENT_HOLD_THRESHOLD_CONFIRM);
+        return;
+    }
+
+    if (s_double_click_pending) {
+        // A9：BLE 帧发送（mbuf 分配 + 协议编码）也移交 app_event_task。
+        queue_app_event(APP_EVENT_DOUBLE_CLICK_TIMEOUT);
+    }
+}
+
+esp_err_t init_double_click_timer(void)
+{
+    const esp_timer_create_args_t timer_args = {
+        .callback = double_click_timer_cb,
+        .name = "double_click",
+    };
+    return esp_timer_create(&timer_args, &s_double_click_timer);
+}
+
+esp_err_t init_poweroff_timer(void)
+{
+    const esp_timer_create_args_t timer_args = {
+        .callback = poweroff_timer_cb,
+        .name = "poweroff",
+    };
+    return esp_timer_create(&timer_args, &s_poweroff_timer);
+}
+
+// BLE 断连关机：断连后 T_disc 内若未重连则关机。USB 供电且 usb_auto_off 关闭时不启动。
+static void disc_poweroff_timer_cb(void *arg)
+{
+    (void)arg;
+    // 二次确认：重连后取消，或 USB 供电且未开启供电态关机则放弃。
+    if (voice_ble_is_connected() || (is_external_powered() && !g_app_settings.usb_auto_off)) {
+        return;
+    }
+    queue_app_event(APP_EVENT_ENTER_POWER_OFF);
+}
+
+esp_err_t init_disc_poweroff_timer(void)
+{
+    const esp_timer_create_args_t timer_args = {
+        .callback = disc_poweroff_timer_cb,
+        .name = "disc_poweroff",
+    };
+    return esp_timer_create(&timer_args, &s_disc_poweroff_timer);
+}
+
+// BLE 断连时启动 T_disc 倒计时（USB 供电仅在 usb_auto_off 开启时也计时，充电常亮默认关闭）。
+void start_disc_poweroff_timer(void)
+{
+    if (!s_disc_poweroff_timer) {
+        return;
+    }
+    (void)esp_timer_stop(s_disc_poweroff_timer);
+    if (!is_external_powered() || g_app_settings.usb_auto_off) {
+        esp_err_t err = esp_timer_start_once(s_disc_poweroff_timer, DISC_POWEROFF_TIMEOUT_US);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "start disc poweroff timer failed: %s", esp_err_to_name(err));
+        } else {
+            ESP_LOGI(TAG, "BLE disconnected, will power off in %d min if not reconnected",
+                     DISC_POWEROFF_TIMEOUT_MS / 60000);
+        }
+    } else {
+        ESP_LOGD(TAG, "disc poweroff timer skipped while external power present");
+    }
+}
+
+void cancel_disc_poweroff_timer(void)
+{
+    if (s_disc_poweroff_timer && esp_timer_is_active(s_disc_poweroff_timer)) {
+        (void)esp_timer_stop(s_disc_poweroff_timer);
+        ESP_LOGI(TAG, "BLE reconnected, disc poweroff timer cancelled");
+    }
+}
+
+esp_err_t init_display_off_timer(void)
+{
+    const esp_timer_create_args_t timer_args = {
+        .callback = display_off_timer_cb,
+        .name = "display_off",
+    };
+    return esp_timer_create(&timer_args, &s_display_off_timer);
+}
+
+esp_err_t init_host_response_timer(void)
+{
+    const esp_timer_create_args_t timer_args = {
+        .callback = host_response_timer_cb,
+        .name = "host_response",
+    };
+    return esp_timer_create(&timer_args, &s_host_response_timer);
+}
+
+static void battery_refresh_timer_cb(void *arg)
+{
+    (void)arg;
+    queue_app_event(APP_EVENT_BATTERY_REFRESH);
+}
+
+esp_err_t init_battery_refresh_timer(void)
+{
+    const esp_timer_create_args_t timer_args = {
+        .callback = battery_refresh_timer_cb,
+        .name = "battery_refresh",
+        .skip_unhandled_events = true,
+    };
+    esp_err_t err = esp_timer_create(&timer_args, &s_battery_refresh_timer);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return esp_timer_start_periodic(s_battery_refresh_timer, BATTERY_REFRESH_FALLBACK_US);
+}
+
