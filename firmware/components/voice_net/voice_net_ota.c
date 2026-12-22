@@ -245,6 +245,11 @@ static const char *download_attempt(const char *url, const voice_net_manifest_t 
     }
     const int content_length = esp_http_client_fetch_headers(client);
     const int status = esp_http_client_get_status_code(client);
+    ESP_LOGI(TAG, "ota fetch_headers ret=%d status=%d heap int=%u largest=%u psram=%u",
+             content_length, status,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     if (status < 200 || status >= 300) {
         ESP_LOGW(TAG, "ota http status=%d", status);
         error = "ota_http_failed";
@@ -380,6 +385,10 @@ static void ota_task(void *arg)
     snapshot_update(VOICE_NET_OTA_MANIFEST, 0, "", "");
     voice_net_internal_publish_ota_status();
     if (cb) cb(VOICE_NET_OTA_EVENT_BEGIN, 0, 0);
+    ESP_LOGI(TAG, "ota start heap: int=%u largest=%u psram=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
     if (!wait_for_valid_time()) { error = "time_sync_failed"; goto fail; }
 
@@ -397,6 +406,16 @@ static void ota_task(void *arg)
     }
     ESP_LOGI(TAG, "manifest: version=%s size=%u sha256=%s", manifest.version,
              (unsigned)manifest.ota_size, manifest.ota_sha256);
+    // The manifest text (8KB internal buffer) is no longer needed after parsing; free it
+    // BEFORE opening the image HTTPS connection — the second TLS handshake needs the
+    // internal heap (measured 2026-12-22 on-device; retaining it contributed to mbedTLS
+    // read errors during the OTA image connection).
+    free(manifest_buf);
+    manifest_buf = NULL;
+    ESP_LOGI(TAG, "ota after manifest heap: int=%u largest=%u psram=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
     if (!target) { error = "ota_validate_failed"; goto fail; }
     if (manifest.ota_size > target->size) {

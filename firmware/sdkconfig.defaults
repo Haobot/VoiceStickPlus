@@ -33,27 +33,40 @@ CONFIG_LV_FONT_MONTSERRAT_12=y
 CONFIG_LV_FONT_MONTSERRAT_14=y
 CONFIG_LV_FONT_MONTSERRAT_16=y
 CONFIG_LV_FONT_DEFAULT_MONTSERRAT_14=y
-# LVGL builtin heap: 64KB static BSS starves esp_wifi_init of internal RAM on this board
-# (Wi-Fi provisioning/OTA needs ~40KB). UI uses well under 32KB — measured on-device.
-CONFIG_LV_MEM_SIZE_KILOBYTES=16
+# LVGL uses the C library allocator instead of a 64KB static builtin pool: the pool
+# starved esp_wifi_init of internal RAM on this board (Wi-Fi provisioning/OTA needs
+# ~40KB). Measured LVGL usage is ~8KB; lv_malloc failures must fail gracefully.
+# CONFIG_LV_USE_BUILTIN_MALLOC is not set
+CONFIG_LV_USE_CLIB_MALLOC=y
 
 # Wi-Fi STA only needs a modest buffer set for provisioning + HTTPS OTA. The IDF defaults
 # (10 static RX + 32 dynamic RX/TX + 32 mgmt short buffers + WPA-Enterprise) cost more
 # than the 21KB internal heap left after BLE/LVGL/audio; the static part alone is ~10KB.
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
-CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
-CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=8
 CONFIG_ESP_WIFI_RX_MGMT_BUF_NUM_DEF=2
 CONFIG_ESP_WIFI_TX_BA_WIN=4
 CONFIG_ESP_WIFI_RX_BA_WIN=4
 CONFIG_ESP_WIFI_MGMT_SBUF_NUM=8
 # CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT is not set
-# STA-only provisioning/OTA: no soft-AP code, smaller TLS record buffer, mbedTLS buffers in PSRAM.
+# WPA3-SAE is not needed for the WPA2-PSK target here; disabling its SAE tables frees internal RAM.
+# CONFIG_ESP_WIFI_ENABLE_WPA3_SAE is not set
+# CONFIG_ESP_WIFI_ENABLE_SAE_PK is not set
+# CONFIG_ESP_WIFI_ENABLE_SAE_H2E is not set
+# CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA is not set
+# Smaller TCP windows (16KB each) for the single HTTPS OTA stream; LWIP uses these for its
+# per-connection receive/send buffering and 64KB was costing scarce internal RAM.
+CONFIG_LWIP_TCP_WND_DEFAULT=16384
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
+# STA-only provisioning/OTA: no soft-AP code, mbedTLS buffers in PSRAM.
 # Frees internal heap for the WPA2 handshake / HTTPS manifest + OTA at runtime.
 # CONFIG_ESP_WIFI_SOFTAP_SUPPORT is not set
 # CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC is not set
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
-CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=8192
+# Keep the 16KB TLS max record: the COS image response carries full-size records (8KB gave
+# MBEDTLS_ERR_SSL_INVALID_RECORD on the second connection; 2026-12-22 on-device).
+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=16384
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 # Dual-slot OTA rollback: a new firmware boots as PENDING_VERIFY; main.c

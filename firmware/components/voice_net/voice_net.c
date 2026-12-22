@@ -516,7 +516,10 @@ static void handle_disconnected(uint8_t reason)
     if (st != NET_STATE_CONNECTING) return;
 
     const char *code = reason_to_error_code(reason);
-    if (code != NULL) {
+    // 认证失败是确定性错误（密码错/OEM 拒绝），立即停；no_ssid / 其它断连按
+    // WIFI_MAX_CONNECT_ATTEMPTS 重试（刚 disconnect 后立刻 reconnect 偶尔会先报一次
+    // no_ssid ——2026-12-22 真机重配网实测；重试 1s 后通常恢复）。
+    if (code != NULL && strcmp(code, "auth_failed") == 0) {
         fail_connect(code);
         return;
     }
@@ -525,9 +528,10 @@ static void handle_disconnected(uint8_t reason)
         return;
     }
     if (s_attempts >= WIFI_MAX_CONNECT_ATTEMPTS) {
-        fail_connect("timeout");
+        fail_connect(code != NULL ? code : "timeout");
         return;
     }
+    if (code != NULL) status_set_error(code);
     s_attempts++;
     arm_timer(s_retry_timer, WIFI_RETRY_DELAY_MS);
 }

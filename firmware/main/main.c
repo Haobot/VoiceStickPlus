@@ -4056,10 +4056,10 @@ void app_main(void)
     ESP_LOGI(TAG, "heap after ui_status_init: free=%u largest=%u",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-    // Wi-Fi STA 侧路：放在 ui_status_init 之后（LVGL draw buffer 先占位，否则 Wi-Fi
-    // 初始化会把内部 RAM 吃到 LVGL 分配失败 → abort 重启循环——2026-12-22 真机实证）。
-    // 还不能放在 app_main 最末尾：此时内部堆只剩 ~21KB/最大块 8.7KB，esp_wifi_init
-    // 会返回 ESP_ERR_NO_MEM；ui 初始化后立即初始化还留有余量。
+    // Wi-Fi STA 侧路初始化点：放在 ui_status_init 之后（已验证的顺序）。之前 WiFi
+    // 初始化会先吃光内部 RAM 让 LVGL draw buffer 分配失败 → abort 重启循环；现在
+    // LVGL 改用 CLIB malloc、WiFi/TLS 缓冲下调后内部堆已有余量（见 Doc/Plan 4.4）。
+    // 改任何内存配置后都先看下面这两条 heap 日志与 Voice Stick booted 的空余量。
     esp_err_t net_err = voice_net_init(voice_ble_send_wifi_status_json);
     if (net_err != ESP_OK) {
         ESP_LOGE(TAG, "voice_net init failed: %s", esp_err_to_name(net_err));

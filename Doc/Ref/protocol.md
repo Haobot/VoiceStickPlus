@@ -691,8 +691,11 @@ attempt stops after a 15 s idle window; after an OTA failure the window is
 30 s. Starting a recording immediately stops the radio unless a Wi-Fi OTA is in
 progress (range and record paths exclude each other). A new `wifi_ota` (or
 `wifi_provision`) re-enables the radio and reconnects. Three association
-attempts are made per connect request; terminal reasons (`no_ssid`,
-`auth_failed`) fail immediately, others retry for up to the 30 s timeout.
+attempts are made per connect request (1 s apart); `auth_failed` is terminal and
+fails immediately, while `no_ssid` and other transient disconnect reasons are
+retried before reporting `no_ssid`/`timeout` (a reconnect right after
+`wifi_provision` can briefly report `no_ssid` once). The whole attempt is bounded
+by the 30 s connect timeout.
 
 `wifi_status` error codes: `payload_too_large`, `invalid_ssid`, `ota_active`,
 `nvs_failed`, `wifi_start_failed`, `wifi_config_failed`,

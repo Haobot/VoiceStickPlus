@@ -68,6 +68,11 @@ class WifiProgress:
         self.wifi: Optional[Dict[str, Any]] = None
         self.ota: Optional[Dict[str, Any]] = None
         self.firmware_version: Optional[str] = None
+        # True between writing wifi_provision and the first post-command state
+        # (connecting/disabled/error). A connected snapshot received in that
+        # window is the PREVIOUS state (e.g. auto-resume on BLE connect) and must
+        # not satisfy the wait -- otherwise we send wifi_ota during reconnect.
+        self.provision_armed = False
         self.connected = asyncio.Event()
         self.ota_terminal = asyncio.Event()
         self.device_info = asyncio.Event()
@@ -76,7 +81,10 @@ class WifiProgress:
         event = obj.get("event")
         if event == "wifi_status":
             self.wifi = obj
-            if obj.get("state") == "connected":
+            state = obj.get("state")
+            if self.provision_armed and state in ("connecting", "disabled", "error"):
+                self.provision_armed = False
+            if state == "connected" and not self.provision_armed:
                 self.connected.set()
         elif event == "wifi_ota_status":
             self.ota = obj
@@ -142,14 +150,9 @@ async def _find_device(target: str, timeout: float) -> Any:
     desktop app / a previous Bleak client exits; the device then stops advertising
     because any link is active. CoreBluetooth can still enumerate it via
     retrieveConnectedPeripheralsWithServices_, so try that first on macOS.
+    Alternate connected-lookup + short scans until the timeout: after an OTA reboot
+    the HOGP link can come back a few seconds later and marketing stops.
     """
-    connected = _macos_connected_devices()
-    for dev in connected:
-        name = _device_name(dev)
-        if (target and (target in name or name.endswith(target))) or (
-                not target and name.startswith("VS-")):
-            return dev
-
     from bleak import BleakScanner
 
     def match(dev: Any, adv: Any) -> bool:
@@ -162,7 +165,21 @@ async def _find_device(target: str, timeout: float) -> Any:
             uuids = []
         return name.startswith("VS-") or SERVICE_UUID in uuids
 
-    return await BleakScanner.find_device_by_filter(match, timeout=timeout)
+    deadline = time.monotonic() + timeout
+    while True:
+        for dev in _macos_connected_devices():
+            name = _device_name(dev)
+            if (target and (target in name or name.endswith(target))) or (
+                    not target and name.startswith("VS-")):
+                return dev
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        dev = await BleakScanner.find_device_by_filter(
+            match, timeout=max(0.5, min(3.0, left)))
+        if dev is not None:
+            return dev
+        await asyncio.sleep(0.2)
 
 
 _macos_central_mgr: Any = None
@@ -200,10 +217,21 @@ def _macos_connected_devices() -> List[Any]:
         return []
 
 
+def _reset_macos_central() -> None:
+    """Drop the cached CoreBluetooth manager so post-reboot peers are re-enumerated."""
+    global _macos_central_mgr
+    _macos_central_mgr = None
+
+
 async def _wait_rebooted(name: str, timeout: float) -> Any:
-    """After OTA the device restarts and advertises again under its VS-XXXX name."""
+    """After OTA the device restarts and advertises again under its VS-XXXX name.
+
+    Recreate the macOS connected-peripheral manager each round: the CBPeripheral
+    object cached from before the reboot is stale (BleakClient connect fails).
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        _reset_macos_central()
         left = max(1.0, min(5.0, deadline - time.monotonic()))
         dev = await _find_device(name, left)
         if dev is not None:
@@ -279,6 +307,8 @@ async def run_live(args: argparse.Namespace) -> int:
                                          build_control({"event": "wifi_status_request"}),
                                          response=False)
             print("-> wifi_provision ssid=%s password=<redacted>" % args.ssid)
+            progress.connected.clear()
+            progress.provision_armed = True
             await client.write_gatt_char(CONTROL_RX_UUID,
                                          wifi_provision_payload(args.ssid, password),
                                          response=False)
@@ -325,22 +355,30 @@ async def run_live(args: argparse.Namespace) -> int:
     # 等设备重启重新广播，确认真的跑在新版本。
     print("waiting for device reboot ...")
     await asyncio.sleep(args.reboot_delay)
-    dev2 = await _wait_rebooted(name, args.reboot_timeout)
-    if dev2 is None:
-        print("ERROR: device did not advertise again after reboot", file=sys.stderr)
-        return 4
     progress2 = WifiProgress()
-    try:
-        async with BleakClient(dev2, timeout=20.0) as client2:
-            await _subscribe(client2, progress2)
-            await _wait_event(progress2.device_info, 10.0,
-                              lambda: progress2.device_info.is_set())
-    except Exception as exc:
-        print("ERROR: reconnect after reboot failed: %s: %s" % (type(exc).__name__, exc),
-              file=sys.stderr)
-        return 4
+    reboot_deadline = time.monotonic() + args.reboot_timeout
+    last_reboot_error: Optional[str] = None
+    while time.monotonic() < reboot_deadline and not progress2.firmware_version:
+        dev2 = await _wait_rebooted(name, max(1.0, reboot_deadline - time.monotonic()))
+        if dev2 is None:
+            last_reboot_error = "device did not advertise again after reboot"
+            break
+        progress2 = WifiProgress()
+        try:
+            async with BleakClient(dev2, timeout=20.0) as client2:
+                await _subscribe(client2, progress2)
+                await _wait_event(progress2.device_info, 10.0,
+                                  lambda: progress2.device_info.is_set())
+            if not progress2.firmware_version:
+                last_reboot_error = "no device_info after reboot"
+        except Exception as exc:
+            last_reboot_error = "reconnect after reboot failed: %s: %s" % (
+                type(exc).__name__, exc)
+        if not progress2.firmware_version:
+            await asyncio.sleep(1.0)
     if not progress2.firmware_version:
-        print("ERROR: no device_info after reboot", file=sys.stderr)
+        print("ERROR: %s" % (last_reboot_error or "no device_info after reboot"),
+              file=sys.stderr)
         return 4
     print("device_info after reboot: firmware_version=%s" % progress2.firmware_version)
     if expected_version and progress2.firmware_version != expected_version:
@@ -417,7 +455,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
                     help="expected firmware_version after reboot (default: fetched from manifest)")
     ap.add_argument("--scan-timeout", type=float, default=15.0)
     ap.add_argument("--provision-timeout", type=float, default=45.0)
-    ap.add_argument("--ota-timeout", type=float, default=300.0)
+    ap.add_argument("--ota-timeout", type=float, default=600.0,
+                    help="seconds (image download can take minutes on a weak 2.4GHz link)")
     ap.add_argument("--reboot-delay", type=float, default=2.5)
     ap.add_argument("--reboot-timeout", type=float, default=60.0)
     return ap

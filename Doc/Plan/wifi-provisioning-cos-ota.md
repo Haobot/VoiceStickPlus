@@ -142,59 +142,80 @@ voice_ble/control_cmd.c  ──(纯解析)──▶ main.c execute_control_cmd
 
 ### 4.4 内部 RAM 预算（2026-12-22 真机实测，必须保留）
 
-这块板在全部功能就绪后只剩约 20KB 内部堆；`esp_wifi_init` 约需 45–55KB，并且 esp_wifi
-必须在 UI（LVGL draw buffer）之后初始化，否则 `ui_status_init` 分不到 buffer 会
-`ESP_ERROR_CHECK` abort，形成重启循环。本轮按真机日志（`heap after ui_status_init` →
-`heap after voice_net_init` → `Voice Stick booted`）调过以下配置，改任何一项都要重新看这三个数：
+这台 Stick S3 在全部功能就绪后内部堆余量很小（原固件约 20KB）；`esp_wifi_init` 本身要
+占用几十 KB，且必须等 UI/LVGL draw buffer 先分配完，否则 `ui_status_init()` 会因为
+`ESP_ERR_NO_MEM` 走 `ESP_ERROR_CHECK` abort，形成重启循环（本轮实测过）。按真机串口日志
+`heap after ui_status_init` → `heap after voice_net_init` → `Voice Stick booted` 逐项调过：
 
-| 配置 | 原值 | 现值 | 原因 |
+| 配置 | 原值 | 最终值 | 原因 |
 | --- | --- | --- | --- |
-| `CONFIG_LV_MEM_SIZE_KILOBYTES` | 64 | 16 | LVGL 内置堆是 64KB 静态 BSS；UI 余量仍够（boot 无 lv_malloc 失败） |
-| `CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM` | 10 | 4 | 省 ~9.6KB 静态内部 RAM |
-| `CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM` / `DYNAMIC_TX_BUFFER_NUM` | 32 / 32 | 16 / 16 | 只做配网 + 1.3MB OTA，够用 |
-| `CONFIG_ESP_WIFI_RX_MGMT_BUF_NUM_DEF` / `MGMT_SBUF_NUM` | 5 / 32 | 2 / 8 | STA 管理帧缓冲够用 |
-| `CONFIG_ESP_WIFI_TX_BA_WIN` / `RX_BA_WIN` | 16 / 16 | 4 / 4 | 与 4 个 static RX buffer 匹配 |
-| `CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT` | y | n | 只用个人/开放网络（WPA2/WPA3-Personal） |
-| `CONFIG_ESP_WIFI_SOFTAP_SUPPORT` | y | n | 只用 STA（含 `sae_pwe_h2e` 的 WPA3-Personal 仍开） |
-| `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC` | n | y | TLS 运行期缓冲放 PSRAM，避免占内部堆 |
-| `CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN` | 16384 | 8192 | 配合 dynamic buffer 降 TLS 峰值 |
+| LVGL malloc | builtin（`LV_MEM_SIZE_KILOBYTES=64` 静态 BSS） | `CONFIG_LV_USE_CLIB_MALLOC=y`（CLIB） | 64KB 静态堆太贵；内置 16KB 时实测 `lv_mem_monitor` used≈7964，改 CLIB 把它放堆上。16KB builtin 也能 boot，但 CLIB 多点弹性 |
+| `ESP_WIFI_STATIC_RX_BUFFER_NUM` | 10 | 4 | 省约 9.6KB |
+| `ESP_WIFI_DYNAMIC_RX_BUFFER_NUM` / `DYNAMIC_TX_BUFFER_NUM` | 32 / 32 | 8 / 8 | 只用配网 + 单条 HTTPS OTA 流，够用 |
+| `ESP_WIFI_RX_MGMT_BUF_NUM_DEF` / `MGMT_SBUF_NUM` | 5 / 32 | 2 / 8 | 管理帧缓冲 |
+| `ESP_WIFI_TX_BA_WIN` / `RX_BA_WIN` | 16 / 16 | 4 / 4 | 与 4 个 static RX buffer 匹配 |
+| `ESP_WIFI_ENTERPRISE_SUPPORT` | y | n | 仅个人/开放网络 |
+| `ESP_WIFI_SOFTAP_SUPPORT` | y | n | 仅 STA |
+| `ESP_WIFI_ENABLE_WPA3_SAE` / SAE_PK / SAE_H2E / WPA3_OWE | y | n | 现场 AP 是 WPA2-PSK；省 SAE 表。**代价：WPA3 未再验证** |
+| `LWIP_TCP_WND_DEFAULT` / `TCP_SND_BUF_DEFAULT` | 65535 / 65535 | 16384 / 16384 | 单个 OTA 连接的 lwIP 接收/发送缓冲 |
+| `MBEDTLS_EXTERNAL_MEM_ALLOC` | n | y | mbedTLS 动态内存优先 PSRAM |
+| `MBEDTLS_SSL_IN_CONTENT_LEN` | 16384 | **16384** | 曾试 8192：第二次 TLS 握手报 `-0x7200 MBEDTLS_ERR_SSL_INVALID_RECORD`，恢复 16384 后成功，**不能再降** |
 
-实测（最终固件）：`heap after ui_status_init: free=105327/largest=32768` →
-`heap after voice_net_init: free=60147/largest=31744` → `Voice Stick booted: internal heap free=35703/largest=19456`。
-`voice_net_init` 的调用点固定在 `ui_status_init` 之后（在 `app_main` 最末尾会只剩 ~21KB，
-`esp_wifi_init` 报 `ESP_ERR_NO_MEM`）。曾试过 `SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y`：它把
-TX 改为 16 个 static + 32 个 cache buffer，占用反而更大、在 ui 之后仍失败，已回退。
+最终 boot 实测（约值，随 UI 动态分配小幅波动）：`heap after ui_status_init: free=113107/largest=40960`
+→ `heap after voice_net_init: free=71007/largest=31744` → `Voice Stick booted: free≈46.6KB`。
+`voice_net_init` 的调用点固定在 `ui_status_init` 之后。另试过 `SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y`：
+它强制把 TX 改成 16 个 static + 32 个 cache buffer，占用反而更大、在 ui 之后仍失败，已回退不用。
 
-## 5. 验证
+**OTA 的第二个 TLS 连接是内存最紧的点**。原实现把 8KB 的 manifest 文本缓冲保留到 task 结束；
+解析完 manifest 立刻 `free(manifest_buf)` 后再打开镜像 HTTPS 连接（成功那次：after manifest
+`int=35531 largest=11776` → fetch_headers 后 25KB）。不释放时观察过 mbedTLS read error。
+最终成功的 COS 2.6.0（1,304,016B，约 65s）与 jsDelivr 2.6.1（1,870,976B，约 288s）实测通过。
 
-- `idf.py build`（ESP-IDF 5.5.1）：通过，`voice_stick.bin` 0x1cf230 / 3MB 槽（40% 空闲）；
-- `python3 firmware/components/gateway/test/run_tests.py`：8 个 host 目标全过（新 `voice_net_ota_policy`
-  含真实 COS manifest 字段、URL/长度/SHA/JSON 转义正反用例；contract 样本 54 条、22 个 control）；
-- `python3 tests/contract/generate_fixtures.py` + 三端契约：固件 host 通过；macOS `swift build` +
-  `swift run VoiceStickTests`（PASSED 2628/2628，contract 54 样本）；Windows BLE protocol 模块用 clang++
-  单独编译并跑过新控制帧/解析 smoke（整包 C++ 仍走 CI/Windows 机 ctest，本机 macOS 不可编 Win32）；
-- `python3 scripts/release_guard.py`：13 项全过（protocol-events、control-frame-schema 等）；
-- `python3 scripts/e2e_test/wifi_provision_ota.py --self-test`：脚本离线逻辑自测通过；
-- 宿主机对 live COS：取到 manifest 2.6.0、下载 ota bin 1304016 字节，`ota_size` 与 SHA-256 均与清单一致；
-- **真机 VS-53A8（USB 烧录本轮固件）**：boot 正常（含 voice_net init，30s 无 panic）；BLE 下发
-  `wifi_provision` 后收到 `disabled → connecting → connecting(radio_on) → error(no_ssid)`；
-  `wifi_clear` 后回 `disabled`；无凭据时 `wifi_ota` 回 `wifi_ota_status.failed/wifi_not_provisioned`；
-  非 HTTPS `manifest_url` 回 `failed/invalid_manifest_url`。没有 OOM、重启或失联。
-  （验证期间清除了 Wi-Fi 凭据，NVS 中无测试密码残留。）
-- **未完成**：真机连真实 AP → HTTPS 拉 manifest → 下载 → SHA 校验 → 重启新版本这条全链路。
-  原因：现场没有可用的 2.4GHz AP 凭据（已保存网络在 System Keychain 中且无权读取，无法创建
-  临时热点），也没有可写 COS 的凭据去放一个“新版本”固件；这部分见 §6 命令，需现场补跑。
+## 5. 验证（2026-12-22，真机 VS-53A8 + 宿主机）
+
+- `idf.py build`（ESP-IDF 5.5.1）：通过，`voice_stick.bin` 0x1c8bd0 / 3MB 槽（41% 空闲）。
+- `python3 firmware/components/gateway/test/run_tests.py`：8 个 host 目标全过（`voice_net_ota_policy`
+  含真实 COS manifest 字段、URL/长度/SHA/JSON 转义正反用例；contract 54 样本 / 22 control）。
+- `swift build` + `swift run VoiceStickTests`：`PASSED 2628/2628`，contract 54 样本；
+  Windows BLE protocol 模块 `clang++` 编译 + 独立 smoke 通过（整包 Windows ctest 不在本机）。
+- `python3 scripts/release_guard.py`：13 项全过；`wifi_provision_ota.py --self-test`：ALL PASS。
+- 宿主 live COS：取到 manifest 2.6.0、ota bin 1,304,016B，size/SHA-256 与清单一致。
+- **真机配网成功**：BLE `wifi_provision` (2.4GHz SSID `newhome_iot`) → `wifi_status.state="connected"`，
+  IP 192.168.3.199，RSSI -53…-64；脚本退出码 0。把 SSID 误写为带连字符的 `newhome-iot` 时
+  正确收到 `error/no_ssid`（配网失败路径）。
+- **真机 COS OTA（默认清单，2.6.0 同版本重装）**：默认 manifest → HTTPS 证书校验证书
+  → ota_url 1,304,016B 进度 5%…100% → SHA-256 校验通过 → 写 ota_1 → `ota_state=success`
+  → 重启加载 `partition offset 0x310000`、`App version: 2.6.0`。确认默认 COS 成功路径。
+  （首次脚本返回 4：macOS 复用完重启前缓存的 CBPeripheral 导致重连失败；已修脚本的
+  connected-peripheral 重置与重试，随后 2.6.1 路径脚本完整通过。）
+- **真机新版本 OTA（2.6.1）**：COS latest 仍是 2.6.0 且本机无 COS 写凭据，故临时把
+  `VERSION`/`firmware/version.txt` 改 2.6.1 构建，将 bin+manifest 放到临时 GitHub 分支
+  用 jsDelivr HTTPS 托管，再用 `wifi_ota.manifest_url` 指定：下载 1,870,976B → 进度 5%…100%
+  → `success` → 重启 App version 2.6.1 → 脚本重连读 `device_info.firmware_version="2.6.1"`，
+  输出 `ACCEPTED ... new version (2.6.1)`，退出码 0。**“新版本”这轮是通过 manifest_url
+  指定的替代 HTTPS 源；COS 路径由上一项默认清单同版本 OTA 单独验证**。临时分支已删除。
+- **真机失败保持**：用 `ota_size=12345`（实际 1,870,976）的 manifest 触发：进度到 99% 后
+  `wifi_ota_status.failed/ota_size_mismatch`，`esp_ota_abort`，不 `set_boot_partition`；
+  重新 BLE 连接读 `device_info=2.6.1`，设备仍可操作。另验证过 `no_ssid` → `wifi_clear` →
+  `disabled`、无凭据 `wifi_ota` → `wifi_not_provisioned`、非 HTTPS URL →
+  `invalid_manifest_url`；开发过程中多次失败后重发成功。
+- 吞吐：本轮收紧缓冲后 COS 1.3MB 约 65s、jsDelivr 1.87MB 约 288s。能通过验收但明显偏慢，
+  后续可在内存允许时调大 RX buffer / BA / TCP window 或用更多 PSRAM 缓冲。
+- 测试结束后已 USB 烧回最终 2.6.0 固件；测试用的 WiFi 凭据已 `wifi_clear` 清除。
 
 ## 6. 验收操作（真机）
 
 1. 构建并烧录：`cd firmware && source /Users/hwp/esp/v5.5.1/esp-idf/export.sh && idf.py build`，
    `python3 scripts/idf_cli.py -u --idf-path /Users/hwp/esp/v5.5.1/esp-idf`（串口烧录后按提示）。
-2. 跑 `python3 scripts/e2e_test/wifi_provision_ota.py --ssid <SSID> --password <PWD>`：
+2. 跑 `python3 scripts/e2e_test/wifi_provision_ota.py --ssid <SSID> --password <PWD>`（或
+   `VOICESTICK_WIFI_PASSWORD=...`；默认 OTA 超时 600s 足够弱 2.4GHz 链路）：
    连 BLE → 发 `wifi_provision` → 等 `wifi_status.state=="connected"` → 发 `wifi_ota` →
    等 `wifi_ota_status.ota_state=="success"` → 等设备重启 → 重新订阅 `device_info` 核对
-   `firmware_version == manifest.version`。
+   `firmware_version == manifest.version`。macOS 网关模式下系统 HOGP 可能让设备停止广播，
+   脚本会自动用 CoreBluetooth `retrieveConnectedPeripheralsWithServices` 找已连接设备再回退扫描。
 3. 失败恢复验收：传错密码看 `wifi_status.state=="error"/last_error=="auth_failed"`，再传正确凭据
-   能恢复连接；让 `wifi_ota` 指向 404 清单看 `failed`，旧版本仍能启动并再次 `wifi_ota` 成功。
+   能恢复连接；让 `wifi_ota` 的 manifest 给错 `ota_size` 看 `failed/ota_size_mismatch`，旧版本
+   仍能启动并再次 `wifi_ota` 成功。测试时不要把 VoiceStick.app 留在运行中（会占用 BLE 控制链）。
 4. Windows 无 UI 入口时可用既有 `--control` 透传，例如：
    `VoiceStick.exe --control "{\"event\":\"wifi_provision\",\"ssid\":\"SSID\",\"password\":\"PWD\"}"`，
    随后 `VoiceStick.exe --control "{\"event\":\"wifi_ota\",\"manifest_url\":\"https://dl.davenger.cloud/firmware/latest/manifest.json\"}"`。
@@ -206,10 +227,10 @@ TX 改为 16 个 static + 32 个 cache buffer，占用反而更大、在 ui 之�
 - `wifi_status` 不包含目标分区 label（为守 240B 预算省略）；`wifi_ota_status` 不带 URL。
 - Windows 端目前只有既有 `--control <json>` 透传入口与 `BleProtocol` 构建器/解析器，尚未
   加托盘 UI（macOS 已加设备子菜单入口）；两端的状态日志都来自 coordinator 的统一日志。
-  设备协议与自动化验收工具（`scripts/e2e_test/wifi_provision_ota.py`）已覆盖全流程。
-- 真实 AP 的 WPA2/WPA3 兼容性、射频共存与 1.3MB 下载耗时按现场实测为准。WPA3-Personal（SAE）代码保留
-  但本轮未连过 WPA3 AP。
-- 内存收紧后 LVGL 内置堆只剩 16KB；本轮上电/屏显正常，未做长时间多屏切换压力测试。
-- 真机全链路（成功连 AP → HTTPS → 重启新版本）本轮未验；`scripts/e2e_test/wifi_provision_ota.py`
-  的 `--self-test` 只测纯逻辑，不替代真机。macOS 网关模式下系统 HOGP 会保留连接、设备停止广播，
-  脚本优先用 CoreBluetooth `retrieveConnectedPeripheralsWithServices` 找到已连接设备再回退扫描。
+- 本轮现场 AP 是 WPA2-PSK；为省内部 RAM 关闭了 WPA3-SAE，故 WPA3 AP 未验证。企业级
+  (WPA-Enterprise)、SoftAP 也已关闭（本功能只用 STA）。
+- 小缓冲/小 TCP 窗口换来了 RAM，代价是 OTA 吞吐偏低（见 §5）；后续可在确认内存余量后调大。
+- 未做 `ota_sha256_mismatch` 真机（同版本完整下载 1.3MB 耗时 65s）；已真机验 `ota_size_mismatch`
+  与 SHA 校验逻辑的 host 用例 / 真实下载后 SHA 一致。`wifi_ota` 对 GitHub fallback 的 302
+  没跟随（主 COS 正常）；`ota_url_fallback` 仅宜填最终 HTTPS 直链。
+- 真机下载完成后未做长时间多屏切换/多 AP 兼容性/弱信号压力测试。
