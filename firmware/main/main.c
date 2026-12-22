@@ -119,8 +119,8 @@ bool s_recording;
 bool s_ota_updating;
 bool s_display_dimmed;   // S1 Resting：背光降到 8
 bool s_screen_off;       // S2 ScreenOff：背光 0 + L3B 关，BLE 保连
-static bool s_recording_pm_locked;
-static bool s_ota_pm_locked;
+bool s_recording_pm_locked;
+bool s_ota_pm_locked;
 bool s_battery_charging;
 bool s_usb_powered;
 static int s_battery_level = 0;
@@ -129,10 +129,10 @@ static int s_battery_level = 0;
 // 仅在 handle_primary_down/up（app_event 任务）与 tap_poll_timer_cb（timer 任务）读写，
 // 均为任务上下文非 ISR，单 64 位读写在 ESP32-S3 上可接受，无需锁。
 static int64_t s_tap_suppress_until_us = 0;
-static esp_pm_lock_handle_t s_cpu_freq_lock;
+esp_pm_lock_handle_t s_cpu_freq_lock;
 // 录音/OTA 期间禁止 light sleep：SAVE 档（S2 息屏）下 light sleep 若切入会扰动
 // I2S/Opus 时序；两对 acquire/release 在现有 CPU_FREQ 锁之外对称追加（方案 §4.4）。
-static esp_pm_lock_handle_t s_no_light_sleep_lock;
+esp_pm_lock_handle_t s_no_light_sleep_lock;
 esp_timer_handle_t s_display_dim_timer;
 esp_timer_handle_t s_display_off_timer;   // S1→S2
 esp_timer_handle_t s_poweroff_timer;      // S2→S3（原 deep_sleep_timer 改造）
@@ -298,90 +298,6 @@ static bool primary_button_held_from_timer(void)
 {
     return gpio_get_level(STICK_S3_PIN_BUTTON_FRONT) == 0 || s_encoder_button_pressed ||
            s_xiaomi_voice_pressed;
-}
-
-static esp_err_t init_power_management(void)
-{
-    const esp_pm_config_t pm_config = {
-        .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
-        .min_freq_mhz = CONFIG_XTAL_FREQ,
-        .light_sleep_enable = false,
-    };
-    esp_err_t err = esp_pm_configure(&pm_config);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "recording_cpu", &s_cpu_freq_lock);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "no_ls", &s_no_light_sleep_lock);
-    if (err != ESP_OK) {
-        return err;
-    }
-    return ESP_OK;
-}
-
-static esp_err_t acquire_recording_pm_locks(void)
-{
-    if (s_recording_pm_locked) {
-        return ESP_OK;
-    }
-
-    esp_err_t err = esp_pm_lock_acquire(s_cpu_freq_lock);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = esp_pm_lock_acquire(s_no_light_sleep_lock);
-    if (err != ESP_OK) {
-        (void)esp_pm_lock_release(s_cpu_freq_lock);
-        return err;
-    }
-
-    s_recording_pm_locked = true;
-    return ESP_OK;
-}
-
-void release_recording_pm_locks(void)
-{
-    if (!s_recording_pm_locked) {
-        return;
-    }
-
-    (void)esp_pm_lock_release(s_no_light_sleep_lock);
-    (void)esp_pm_lock_release(s_cpu_freq_lock);
-    s_recording_pm_locked = false;
-}
-
-static esp_err_t acquire_ota_pm_locks(void)
-{
-    if (s_ota_pm_locked) {
-        return ESP_OK;
-    }
-
-    esp_err_t err = esp_pm_lock_acquire(s_cpu_freq_lock);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = esp_pm_lock_acquire(s_no_light_sleep_lock);
-    if (err != ESP_OK) {
-        (void)esp_pm_lock_release(s_cpu_freq_lock);
-        return err;
-    }
-
-    s_ota_pm_locked = true;
-    return ESP_OK;
-}
-
-static void release_ota_pm_locks(void)
-{
-    if (!s_ota_pm_locked) {
-        return;
-    }
-
-    (void)esp_pm_lock_release(s_no_light_sleep_lock);
-    (void)esp_pm_lock_release(s_cpu_freq_lock);
-    s_ota_pm_locked = false;
 }
 
 static void stop_host_response_timer(void)

@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "esp_pm.h"
 #include "freertos/FreeRTOS.h"
 #include "esp_timer.h"
 #include "power_log.h"
@@ -28,6 +29,10 @@ extern esp_timer_handle_t s_pickup_poll_timer;
 extern esp_timer_handle_t s_encoder_poll_timer;
 extern esp_timer_handle_t s_imu_poll_timer;
 extern bool s_pm_save_active;
+extern esp_pm_lock_handle_t s_cpu_freq_lock;
+extern esp_pm_lock_handle_t s_no_light_sleep_lock;
+extern bool s_recording_pm_locked;
+extern bool s_ota_pm_locked;
 extern bool s_battery_charging;
 extern bool s_usb_powered;
 extern portMUX_TYPE s_sensor_poll_mux;
@@ -40,6 +45,10 @@ extern power_mode_t s_power_reported_mode;
 bool display_keep_awake(void);
 bool primary_button_held(void);
 void release_recording_pm_locks(void);
+esp_err_t init_power_management(void);
+esp_err_t acquire_recording_pm_locks(void);
+esp_err_t acquire_ota_pm_locks(void);
+void release_ota_pm_locks(void);
 bool poweroff_allowed_now(void);
 bool is_external_powered(void);
 void power_log_refresh_mode(void);

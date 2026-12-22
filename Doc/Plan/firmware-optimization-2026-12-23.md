@@ -179,6 +179,11 @@
   poll timer 与 s_pm_save_active，复制 S2 周期宏 + 加 esp_pm include/REQUIRES。
   **main.c 2,382 → 2,299 行（−83；累计 4,204 → 2,299，−45.3%）**，bin 0x1cd660。build、
   9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第六批再补 5：PM lock 生命周期（`init_power_management` / `acquire_recording_pm_locks` /
+  `release_recording_pm_locks` / `acquire_ota_pm_locks` / `release_ota_pm_locks`）及 4 个锁状态
+  （cpu/no-light-sleep lock、recording/ota locked）移入 app_power。**main.c 2,299 → 2,215 行
+  （−84；累计 4,204 → 2,215，−47.3%）**，bin 0x1cd630。build、9 host、size guard、
+  release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证

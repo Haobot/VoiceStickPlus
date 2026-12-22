@@ -610,3 +610,87 @@ void exit_s2_pm_save(void)
 
 
 // 活动复位钩子：按键/拿起/BLE事件/UI变化时调用，回到 S0 Active 态并重启全部空闲计时器。
+
+esp_err_t init_power_management(void)
+{
+    const esp_pm_config_t pm_config = {
+        .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        .min_freq_mhz = CONFIG_XTAL_FREQ,
+        .light_sleep_enable = false,
+    };
+    esp_err_t err = esp_pm_configure(&pm_config);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "recording_cpu", &s_cpu_freq_lock);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "no_ls", &s_no_light_sleep_lock);
+    if (err != ESP_OK) {
+        return err;
+    }
+    return ESP_OK;
+}
+
+esp_err_t acquire_recording_pm_locks(void)
+{
+    if (s_recording_pm_locked) {
+        return ESP_OK;
+    }
+
+    esp_err_t err = esp_pm_lock_acquire(s_cpu_freq_lock);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_pm_lock_acquire(s_no_light_sleep_lock);
+    if (err != ESP_OK) {
+        (void)esp_pm_lock_release(s_cpu_freq_lock);
+        return err;
+    }
+
+    s_recording_pm_locked = true;
+    return ESP_OK;
+}
+
+void release_recording_pm_locks(void)
+{
+    if (!s_recording_pm_locked) {
+        return;
+    }
+
+    (void)esp_pm_lock_release(s_no_light_sleep_lock);
+    (void)esp_pm_lock_release(s_cpu_freq_lock);
+    s_recording_pm_locked = false;
+}
+
+esp_err_t acquire_ota_pm_locks(void)
+{
+    if (s_ota_pm_locked) {
+        return ESP_OK;
+    }
+
+    esp_err_t err = esp_pm_lock_acquire(s_cpu_freq_lock);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_pm_lock_acquire(s_no_light_sleep_lock);
+    if (err != ESP_OK) {
+        (void)esp_pm_lock_release(s_cpu_freq_lock);
+        return err;
+    }
+
+    s_ota_pm_locked = true;
+    return ESP_OK;
+}
+
+void release_ota_pm_locks(void)
+{
+    if (!s_ota_pm_locked) {
+        return;
+    }
+
+    (void)esp_pm_lock_release(s_no_light_sleep_lock);
+    (void)esp_pm_lock_release(s_cpu_freq_lock);
+    s_ota_pm_locked = false;
+}
