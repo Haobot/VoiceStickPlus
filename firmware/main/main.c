@@ -25,6 +25,7 @@
 #include "app_settings.h"
 #include "app_gateway.h"
 #include "app_control.h"
+#include "app_ota.h"
 #include "audio_pipeline.h"
 #include "bmi270.h"
 #include "gateway_hid_host.h"
@@ -116,8 +117,8 @@ static const char *TAG = "voice_stick";
 #define ORIENTATION_THRESHOLD_G      0.5f
 #define ORIENTATION_CONFIRM_COUNT    2
 
-static bool s_recording;
-static bool s_ota_updating;
+bool s_recording;
+bool s_ota_updating;
 static bool s_display_dimmed;   // S1 Resting：背光降到 8
 static bool s_screen_off;       // S2 ScreenOff：背光 0 + L3B 关，BLE 保连
 static bool s_recording_pm_locked;
@@ -236,7 +237,7 @@ typedef struct {
 
 static void update_battery_status(void);
 static void send_current_battery_status(void);
-static void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t size);
+void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t size);
 static void queue_encoder_rotate_event(int32_t delta);
 static void handle_primary_down(app_input_source_t source, uint32_t request_id);
 static void handle_primary_up(app_input_source_t source, uint32_t request_id);
@@ -948,7 +949,7 @@ static portMUX_TYPE s_crit_retry_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t s_app_event_dropped_total;
 static volatile uint32_t s_app_event_critical_dropped;
 
-static void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t size)
+void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t size)
 {
     if (s_app_event_queue) {
         app_event_t event = {
@@ -1638,60 +1639,6 @@ void apply_interaction_mode(interaction_mode_t mode)
         ui_status_set_idle();
     }
     ESP_LOGI(TAG, "interaction mode %s", name);
-}
-
-static void ble_ota_cb(voice_ble_ota_event_t event, uint32_t written, uint32_t size)
-{
-    switch (event) {
-    case VOICE_BLE_OTA_EVENT_BEGIN:
-        queue_app_event_with_ota(APP_EVENT_OTA_BEGIN, written, size);
-        break;
-    case VOICE_BLE_OTA_EVENT_PROGRESS:
-        queue_app_event_with_ota(APP_EVENT_OTA_PROGRESS, written, size);
-        break;
-    case VOICE_BLE_OTA_EVENT_DONE:
-        queue_app_event_with_ota(APP_EVENT_OTA_DONE, written, size);
-        break;
-    case VOICE_BLE_OTA_EVENT_ERROR:
-    case VOICE_BLE_OTA_EVENT_ABORT:
-        queue_app_event(APP_EVENT_OTA_END);
-        break;
-    }
-}
-
-// Wi-Fi OTA（voice_net）复用同一套 OTA UI/电源锁 app_event，桌面端看到的屏显一致。
-static void wifi_ota_cb(voice_net_ota_event_t event, uint32_t written, uint32_t size)
-{
-    switch (event) {
-    case VOICE_NET_OTA_EVENT_BEGIN:
-        queue_app_event_with_ota(APP_EVENT_OTA_BEGIN, written, size);
-        break;
-    case VOICE_NET_OTA_EVENT_PROGRESS:
-        queue_app_event_with_ota(APP_EVENT_OTA_PROGRESS, written, size);
-        break;
-    case VOICE_NET_OTA_EVENT_DONE:
-        queue_app_event_with_ota(APP_EVENT_OTA_DONE, written, size);
-        break;
-    case VOICE_NET_OTA_EVENT_FAILED:
-        queue_app_event(APP_EVENT_OTA_END);
-        break;
-    }
-}
-
-// Park gate：录音 / BLE OTA / 主页图标传输期间拒绝启动 Wi-Fi OTA。
-// 注意不能把 voice_net_ota_is_active() 放进来——它在 wifi_ota 被接受后就为 true，
-// 自查会把本轮 OTA 自己挡掉。
-static bool wifi_ota_park_query(void)
-{
-    return !s_recording && !s_ota_updating && !voice_ble_ota_is_active() &&
-           !voice_ble_home_icon_is_active();
-}
-
-// state_tx 订阅成功且初始突发发完后由 voice_ble 回调：让 voice_net 补推 wifi_status
-// （连接那一刻 state_sub 还没置位，BleConnected 事件里发会因未订阅而丢）。
-static void on_ble_state_subscribed(void)
-{
-    voice_net_publish_status();
 }
 
 static void app_event_task(void *arg)
@@ -2806,12 +2753,12 @@ void app_main(void)
     // 必须在此之前挂好 connection/control/OTA 回调。
     voice_ble_set_connection_callback(ble_connection_cb);
     voice_ble_set_control_callback(ble_control_cb);
-    voice_ble_set_ota_callback(ble_ota_cb);
+    voice_ble_set_ota_callback(app_ota_ble_callback);
     voice_ble_set_icon_callbacks(home_icon_apply_cb, home_icon_reset_cb);
     voice_ble_set_state_subscribed_callback(on_ble_state_subscribed);
     voice_ble_set_ota_guard_callback(voice_net_ota_is_active);
     voice_net_set_park_query(wifi_ota_park_query);
-    voice_net_set_ota_callback(wifi_ota_cb);
+    voice_net_set_ota_callback(app_ota_wifi_callback);
     // 网关：模式初始化与 HOGP 服务注入都必须在 voice_ble_init（NimBLE 注册窗口）之前。
     // 设备恒定工作在网关模式（向下兼容普通模式行为），历史上「冷启动按住主键翻转
     // 模式」的入口已随 gateway_mode_toggle 一并移除。

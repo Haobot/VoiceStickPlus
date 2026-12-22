@@ -2,7 +2,7 @@
 
 本文承载固件侧架构细节，2026-08 由根目录 `AGENTS.md`/`CLAUDE.md` 的「固件职责」章节迁入；根指南只保留职责边界一句话与指向本文的指针。
 
-固件只负责硬件 I/O、音频编码、BLE 通信、电源管理和显示主机下发的 UI 状态，不持有桌面交互状态机。关键组件（`firmware/components/` 下共 13 个）：
+固件只负责硬件 I/O、音频编码、BLE 通信、电源管理和显示主机下发的 UI 状态，不持有桌面交互状态机。关键组件（`firmware/components/` 下共 14 个）：
 
 - `firmware/main/main.c`：主循环，编排按键、BLE、录音会话、UI 状态、电源管理和 OTA 事件。
 - `components/audio_pipeline/`：从 ES8311 读取 16 kHz 单声道 PCM，经 HPF 与软件 AGC（v2.1.2 起：target -6 dBFS、max +20 dB、噪声门、0.8FS 瞬时限幅，硬件 ALC 已关闭）后编码为 Opus 交给 BLE 层；开头 60ms 静音+淡入、drain 尾帧淡出以消除按键音。
@@ -17,6 +17,7 @@
  - `components/app_logic/`：从 `main.c` 抽出的纯决策函数（UI 状态名、关键事件判定、输入源→owner、编码器色名）；无 ESP-IDF 依赖，`run_tests.py` 有 host 单测。
 - `components/app_gateway/`：原 main.c 的网关接线域（按键路由持久化、ATVV/HID 回调、侧键切换器、模式应用），2026-12-23 拆出。
 - `components/app_control/`：原 main.c 的 control_rx 命令执行域（execute_control_cmd / ble_control_cb），2026-12-23 拆出。
+- `components/app_ota/`：原 main.c 的 OTA 回调桥接域（BLE/Wi-Fi OTA 事件→app_event、wifi_ota park gate、state_tx 订阅补推），2026-12-23 第五批拆出。
 - `components/app_settings/`：`g_app_settings` 单一设置状态 + NVS 读写（`voicestick` 命名空间，key 不变）；纯数值收敛在 app_logic。
 
 ## 板级硬件映射

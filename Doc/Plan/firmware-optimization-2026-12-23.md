@@ -1,6 +1,6 @@
 # 固件性能/可维护性优化（2026-12-23）
 
-> 状态：**第一、二、三、四批已实施并验证通过**（`idf.py build` + 9 个 host 单测目标）；
+> 状态：**第一至第五批已实施并验证通过**（`idf.py build` + 9 个 host 单测目标）；
 > 2026-12-23 追加真机 -O2 vs -Og 初测（§2.9，N=5）。
 > 结论：VoiceStickPlus 固件已是 100% ESP-IDF 原生，**没有 Arduino 代码**，不存在“全量迁移 IDF”待办；
 > 本轮做的是框架之外的工程优化（见 `Doc/Plan` 体系）。
@@ -120,6 +120,19 @@
 - 结论：-O2 的 boot/初始化方向一致地更快，但 N=5 的差异只能算**初测方向证据**，不是
   「显著提速」或 P95 结论；首帧 enqueued 差异很小且波动大。A/B 后已还原 -O2 配置并回刷设备。
 - 仍未测：CPU 占用、功耗、P50/P95 大样本；「松键→浮窗/粘贴」端到端延迟。
+
+
+### 2.10 第五批：OTA 回调域 → `app_ota` 组件
+
+- 新增 `firmware/components/app_ota/`：把 main.c 的 `ble_ota_cb` / `wifi_ota_cb` / `wifi_ota_park_query` /
+  `on_ble_state_subscribed` 搬出，改名 `app_ota_ble_callback` / `app_ota_wifi_callback` 并保留后两者公开名。
+- 过渡期共享：`s_recording` / `s_ota_updating` 改 extern（main.c 定义）；`queue_app_event_with_ota`
+  去掉 static 并加 `app_ota.h` 声明；main 的 CMake REQUIRES 增 `app_ota`。
+- **main.c 2,971 → 2,918 行（−53；累计 4,204 → 2,918，−1,286 / 30.6%）**。
+- 验证：`idf.py build` OK（bin 0x1cd700），9 个 host 目标、size guard、release_guard 全过。
+- 真机 WiFi COS OTA smoke（app_ota 拆分后）：1,304,016B → 70.4s/18kB/s → `success` →
+  重启 `Loaded app from partition at offset 0x310000` / App 2.6.0（`app_ota_wifi_callback`→app_event 链路通）。
+  之后已 USB 回刷 app_ota 版并 `wifi_clear` 清测试凭据。
 
 
 ## 3. 验证
