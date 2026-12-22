@@ -1,6 +1,6 @@
 # 固件性能基线（2026-12-23）
 
-> 状态：**已建立基线（引用既有真机值）；P50/P95 等分布待真机补采**。
+> 状态：**已建立基线（引用既有真机值）；2026-12-23 补 N=5 的 -O2/-Og 初测；P50/P95 大样本仍待补**。
 > 用途：后续优化/重构的对照基准。**下表多为已有真机文档值，不是本轮重测**；标注「待补」的才是缺口。
 > 相关：`Doc/Plan/firmware-optimization-2026-12-23.md`。
 
@@ -13,7 +13,9 @@
 | 音频送达速率 | **26 fps 实时**（span≈说话时长） | 同上:56 |
 | boot 内部堆 | **94.5 KB**（NimBLE host 堆搬 PSRAM 后；原 46.6 KB） | `Doc/Plan/wifi-provisioning-cos-ota.md:183` |
 | OTA 吞吐 | 19–30 kB/s（42–66 s 波动）；最终实测 55.8 s / 22 kB/s @ 1,304,016 B | 同上:176/212 |
-| boot→广播 | ~1 s（主机日志反推） | `Doc/Expe/claude-memory-distilled.md:280` |
+| boot→广播 | **996 ms**（-O2，N=5 P50，992–1004；-Og 1029） | 本轮 §2.9 / `firmware-optimization-2026-12-23.md` |
+| audio 首帧 enqueued | **67.4 ms**（-O2，N=5 P50，62.9–68.5；-Og 67.9） | 同上 |
+| audio init（-O2，N=5 P50） | i2s 1164µs / codec 28444µs / opus 854µs | 同上 |
 | app bin | 1,890,247 B（app 分区 3 MB，约 40% 余量） | `idf.py size` / `firmware/size-budget.json` |
 | flash_code / flash_rodata | 1,316,720 / 412,304 B | 同上 |
 | used_diram | 177,455 B（51.92%） | 同上 |
@@ -44,7 +46,6 @@
 
 ## 4. 待补（尚无数据，不可写成已验证）
 
-- 上述延迟的 **P50/P95 分布**（现有为区间值）；
+- 上述延迟的 **P50/P95 大样本**（本轮只补 boot/音频 init N=5 初步；无 P95）；
 - **CPU 占用**（`vTaskGetRunTimeStats` 等）；
-- **boot→广播** 重复 5 次样本（现有仅 ~1 s 的反推值）；
-- **-O2 vs -Og** 的真机 A/B（当前只有静态 size 数据）。
+- **-O2 vs -Og** 的 CPU/功耗对比（已补 boot/init 的 N=5 初测，§2.9）。

@@ -187,7 +187,7 @@ after manifest 83783 → fetch_headers 59255，余量充足。曾试 `SPIRAM_TRY
   threshold 设为 `WIFI_AUTH_WPA3_PSK` 或 `WIFI_AUTH_WPA2_WPA3_PSK` 后，ESP 断开原因均为
   **211 NO_AP_FOUND_IN_AUTHMODE_THRESHOLD**（另见 201），没有完成 SAE 握手。现场无 WPA3-only AP
   及其凭据，**WPA3 实际连接尚未验证**（只能确认配置已开、普通 WPA2 路径仍通过；threshold 已
-  恢复 `WIFI_AUTH_OPEN`）。
+  恢复 `WIFI_AUTH_OPEN`）。**2026-12-23 用户决定：WPA3-SAE 补测暂缓，不阻塞 Wi-Fi OTA 验收。**
 - **connecting 时再次 `wifi_provision` 的 race（本轮已修）**：旧路径直接 `esp_wifi_set_config`
   会返回 `ESP_ERR_WIFI_STATE/wifi_config_failed`。现在 worker 在
   `state==CONNECTING && s_radio_on` 时先 `stop_radio(true)` 再 `begin_connect(true)`，用新凭据
@@ -197,6 +197,7 @@ after manifest 83783 → fetch_headers 59255，余量充足。曾试 `SPIRAM_TRY
 ## 5. 验证（2026-12-22，真机 VS-53A8 + 宿主机）
 
 - `idf.py build`（ESP-IDF 5.5.1）：通过，`voice_stick.bin` 0x1cf670 / 3MB 槽（40% 空闲）。
+  （2026-12-23 -O2 / 组件拆分优化后为 0x1cd730，见 `Doc/Plan/firmware-optimization-2026-12-23.md`。）
 - `python3 firmware/components/gateway/test/run_tests.py`：8 个 host 目标全过（`voice_net_ota_policy`
   含真实 COS manifest 字段、URL/长度/SHA/JSON 转义正反用例；contract 54 样本 / 22 control）。
 - `swift build` + `swift run VoiceStickTests`：`PASSED 2628/2628`，contract 54 样本；
@@ -258,6 +259,7 @@ after manifest 83783 → fetch_headers 59255，余量充足。曾试 `SPIRAM_TRY
   加托盘 UI（macOS 已加设备子菜单入口）；两端的状态日志都来自 coordinator 的统一日志。
 - WPA3-SAE 已重新开启，但现场只有 transition AP 且 forcing threshold 碰到 211，实际 SAE
   握手未验；WPA2-PSK 路径已验证。企业级(WPA-Enterprise)、SoftAP 关闭（本功能只用 STA）。
+  **WPA3-SAE 补测 2026-12-23 暂缓（不阻塞 OTA）；恢复条件：有 WPA3-only AP 的 SSID/密码。**
 - 吞吐同链路 19–30kB/s 波动；NimBLE 放 PSRAM 后内存不再紧，但未找到可复现的提速配置。
 - 未做 `ota_sha256_mismatch` 真机（完整下载 1.3MB 约 56s）；已真机验 `ota_size_mismatch`
   与 SHA 校验 host 用例 / 真实下载后 SHA 一致。`wifi_ota` 对 GitHub fallback 的 302

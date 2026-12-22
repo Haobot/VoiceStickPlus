@@ -1,6 +1,7 @@
 # 固件性能/可维护性优化（2026-12-23）
 
-> 状态：**第一、二、三、四批已实施并验证通过**（`idf.py build` + 9 个 host 单测目标）；未做真机验证。
+> 状态：**第一、二、三、四批已实施并验证通过**（`idf.py build` + 9 个 host 单测目标）；
+> 2026-12-23 追加真机 -O2 vs -Og 初测（§2.9，N=5）。
 > 结论：VoiceStickPlus 固件已是 100% ESP-IDF 原生，**没有 Arduino 代码**，不存在“全量迁移 IDF”待办；
 > 本轮做的是框架之外的工程优化（见 `Doc/Plan` 体系）。
 
@@ -99,6 +100,28 @@
 - 已确认仓库没有 Arduino 源码：.ino=0、Arduino.h=0、arduino-esp32 无依赖。`ArduFlux.json` 是
   历史 Arduino 工具残留（未接构建），`scripts/ref/arduino-cli.py` 仅设计参考。
 
+### 2.9 真机 -O2 vs -Og 初测（VS-53A8，2026-12-23）
+
+- 同一源码只改 `CONFIG_COMPILER_OPTIMIZATION_PERF=y` ↔ `DEBUG=y`：-O2 bin `0x1cd730`
+  (1,890,096B)，-Og bin `0x1cf960` (1,898,848B)，差 8,752B。两版各刷一次，USB serial 复位采样
+  N=5：`voice_ble: advertising as VS-53A8` 的设备毫秒时间戳 = boot→广播；另做 5 次
+  `remote_button_down` 1.0s→up 的 BLE 会话，取 `audio_pipeline: latency` 行。N=5、非盲测，
+  未测 CPU/功耗，也不足以给 P95。
+- 结果（中位数；括号为 min–max）:
+
+| 指标 | -O2 | -Og | Δ 中位数 |
+|---|---:|---:|---:|
+| boot→广播 (ms) | 996 (992–1004) | 1029 (1026–1037) | −33 ms (−3.2%) |
+| init_i2s (µs) | 1164 (1127–1210) | 1387 (1372–1424) | −223 µs (−16.1%) |
+| init_codec (µs) | 28444 (28376–28540) | 30533 (29212–31541) | −2089 µs (−6.8%) |
+| init_opus (µs) | 854 (748–879) | 854 (812–1718) | 0（-Og 有离群值） |
+| first frame enqueued (µs) | 67418 (62932–68460) | 67885 (63863–71688) | −467 µs (−0.7%) |
+
+- 结论：-O2 的 boot/初始化方向一致地更快，但 N=5 的差异只能算**初测方向证据**，不是
+  「显著提速」或 P95 结论；首帧 enqueued 差异很小且波动大。A/B 后已还原 -O2 配置并回刷设备。
+- 仍未测：CPU 占用、功耗、P50/P95 大样本；「松键→浮窗/粘贴」端到端延迟。
+
+
 ## 3. 验证
 
 - `idf.py build`（ESP-IDF 5.5.1）通过；app_logic 抽取后 main.c 唯一新增 warning 已随 unused
@@ -112,4 +135,4 @@
 1. **继续拆 main.c**：剩 `app_event_loop` / 按键手势 / 电源定时器（NVS 设置、gateway 桥、control 执行域已拆）；
    每步新增 host 向量并保持协议契约 fixture 全绿。目标 main.c 只留 `app_main` 装配。
 2. **延迟基线/预算**：已建立 `Doc/Plan/firmware-latency-baseline-2026-12-23.md`（引用既有真机值 + 日志特征 + 暂定阈值）；P50/P95 与 heap 高水位分布仍待真机采集。
-3. **真机 A/B**：-O2 vs -Og 的 CPU/延迟/功耗对比；本次未测，结论只能写「静态体积变化」。
+3. **真机 A/B**：已做初测（§2.9，N=5，boot/i2s/codec）；CPU/功耗与更大样本 P50/P95 仍待补。
