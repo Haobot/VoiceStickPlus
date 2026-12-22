@@ -49,6 +49,19 @@ int main(void)
     assert(!encoder_led_rgb_from_name("mauve", &keep) && keep == 0x123456u);
     assert(!encoder_led_rgb_from_name(NULL, &rgb));
 
+    assert(app_clamp_i32(49, 50, 2000) == 50);
+    assert(app_clamp_i32(2001, 50, 2000) == 2000);
+    assert(app_clamp_i32(800, 50, 2000) == 800);
+    assert(app_clamp_or_default_i32(0, 1, 10, 5) == 5);
+    assert(app_clamp_or_default_i32(11, 1, 10, 5) == 5);
+    assert(app_clamp_or_default_i32(1, 1, 10, 5) == 1);
+    assert(app_clamp_or_default_i32(10, 1, 10, 5) == 10);
+    assert(app_tap_sensitivity_from_legacy(0) == 2);
+    assert(app_tap_sensitivity_from_legacy(1) == 5);
+    assert(app_tap_sensitivity_from_legacy(2) == 9);
+    assert(app_tap_sensitivity_from_legacy(3) == 5);
+    assert(app_tap_sensitivity_from_legacy(-1) == 5);
+
     printf("app_logic_test: ALL PASS\n");
     return 0;
 }

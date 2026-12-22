@@ -81,3 +81,26 @@ bool encoder_led_rgb_from_name(const char *name, uint32_t *rgb_out)
     }
     return false;
 }
+
+int32_t app_clamp_i32(int32_t value, int32_t min, int32_t max)
+{
+    if (value < min) return min;
+    if (value > max) return max;
+    return value;
+}
+
+int32_t app_clamp_or_default_i32(int32_t value, int32_t min, int32_t max, int32_t fallback)
+{
+    if (value < min || value > max) return fallback;
+    return value;
+}
+
+int32_t app_tap_sensitivity_from_legacy(int32_t legacy)
+{
+    switch (legacy) {
+    case 0: return 2;  // low
+    case 1: return 5;  // medium
+    case 2: return 9;  // high
+    default: return 5;
+    }
+}

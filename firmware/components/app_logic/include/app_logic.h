@@ -96,6 +96,15 @@ primary_owner_t primary_owner_from_source(app_input_source_t source);
 // 录音灯颜色名 → 0xRRGGBB；不认识的名字返回 false 且不写 *rgb_out。
 bool encoder_led_rgb_from_name(const char *name, uint32_t *rgb_out);
 
+// 纯数值收敛（NVS 设置加载用）：越界时夹到 [min, max]。
+int32_t app_clamp_i32(int32_t value, int32_t min, int32_t max);
+
+// 越界时回退 fallback（与 clamp 不同：tap 灵敏度旧语义是回退 5，不是夹边界）。
+int32_t app_clamp_or_default_i32(int32_t value, int32_t min, int32_t max, int32_t fallback);
+
+// 旧 key tap_lvl 的 0/1/2 → 新 1..10 档（low/medium/high），未知 → 5。
+int32_t app_tap_sensitivity_from_legacy(int32_t legacy);
+
 #ifdef __cplusplus
 }
 #endif

@@ -22,6 +22,7 @@
 #include "iot_button.h"
 
 #include "app_logic.h"
+#include "app_settings.h"
 #include "audio_pipeline.h"
 #include "bmi270.h"
 #include "gateway_hid_host.h"
@@ -123,13 +124,7 @@ static bool s_battery_charging;
 static bool s_usb_powered;
 static int s_battery_level = 0;
 static bool s_show_imu_debug = false;
-// A12：默认 false——对齐 protocol.md「tap_enabled ... Default false」与桌面端
-// InteractionSettings::tap_to_arrow 默认值；开箱（NVS 空 + 桌面未连接前）不注入
-// Down 键。桌面连接后按设备逐台下发其有效值（连接变更与配置变更两处）。
-static bool s_tap_enabled = false;
-// 供电态（USB）自动关机开关：默认关闭（保持 USB 充电常亮行为）。开启后外部供电时
-// 关机准入放行，空闲 T_usb=10min 关机。NVS 持久化，由电池监测窗口的勾选开关控制。
-static bool s_usb_auto_off = false;
+// 设置状态（tap / usb_auto_off / encoder）在 app_settings 组件：g_app_settings。
 // 按键事件后的敲击检测抑制截止时间戳（us）。在此之前 tap_poll_timer_cb 直接 return。
 // 仅在 handle_primary_down/up（app_event 任务）与 tap_poll_timer_cb（timer 任务）读写，
 // 均为任务上下文非 ISR，单 64 位读写在 ESP32-S3 上可接受，无需锁。
@@ -230,12 +225,6 @@ static primary_owner_t s_primary_owner = PRIMARY_OWNER_NONE;
 // timer（double_click_timer_cb）/app_event 双任务访问，与 s_primary_owner 同模式可接受。
 static app_input_source_t s_primary_press_source = APP_INPUT_SOURCE_PHYSICAL;
 
-// 编码器录音灯颜色（0xRRGGBB，0=off）：桌面端经 control_rx 下发颜色名，NVS 持久化。
-static uint32_t s_encoder_led_rgb = 0xFF0000u;  // 默认红
-
-// 编码器录音门控：false 时编码器按下只发按键事件不启动录音（桌面端单击=自定义按键）。
-static bool s_encoder_recording_gate = true;
-
 static app_ui_state_t s_app_ui_state = APP_UI_STATE_READY;
 
 typedef enum {
@@ -287,14 +276,6 @@ static volatile bool s_gw_keymap_report_pending;
 static volatile bool s_home_icon_end_pending;
 static volatile bool s_home_icon_reset_pending;
 static uint32_t s_home_icon_end_crc;
-static void load_pickup_threshold_from_nvs(void);
-static void save_pickup_threshold_to_nvs(int32_t threshold);
-static void load_usb_auto_off_from_nvs(void);
-static void save_usb_auto_off_to_nvs(bool enabled);
-static void load_tap_settings_from_nvs(void);
-static void save_tap_settings_to_nvs(bool enabled, int32_t sensitivity);
-static void load_encoder_settings_from_nvs(void);
-static void save_encoder_settings_to_nvs(void);
 static void set_tap_polling_enabled(bool enabled);
 static void set_air_mouse_enabled(bool enabled);
 static void sensor_poll_task(void *arg);
@@ -335,7 +316,7 @@ static bool is_external_powered(void)
 // 唤醒）；插电即常驻是桌面网关的预期形态，拔电回到电池空闲策略。
 static bool display_keep_awake(void)
 {
-    return is_external_powered() && !s_usb_auto_off;
+    return is_external_powered() && !g_app_settings.usb_auto_off;
 }
 
 // 由当前状态推导上报模式并去重记录。各转移点只更新 s_power_screen_mode 或
@@ -374,7 +355,7 @@ static void power_log_refresh_mode(void)
 }
 
 // S3 关机准入：允许 BLE 连接态关机（关机即断连），但录音/OTA 时禁止。
-// USB 供电默认禁止；s_usb_auto_off 开启时放行（空闲 T_usb 后关机）。
+// USB 供电默认禁止；g_app_settings.usb_auto_off 开启时放行（空闲 T_usb 后关机）。
 // 阶段 2 走 deep sleep 路径 B，阶段 3 升级为 M5PM1 真关机（路径 A）。
 static bool poweroff_allowed_now(void)
 {
@@ -383,7 +364,7 @@ static bool poweroff_allowed_now(void)
         return false;
     }
     if (is_external_powered()) {
-        return s_usb_auto_off;
+        return g_app_settings.usb_auto_off;
     }
     return true;
 }
@@ -946,10 +927,10 @@ static uint32_t start_recording(void)
     // 录音为最高优先级叠加态；停止时由 refresh 按 s_power_screen_mode 恢复屏幕态。
     power_log_refresh_mode();
     // 录音期间编码器 LED 亮灯（颜色 NVS 可配，0=off 不亮）；LED 写失败静默忽略。
-    if (mini_encoder_c_present() && s_encoder_led_rgb != 0) {
-        (void)mini_encoder_c_set_led((s_encoder_led_rgb >> 16) & 0xFF,
-                                     (s_encoder_led_rgb >> 8) & 0xFF,
-                                     s_encoder_led_rgb & 0xFF);
+    if (mini_encoder_c_present() && g_app_settings.encoder_led_rgb != 0) {
+        (void)mini_encoder_c_set_led((g_app_settings.encoder_led_rgb >> 16) & 0xFF,
+                                     (g_app_settings.encoder_led_rgb >> 8) & 0xFF,
+                                     g_app_settings.encoder_led_rgb & 0xFF);
     }
     s_app_ui_state = APP_UI_STATE_RECORDING;
     restart_display_dim_timer();
@@ -1203,14 +1184,14 @@ static void execute_control_cmd(const control_cmd_t *cmd)
         break;
     case CONTROL_CMD_USB_AUTO_OFF: {
         // 供电态（USB）10min 自动关机开关：电池监测窗口勾选框控制，NVS 持久化。
-        s_usb_auto_off = cmd->enabled;
-        save_usb_auto_off_to_nvs(s_usb_auto_off);
+        g_app_settings.usb_auto_off = cmd->enabled;
+        app_settings_save_usb_auto_off();
         // 开关切换即时改变供电态屏幕常亮与关机准入，按新状态刷新空闲计时器
         //（LEDC 亮度与 esp_timer 启停均可跨任务调用，BLE 回调上下文安全）。
         note_activity();
         restart_poweroff_timer();
-        (void)voice_ble_send_power_mgmt_status(s_usb_auto_off);
-        ESP_LOGI(TAG, "usb_auto_off %s", s_usb_auto_off ? "enabled" : "disabled");
+        (void)voice_ble_send_power_mgmt_status(g_app_settings.usb_auto_off);
+        ESP_LOGI(TAG, "usb_auto_off %s", g_app_settings.usb_auto_off ? "enabled" : "disabled");
         break;
     }
     case CONTROL_CMD_GATEWAY_SELECT_TARGET:
@@ -1263,7 +1244,7 @@ static void execute_control_cmd(const control_cmd_t *cmd)
         break;
     }
     case CONTROL_CMD_USB_AUTO_OFF_GET:
-        (void)voice_ble_send_power_mgmt_status(s_usb_auto_off);
+        (void)voice_ble_send_power_mgmt_status(g_app_settings.usb_auto_off);
         break;
     case CONTROL_CMD_REMOTE_BUTTON_DOWN:
         ESP_LOGI(TAG, "remote primary down request_id=%" PRIu32, (uint32_t)cmd->value);
@@ -1292,24 +1273,24 @@ static void execute_control_cmd(const control_cmd_t *cmd)
             threshold = BMI270_PICKUP_THRESHOLD_MAX_LSB;
         }
         bmi270_set_pickup_threshold((float)threshold);
-        save_pickup_threshold_to_nvs(threshold);
+        app_settings_save_pickup_threshold(threshold);
         ESP_LOGI(TAG, "imu_wake_sensitivity threshold=%" PRId32, threshold);
         break;
     }
     case CONTROL_CMD_TAP_ENABLED:
-        s_tap_enabled = cmd->enabled;
-        bmi270_set_tap_enabled(s_tap_enabled);
-        set_tap_polling_enabled(s_tap_enabled);
-        save_tap_settings_to_nvs(s_tap_enabled, (int32_t)-1);
-        ESP_LOGI(TAG, "tap_enabled %s", s_tap_enabled ? "true" : "false");
+        g_app_settings.tap_enabled = cmd->enabled;
+        bmi270_set_tap_enabled(g_app_settings.tap_enabled);
+        set_tap_polling_enabled(g_app_settings.tap_enabled);
+        app_settings_save_tap((int32_t)-1);
+        ESP_LOGI(TAG, "tap_enabled %s", g_app_settings.tap_enabled ? "true" : "false");
         break;
     case CONTROL_CMD_ENCODER_LED_COLOR: {
         uint32_t rgb = 0;
         if (cmd->has_str1 && encoder_led_rgb_from_name(cmd->str1, &rgb)) {
-            s_encoder_led_rgb = rgb;
-            save_encoder_settings_to_nvs();
+            g_app_settings.encoder_led_rgb = rgb;
+            app_settings_save_encoder();
             ESP_LOGI(TAG, "encoder_led_color %s -> 0x%06" PRIX32,
-                     cmd->str1, s_encoder_led_rgb);
+                     cmd->str1, g_app_settings.encoder_led_rgb);
         } else {
             ESP_LOGW(TAG, "unknown encoder_led_color ignored: %s",
                      cmd->has_str1 ? cmd->str1 : "<missing>");
@@ -1317,10 +1298,10 @@ static void execute_control_cmd(const control_cmd_t *cmd)
         break;
     }
     case CONTROL_CMD_ENCODER_RECORDING_GATE:
-        s_encoder_recording_gate = cmd->enabled;
-        save_encoder_settings_to_nvs();
+        g_app_settings.encoder_recording_gate = cmd->enabled;
+        app_settings_save_encoder();
         ESP_LOGI(TAG, "encoder_recording_gate %s",
-                 s_encoder_recording_gate ? "enabled" : "disabled");
+                 g_app_settings.encoder_recording_gate ? "enabled" : "disabled");
         break;
     case CONTROL_CMD_TAP_SENSITIVITY: {
         // 灵敏度 1..10（用户面向）：1=最不灵敏，10=最灵敏，默认 5。
@@ -1350,7 +1331,7 @@ static void execute_control_cmd(const control_cmd_t *cmd)
             sensitivity = 10;
         }
         bmi270_set_tap_sensitivity((int)sensitivity);
-        save_tap_settings_to_nvs(s_tap_enabled, sensitivity);
+        app_settings_save_tap(sensitivity);
         ESP_LOGI(TAG, "tap_sensitivity=%" PRId32, sensitivity);
         break;
     }
@@ -1657,7 +1638,7 @@ static void handle_primary_down(app_input_source_t source, uint32_t request_id)
     // 松开时由 handle_primary_up 的门控分支进双击窗口补发 button_click），
     // 不启动任何音频会话。物理主键不受影响。
     // !s_recording 条件：门控运行中从开切关时若录音已在进行，放行正常停录路径。
-    if (source == APP_INPUT_SOURCE_ENCODER && !s_encoder_recording_gate && !s_recording) {
+    if (source == APP_INPUT_SOURCE_ENCODER && !g_app_settings.encoder_recording_gate && !s_recording) {
         // 物理键/远程源活跃期间（owner 非 NONE）不记录按下时刻，避免覆盖其
         // s_primary_down_us；本次编码器点击被丢弃（up 分支同样会忽略，不成对不产事件）。
         if (s_primary_owner == PRIMARY_OWNER_NONE) {
@@ -1826,7 +1807,7 @@ static void handle_primary_up(app_input_source_t source, uint32_t request_id)
 
     // 门控关闭时的编码器释放：统一按短按处理进双击窗口（窗口超时补发 button_click，
     // 窗口内再按发 button_double_click），不产生 button_up，不涉及录音。
-    if (source == APP_INPUT_SOURCE_ENCODER && !s_encoder_recording_gate && !s_recording) {
+    if (source == APP_INPUT_SOURCE_ENCODER && !g_app_settings.encoder_recording_gate && !s_recording) {
         // 无配对按下（s_primary_down_us==0），或物理键/远程源活跃期间（owner 非 NONE，
         // 对应 down 分支未记录的丢弃点击），忽略；避免污染共享双击窗口/定时器状态。
         if (s_primary_down_us == 0 || s_primary_owner != PRIMARY_OWNER_NONE) {
@@ -2135,7 +2116,7 @@ static void app_event_task(void *arg)
             note_activity();
             send_current_battery_status();
             // 连接即上报供电态关机开关状态（与 battery_status 同批，供监测窗口初始化勾选框）。
-            (void)voice_ble_send_power_mgmt_status(s_usb_auto_off);
+            (void)voice_ble_send_power_mgmt_status(g_app_settings.usb_auto_off);
             // Wi-Fi：有持久化凭据时恢复连接（射频按需启动，空闲自动关）；状态快照在
             // state_tx 订阅后的 on_ble_state_subscribed 里补推。
             voice_net_resume_if_configured();
@@ -2611,7 +2592,7 @@ static void disc_poweroff_timer_cb(void *arg)
 {
     (void)arg;
     // 二次确认：重连后取消，或 USB 供电且未开启供电态关机则放弃。
-    if (voice_ble_is_connected() || (is_external_powered() && !s_usb_auto_off)) {
+    if (voice_ble_is_connected() || (is_external_powered() && !g_app_settings.usb_auto_off)) {
         return;
     }
     queue_app_event(APP_EVENT_ENTER_POWER_OFF);
@@ -2633,7 +2614,7 @@ static void start_disc_poweroff_timer(void)
         return;
     }
     (void)esp_timer_stop(s_disc_poweroff_timer);
-    if (!is_external_powered() || s_usb_auto_off) {
+    if (!is_external_powered() || g_app_settings.usb_auto_off) {
         esp_err_t err = esp_timer_start_once(s_disc_poweroff_timer, DISC_POWEROFF_TIMEOUT_US);
         if (err != ESP_OK) {
             ESP_LOGW(TAG, "start disc poweroff timer failed: %s", esp_err_to_name(err));
@@ -2787,7 +2768,7 @@ static esp_err_t init_pickup_poll_timer(void)
 static void tap_poll_timer_cb(void *arg)
 {
     (void)arg;
-    if (!s_tap_enabled || !voice_ble_is_connected() || s_recording || s_ota_updating) {
+    if (!g_app_settings.tap_enabled || !voice_ble_is_connected() || s_recording || s_ota_updating) {
         return;
     }
     if (esp_timer_get_time() < __atomic_load_n(&s_tap_suppress_until_us, __ATOMIC_RELAXED)) {
@@ -2798,7 +2779,7 @@ static void tap_poll_timer_cb(void *arg)
 
 static void sensor_poll_tap(void)
 {
-    if (!s_tap_enabled || !voice_ble_is_connected() || s_recording || s_ota_updating) {
+    if (!g_app_settings.tap_enabled || !voice_ble_is_connected() || s_recording || s_ota_updating) {
         return;
     }
     // 按键事件抑制窗口内不检测，避免按语音键的手指动作误触发双击。
@@ -3487,7 +3468,7 @@ static void sensor_poll_imu(void)
     snprintf(buf, sizeof(buf),
              "A:%+.2f,%+.2f,%+.2f\nG:%+.1f,%+.1f,%+.1f\nT:%s",
              x_g, y_g, z_g, x_dps, y_dps, z_dps,
-             s_tap_enabled ? "on" : "off");
+             g_app_settings.tap_enabled ? "on" : "off");
     ui_status_set_imu_text(buf);
 }
 
@@ -3606,245 +3587,6 @@ static void send_current_battery_status(void)
         return;
     }
     voice_ble_send_battery_status(s_battery_level, s_battery_charging, s_usb_powered);
-}
-
-static void load_pickup_threshold_from_nvs(void)
-{
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("voicestick", NVS_READONLY, &handle);
-    int32_t threshold = (int32_t)BMI270_PICKUP_THRESHOLD_DEFAULT_LSB;
-    if (err == ESP_OK) {
-        err = nvs_get_i32(handle, "pickup_thr", &threshold);
-        if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
-            ESP_LOGW(TAG, "load pickup threshold failed: %s", esp_err_to_name(err));
-        }
-        nvs_close(handle);
-    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
-        ESP_LOGW(TAG, "open nvs namespace failed: %s", esp_err_to_name(err));
-    }
-
-    if (threshold < (int32_t)BMI270_PICKUP_THRESHOLD_MIN_LSB) {
-        threshold = (int32_t)BMI270_PICKUP_THRESHOLD_MIN_LSB;
-    } else if (threshold > (int32_t)BMI270_PICKUP_THRESHOLD_MAX_LSB) {
-        threshold = (int32_t)BMI270_PICKUP_THRESHOLD_MAX_LSB;
-    }
-
-    bmi270_set_pickup_threshold((float)threshold);
-    ESP_LOGI(TAG, "pickup threshold loaded from nvs: %" PRId32, threshold);
-}
-
-static void save_pickup_threshold_to_nvs(int32_t threshold)
-{
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("voicestick", NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "open nvs namespace failed: %s", esp_err_to_name(err));
-        return;
-    }
-
-    err = nvs_set_i32(handle, "pickup_thr", threshold);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "save pickup threshold failed: %s", esp_err_to_name(err));
-        nvs_close(handle);
-        return;
-    }
-
-    err = nvs_commit(handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "commit pickup threshold failed: %s", esp_err_to_name(err));
-    } else {
-        ESP_LOGI(TAG, "pickup threshold saved to nvs: %" PRId32, threshold);
-    }
-    nvs_close(handle);
-}
-
-// 供电态（USB）自动关机开关的 NVS 持久化：key "usb_auto_off"，缺省 0（关闭，充电常亮）。
-static void load_usb_auto_off_from_nvs(void)
-{
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("voicestick", NVS_READONLY, &handle);
-    if (err != ESP_OK) {
-        if (err != ESP_ERR_NVS_NOT_FOUND) {
-            ESP_LOGW(TAG, "open nvs namespace failed: %s", esp_err_to_name(err));
-        }
-        return;
-    }
-    int32_t enabled = 0;
-    err = nvs_get_i32(handle, "usb_auto_off", &enabled);
-    if (err == ESP_OK) {
-        s_usb_auto_off = enabled != 0;
-        ESP_LOGI(TAG, "usb_auto_off loaded from nvs: %d", s_usb_auto_off);
-    }
-    nvs_close(handle);
-}
-
-static void save_usb_auto_off_to_nvs(bool enabled)
-{
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("voicestick", NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "open nvs namespace failed: %s", esp_err_to_name(err));
-        return;
-    }
-    err = nvs_set_i32(handle, "usb_auto_off", enabled ? 1 : 0);
-    if (err != ESP_OK) {
-        nvs_close(handle);
-        ESP_LOGW(TAG, "set usb_auto_off failed: %s", esp_err_to_name(err));
-        return;
-    }
-    err = nvs_commit(handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "commit usb_auto_off failed: %s", esp_err_to_name(err));
-    } else {
-        ESP_LOGI(TAG, "usb_auto_off saved to nvs: %d", enabled);
-    }
-    nvs_close(handle);
-}
-
-static void load_tap_settings_from_nvs(void)
-{
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("voicestick", NVS_READONLY, &handle);
-    int32_t enabled = 0;  // 默认关闭（A12：对齐 protocol.md Default false；仅 NVS
-                          // 缺 key 时生效，用户已存值不受影响）
-    int32_t sensitivity = 5;  // 默认档 5（对应原 medium 体验）
-    bool migrated = false;
-    if (err == ESP_OK) {
-        esp_err_t e = nvs_get_i32(handle, "tap_en", &enabled);
-        if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) {
-            ESP_LOGW(TAG, "load tap enabled failed: %s", esp_err_to_name(e));
-        }
-        // 优先读新 key tap_lvl2（用户面向 1..10）
-        e = nvs_get_i32(handle, "tap_lvl2", &sensitivity);
-        if (e == ESP_ERR_NVS_NOT_FOUND) {
-            // 旧 key tap_lvl 存的是 0/1/2 索引（low/medium/high），一次性迁移到 1..10 尺度
-            int32_t legacy = 0;
-            e = nvs_get_i32(handle, "tap_lvl", &legacy);
-            if (e == ESP_OK) {
-                switch (legacy) {
-                    case 0:  sensitivity = 2; break;  // low
-                    case 1:  sensitivity = 5; break;  // medium
-                    case 2:  sensitivity = 9; break;  // high
-                    default: sensitivity = 5; break;
-                }
-                migrated = true;
-                ESP_LOGI(TAG, "tap sensitivity migrated from legacy %" PRId32 " to %" PRId32, legacy, sensitivity);
-            }
-        } else if (e != ESP_OK) {
-            ESP_LOGW(TAG, "load tap sensitivity failed: %s", esp_err_to_name(e));
-        }
-        nvs_close(handle);
-    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
-        ESP_LOGW(TAG, "open nvs namespace failed: %s", esp_err_to_name(err));
-    }
-
-    if (sensitivity < 1 || sensitivity > 10) {
-        sensitivity = 5;
-    }
-
-    s_tap_enabled = (enabled != 0);
-    bmi270_set_tap_enabled(s_tap_enabled);
-    bmi270_set_tap_sensitivity((int)sensitivity);
-    ESP_LOGI(TAG, "tap settings loaded from nvs: enabled=%d sensitivity=%" PRId32, s_tap_enabled, sensitivity);
-
-    // 迁移后持久化到新 key 并删除旧 key，避免重复迁移。
-    if (migrated) {
-        save_tap_settings_to_nvs(s_tap_enabled, sensitivity);
-        if (nvs_open("voicestick", NVS_READWRITE, &handle) == ESP_OK) {
-            nvs_erase_key(handle, "tap_lvl");
-            nvs_commit(handle);
-            nvs_close(handle);
-        }
-    }
-}
-
-// 编码器设置：enc_led（i32，0xRRGGBB，默认红）、enc_rec_gate（i32，1=录音语义，默认开）。
-static void load_encoder_settings_from_nvs(void)
-{
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("voicestick", NVS_READONLY, &handle);
-    int32_t led = (int32_t)0xFF0000;
-    int32_t gate = 1;  // 默认开（录音语义）
-    if (err == ESP_OK) {
-        esp_err_t e = nvs_get_i32(handle, "enc_led", &led);
-        if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) {
-            ESP_LOGW(TAG, "load encoder led failed: %s", esp_err_to_name(e));
-        }
-        e = nvs_get_i32(handle, "enc_rec_gate", &gate);
-        if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) {
-            ESP_LOGW(TAG, "load encoder recording gate failed: %s", esp_err_to_name(e));
-        }
-        nvs_close(handle);
-    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
-        ESP_LOGW(TAG, "open nvs namespace failed: %s", esp_err_to_name(err));
-    }
-    s_encoder_led_rgb = ((uint32_t)led) & 0xFFFFFFu;
-    s_encoder_recording_gate = (gate != 0);
-    ESP_LOGI(TAG, "encoder settings loaded from nvs: led=0x%06" PRIX32 " gate=%d",
-             s_encoder_led_rgb, s_encoder_recording_gate ? 1 : 0);
-}
-
-static void save_encoder_settings_to_nvs(void)
-{
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("voicestick", NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "open nvs namespace failed: %s", esp_err_to_name(err));
-        return;
-    }
-    err = nvs_set_i32(handle, "enc_led", (int32_t)s_encoder_led_rgb);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "save encoder led failed: %s", esp_err_to_name(err));
-        nvs_close(handle);
-        return;
-    }
-    err = nvs_set_i32(handle, "enc_rec_gate", s_encoder_recording_gate ? 1 : 0);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "save encoder recording gate failed: %s", esp_err_to_name(err));
-        nvs_close(handle);
-        return;
-    }
-    err = nvs_commit(handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "commit encoder settings failed: %s", esp_err_to_name(err));
-    } else {
-        ESP_LOGI(TAG, "encoder settings saved to nvs: led=0x%06" PRIX32 " gate=%d",
-                 s_encoder_led_rgb, s_encoder_recording_gate ? 1 : 0);
-    }
-    nvs_close(handle);
-}
-
-static void save_tap_settings_to_nvs(bool enabled, int32_t sensitivity)
-{
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open("voicestick", NVS_READWRITE, &handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "open nvs namespace failed: %s", esp_err_to_name(err));
-        return;
-    }
-
-    if (enabled) {
-        err = nvs_set_i32(handle, "tap_en", 1);
-    } else {
-        err = nvs_set_i32(handle, "tap_en", 0);
-    }
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "save tap enabled failed: %s", esp_err_to_name(err));
-    }
-    if (sensitivity >= 1 && sensitivity <= 10) {
-        err = nvs_set_i32(handle, "tap_lvl2", sensitivity);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "save tap sensitivity failed: %s", esp_err_to_name(err));
-        }
-    }
-
-    err = nvs_commit(handle);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "commit tap settings failed: %s", esp_err_to_name(err));
-    } else {
-        ESP_LOGI(TAG, "tap settings saved to nvs: enabled=%d sensitivity=%" PRId32, enabled ? 1 : 0, sensitivity);
-    }
-    nvs_close(handle);
 }
 
 static void rollback_signoff_timer_cb(void *arg)
@@ -3974,11 +3716,11 @@ void app_main(void)
     }
 
     // 从 NVS 恢复拿起检测阈值与敲击手势设置；voice_ble_init 已初始化 NVS flash。
-    load_pickup_threshold_from_nvs();
-    load_usb_auto_off_from_nvs();
-    load_tap_settings_from_nvs();
-    load_encoder_settings_from_nvs();
-    set_tap_polling_enabled(s_tap_enabled);
+    app_settings_load_pickup_threshold();
+    app_settings_load_usb_auto_off();
+    app_settings_load_tap();
+    app_settings_load_encoder();
+    set_tap_polling_enabled(g_app_settings.tap_enabled);
     // 主动读一次供电状态：s_battery_charging/s_usb_powered 的缓存初值是 false，
     // 只靠 60s 周期采样/PMIC IRQ 更新会让「插线开机」先按电池策略 dim/off，
     // 几十秒后供电变化事件才恢复常亮（先暗后亮的假性失联窗口）。

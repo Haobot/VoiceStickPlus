@@ -1,6 +1,6 @@
-# 固件性能/可维护性优化 — 第一批（2026-12-23）
+# 固件性能/可维护性优化（2026-12-23）
 
-> 状态：**第一批已实施并验证通过**（`idf.py build` + 9 个 host 单测目标）；未做真机验证。
+> 状态：**第一、二批已实施并验证通过**（`idf.py build` + 9 个 host 单测目标）；未做真机验证。
 > 结论：VoiceStickPlus 固件已是 100% ESP-IDF 原生，**没有 Arduino 代码**，不存在“全量迁移 IDF”待办；
 > 本轮做的是框架之外的工程优化（见 `Doc/Plan` 体系）。
 
@@ -8,14 +8,14 @@
 
 数据来自 `idf.py size --format json`，同一工作区 `e5a678f0` + 本轮未提交改动，ESP-IDF 5.5.1 / esp32s3。
 
-| 指标 | 改动前（-Og） | 切 -O2 后 | 再抽 app_logic 后 | 相对改动前 |
-|---|---:|---:|---:|---:|
-| total_size | 1,897,761 | 1,889,387 | **1,889,619** | −8,142 (−0.43%) |
-| flash_code | 1,313,950 | 1,315,908 | **1,316,140** | +2,190 (+0.17%) |
-| flash_rodata | 417,184 | 412,256 | **412,256** | −4,928 (−1.18%) |
-| used_diram | 182,875 (53.51%) | 177,463 | **177,463 (51.93%)** | −5,412 (−2.96%) |
+| 指标 | 改动前（-Og） | 切 -O2 后 | 抽 app_logic 后 | 再抽 app_settings 后 | 相对改动前 |
+|---|---:|---:|---:|---:|---:|
+| total_size | 1,897,761 | 1,889,387 | 1,889,619 | **1,889,683** | −8,078 (−0.43%) |
+| flash_code | 1,313,950 | 1,315,908 | 1,316,140 | **1,316,188** | +2,238 (+0.17%) |
+| flash_rodata | 417,184 | 412,256 | 412,256 | **412,272** | −4,912 (−1.18%) |
+| used_diram | 182,875 (53.51%) | 177,463 | 177,463 | **177,463 (51.93%)** | −5,412 (−2.96%) |
 
-- 应用分区 3 MB（0x300000），当前 bin 1,889,619 B，余量 ~40%；不是「-O2 会撑爆」的局面。
+- 应用分区 3 MB（0x300000），当前 bin 1,889,683 B，余量 ~40%；不是「-O2 会撑爆」的局面。
 - **-O2 的运行时收益本次未测**：没有可用的端到端/CPU 基线，不把静态体积当「性能提升」写。
 - 体积门限见 `firmware/size-budget.json`（total_size ≤ 2,200,000、flash_code ≤ 1,600,000、
   flash_rodata ≤ 500,000、used_diram ≤ 205,056、used_diram_ratio ≤ 0.60）。
@@ -55,6 +55,18 @@
 - `firmware/components/gateway/test/run_tests.py` 追加第 9 个目标 `app_logic`。
 - `main.c` 4,204 → 4,051 行（-153），并且首次让 main 侧的「关键事件白名单」等判定拥有 host 回归。
 
+### 2.6 第二批：NVS 设置域 → `app_settings` 组件
+
+- 新增 `firmware/components/app_settings/`：`g_app_settings` 结构（`tap_enabled` / `usb_auto_off` /
+  `encoder_led_rgb` / `encoder_recording_gate`，默认值与原 static 初值一致）+ 8 个 NVS load/save
+  函数。namespace `voicestick` 及 key（`pickup_thr` / `usb_auto_off` / `tap_en` / `tap_lvl2` / `tap_lvl` /
+  `enc_led` / `enc_rec_gate`）逐字保持，旧 `tap_lvl` 迁移逻辑也保留。
+- `main.c` 删除 239 行 settings block、4 个 static 状态定义、8 个前置声明；调用方改为
+  `g_app_settings.*` 字段 + `app_settings_*` 函数。**main.c 4,051 → 3,794 行（累计 4,204 → 3,794，-410）**。
+- 数值收敛移入 `app_logic` 并加 host 断言：`app_clamp_i32`、`app_clamp_or_default_i32`、
+  `app_tap_sensitivity_from_legacy`（0/1/2 → 2/5/9，越界回退 5）。`app_settings` 本身依赖 NVS，
+  host 单测不覆盖（其纯逻辑已由 app_logic 的 9 个目标覆盖）。
+
 ### 2.5 文档清理
 
 - `Doc/Agent/firmware-architecture.md`：组件计数 7 → 10，补上被漏掉的 gateway / voice_net，并加入 app_logic；
@@ -67,12 +79,12 @@
 - `idf.py build`（ESP-IDF 5.5.1）通过；app_logic 抽取后 main.c 唯一新增 warning 已随 unused
   `s_rollback_signoff_timer` 清理掉。
 - `python3 firmware/components/gateway/test/run_tests.py` → 9 个 host 目标全过。
-- `python3 scripts/test_firmware_size_guard.py` → 7 例全过；size guard PASS。
+- `python3 scripts/test_firmware_size_guard.py` → 7 例全过；size guard PASS（batch 2 后 total 1,889,683）。
 - 未做真机验证（本轮改动是编译级 + 纯逻辑；运行态 A/B 需要设备与测量脚本）。
 
 ## 4. 后续（未做）
 
-1. **继续拆 main.c**：按域抽 `app_event_loop` / 按键手势 / 电源定时器 / control 命令 / gateway 桥 / NVS 设置；
+1. **继续拆 main.c**：剩 `app_event_loop` / 按键手势 / 电源定时器 / control 命令 / gateway 桥（NVS 设置已在第二批完成）；
    每步新增 host 向量并保持协议契约 fixture 全绿。目标 main.c 只留 `app_main` 装配。
 2. **延迟基线/预算**：消费现有 `latency: first frame enqueued`、`stop_recording`、audio stream summary、
    OTA 吞吐日志；记录 P50/P95 与 heap 高水位（下一步）。
