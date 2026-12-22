@@ -14,6 +14,7 @@
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "iot_button.h"
 #include "gateway_keymap.h"
 #include "gateway_mode.h"
 #include "gateway_targets.h"
@@ -534,4 +535,16 @@ esp_err_t init_side_double_click_timer(void)
         .skip_unhandled_events = true,
     };
     return esp_timer_create(&timer_args, &s_side_double_click_timer);
+}
+
+esp_err_t init_gpio_button(gpio_num_t gpio_num, button_handle_t *button)
+{
+    const button_config_t button_config = {0};
+    const button_gpio_config_t gpio_config = {
+        .gpio_num = gpio_num,
+        .active_level = 0,
+        .enable_power_save = true
+    };
+
+    return iot_button_new_gpio_device(&button_config, &gpio_config, button);
 }

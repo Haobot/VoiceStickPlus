@@ -214,6 +214,9 @@
 - 第六批再补 14：侧键双击窗口/`handle_side_up`/init 移入 app_control；暴露 4 个侧键状态，
   补 gateway_mode include + DOUBLE_CLICK_WINDOW_MS。**main.c 1,846 → 1,783 行（−63；累计
   4,204 → 1,783，−57.6%）**，bin 0x1cd3e0。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第六批再补 15：`init_gpio_button` 移入 app_control；app_control 补 button_gpio.h / iot_button.h /
+  button REQUIRES。**main.c 1,783 → 1,771 行（−12；累计 4,204 → 1,771，−57.9%）**，
+  bin 0x1cd400。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证

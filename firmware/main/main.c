@@ -1229,18 +1229,6 @@ static void app_event_task(void *arg)
     }
 }
 
-static esp_err_t init_gpio_button(gpio_num_t gpio_num, button_handle_t *button)
-{
-    const button_config_t button_config = {0};
-    const button_gpio_config_t gpio_config = {
-        .gpio_num = gpio_num,
-        .active_level = 0,
-        .enable_power_save = true
-    };
-
-    return iot_button_new_gpio_device(&button_config, &gpio_config, button);
-}
-
 static esp_err_t init_buttons(void)
 {
     s_app_event_queue = xQueueCreate(12, sizeof(app_event_t));

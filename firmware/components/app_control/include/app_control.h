@@ -3,6 +3,9 @@
 #pragma once
 
 #include <stdbool.h>
+#include "driver/gpio.h"
+#include "iot_button.h"
+#include "button_gpio.h"
 #include "esp_timer.h"
 #include "esp_err.h"
 #include <stdint.h>
@@ -48,3 +51,5 @@ extern int64_t s_secondary_down_us;
 extern bool s_side_click_pending;
 extern esp_timer_handle_t s_side_double_click_timer;
 extern uint32_t s_side_pending_duration_ms;
+
+esp_err_t init_gpio_button(gpio_num_t gpio_num, button_handle_t *button);
