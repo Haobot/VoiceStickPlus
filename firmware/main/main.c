@@ -163,7 +163,7 @@ portMUX_TYPE s_sensor_poll_mux = portMUX_INITIALIZER_UNLOCKED;
 // S3 关机条目仍由 enter_power_off 直呼同步（组件内唯一同步 flush 点，勿走本环）。
 power_mode_t s_power_note_ring[4];
 uint8_t s_power_note_head;
-uint8_t s_power_note_tail;static bool s_encoder_button_pressed;
+uint8_t s_power_note_tail;bool s_encoder_button_pressed;
 // 小米语音键状态 / XIAOMI_STOP_DELAY_MS 在 app_gateway 组件（app_gateway.h）。
 // MiniEncoderC 每格（detent）产生 2 个正交计数（真机验证）：跨轮询窗口累计计数，
 // 每满 2 个同向计数上报 1 步；方向反转时丢弃反向余数。取值为 [-1,1] 的余数。
@@ -276,30 +276,6 @@ static void sensor_poll_imu(void);
 // app 任务上下文（如关机前按住检查）用此活读判定；编码器 absent 时退化为纯 GPIO 判定。
 // 小米语音键无本地 GPIO：以 ATVV 会话 STREAMING 态代替（MIC_OPEN 后未 STOP）。
 // esp_timer 上下文（双击/hold 阈值定时器）改用 primary_button_held_from_timer()。
-bool primary_button_held(void)
-{
-    if (gpio_get_level(STICK_S3_PIN_BUTTON_FRONT) == 0) {
-        return true;
-    }
-    if (mini_encoder_c_present()) {
-        bool pressed = false;
-        if (mini_encoder_c_read_button(&pressed) == ESP_OK && pressed) {
-            return true;
-        }
-    }
-    return xiaomi_atvv_client_voice_pressed();
-}
-
-// esp_timer 上下文专用：编码器按钮态复用轮询缓存（同一任务，无竞态），
-// 避免再做一次带超时的 I2C 活读——瞬时 I2C 失败会误判"已松开"。
-// 小米语音键同样用缓存态（s_xiaomi_voice_pressed，NimBLE 任务写/app 任务读，
-// 与 s_encoder_button_pressed 同模式的可接受竞态）。
-static bool primary_button_held_from_timer(void)
-{
-    return gpio_get_level(STICK_S3_PIN_BUTTON_FRONT) == 0 || s_encoder_button_pressed ||
-           s_xiaomi_voice_pressed;
-}
-
 static bool app_ui_allows_recording_start(void)
 {
     return s_app_ui_state != APP_UI_STATE_PENDING_CONFIRMATION;

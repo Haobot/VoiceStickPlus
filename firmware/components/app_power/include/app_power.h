@@ -30,6 +30,7 @@ extern esp_timer_handle_t s_encoder_poll_timer;
 extern esp_timer_handle_t s_imu_poll_timer;
 extern bool s_pm_save_active;
 extern esp_pm_lock_handle_t s_cpu_freq_lock;
+extern bool s_encoder_button_pressed;
 extern esp_pm_lock_handle_t s_no_light_sleep_lock;
 extern bool s_recording_pm_locked;
 extern bool s_ota_pm_locked;
@@ -44,6 +45,7 @@ extern power_mode_t s_power_reported_mode;
 // 电源/显示定时器与状态推导入口（原 main.c）。
 bool display_keep_awake(void);
 bool primary_button_held(void);
+bool primary_button_held_from_timer(void);
 void release_recording_pm_locks(void);
 esp_err_t init_power_management(void);
 esp_err_t acquire_recording_pm_locks(void);

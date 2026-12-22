@@ -5,6 +5,8 @@
 #include "app_settings.h"
 #include "app_ota.h"
 #include "bmi270.h"
+#include "mini_encoder_c.h"
+#include "xiaomi_atvv_client.h"
 #include "stick_s3_board.h"
 #include "esp_sleep.h"
 #include "esp_pm.h"
@@ -721,3 +723,27 @@ void start_host_response_timer(void)
 
 // S3 关机。阶段 2 走路径 B（deep sleep），阶段 3 升级为路径 A（M5PM1 真关机 + IMU 唤醒）。
 // 允许 BLE 连接态关机（关机即断连）；USB 供电/录音/OTA 时跳过并重启计时器。
+
+bool primary_button_held(void)
+{
+    if (gpio_get_level(STICK_S3_PIN_BUTTON_FRONT) == 0) {
+        return true;
+    }
+    if (mini_encoder_c_present()) {
+        bool pressed = false;
+        if (mini_encoder_c_read_button(&pressed) == ESP_OK && pressed) {
+            return true;
+        }
+    }
+    return xiaomi_atvv_client_voice_pressed();
+}
+
+// esp_timer 上下文专用：编码器按钮态复用轮询缓存（同一任务，无竞态），
+// 避免再做一次带超时的 I2C 活读——瞬时 I2C 失败会误判"已松开"。
+// 小米语音键同样用缓存态（s_xiaomi_voice_pressed，NimBLE 任务写/app 任务读，
+// 与 s_encoder_button_pressed 同模式的可接受竞态）。
+bool primary_button_held_from_timer(void)
+{
+    return gpio_get_level(STICK_S3_PIN_BUTTON_FRONT) == 0 || s_encoder_button_pressed ||
+           s_xiaomi_voice_pressed;
+}

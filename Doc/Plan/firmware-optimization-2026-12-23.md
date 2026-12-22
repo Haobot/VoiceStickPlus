@@ -187,6 +187,10 @@
 - 第六批再补 6：`stop_host_response_timer` / `start_host_response_timer` 移入 app_power，
   复制 `HOST_RESPONSE_TIMEOUT_MS`；**main.c 2,215 → 2,190 行（−25；累计 4,204 → 2,190，−47.9%）**，
   bin 0x1cd6a0。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第六批再补 7：`primary_button_held` / `primary_button_held_from_timer` 也移入 app_power；
+  `s_encoder_button_pressed` 改 extern；app_power 增加 mini_encoder_c、xiaomi_atvv_client include 与
+  REQUIRES。**main.c 2,190 → 2,166 行（−24；累计 4,204 → 2,166，−48.5%）**，bin 0x1cd6a0。
+  build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证
