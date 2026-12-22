@@ -153,7 +153,7 @@ esp_timer_handle_t s_encoder_poll_timer;
 #define SENSOR_POLL_AIR_MOUSE_BIT (1u << 3)
 #define SENSOR_POLL_IMU_BIT (1u << 4)
 #define SENSOR_POLL_POWER_LOG_BIT (1u << 5)
-static TaskHandle_t s_sensor_task_handle;
+TaskHandle_t s_sensor_task_handle;
 static volatile uint32_t s_sensor_poll_pending;
 portMUX_TYPE s_sensor_poll_mux = portMUX_INITIALIZER_UNLOCKED;
 // A9b 二期（power_log 模式切换 I2C 2 笔 @power_log.c:94/104）：refresh 侧纯状态推导，
@@ -169,8 +169,8 @@ static int32_t s_encoder_count_rem;
 bool s_air_mouse_enabled = false;
 static uint32_t s_session_id = 1;
 QueueHandle_t s_app_event_queue;
-static button_handle_t s_front_button;
-static button_handle_t s_side_button;
+button_handle_t s_front_button;
+button_handle_t s_side_button;
 int64_t s_primary_down_us;
 int64_t s_secondary_down_us;
 uint32_t s_primary_session_id;
@@ -219,7 +219,7 @@ uint32_t elapsed_button_ms(int64_t down_us);
 void schedule_idle_slow_interval(void);
 void cancel_idle_slow_interval(void);
 // gateway_keymap 回执 / 主页图标待办状态在 app_control.h（app_control.c 定义）。
-static void sensor_poll_task(void *arg);
+void sensor_poll_task(void *arg);
 // A9b 二期：消费 power_log 记条目环（组件内去重兜底，逐条直呼同步原函数）。
 static void sensor_poll_power_log(void)
 {
@@ -696,58 +696,6 @@ void finish_primary_release(app_input_source_t source)
     s_primary_owner = PRIMARY_OWNER_NONE;
 }
 
-static esp_err_t init_buttons(void)
-{
-    s_app_event_queue = xQueueCreate(12, sizeof(app_event_t));
-    if (!s_app_event_queue) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    esp_err_t err = init_gpio_button(STICK_S3_PIN_BUTTON_FRONT, &s_front_button);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = init_gpio_button(STICK_S3_PIN_BUTTON_SIDE, &s_side_button);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    err = iot_button_register_cb(s_front_button, BUTTON_PRESS_DOWN, NULL,
-                                 front_button_down_cb, NULL);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = iot_button_register_cb(s_front_button, BUTTON_PRESS_UP, NULL,
-                                 front_button_up_cb, NULL);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = iot_button_register_cb(s_side_button, BUTTON_PRESS_DOWN, NULL,
-                                 side_button_down_cb, NULL);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = iot_button_register_cb(s_side_button, BUTTON_PRESS_UP, NULL,
-                                 side_button_up_cb, NULL);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    // 5120（2026-10-12 +1024）：承担原在 host 任务内联的 gateway_keymap 回执发送
-    //（json[512]+分片拼装 ≈800B），留足基线余量。
-    BaseType_t ok = xTaskCreate(app_event_task, "app_event_task", 5120,
-                                NULL, 6, NULL);
-    if (ok != pdPASS) {
-        return ESP_ERR_NO_MEM;
-    }
-    ok = xTaskCreate(sensor_poll_task, "sensor_poll_task", 3072,
-                      NULL, 6, &s_sensor_task_handle);
-    return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
-}
-
-// 拿起检测轮询：仅在 S1(Resting) 态启用。
-// 进入 Resting 时启动，回到 Active 或进入录音/OTA 时停止，避免无谓的 I2C 读与功耗。
-// IMU 不在线时定时器仍启动但 bmi270_pickup_detected 返回 false，轮询空转无开销。
 void sensor_poll_kick(uint32_t bit)
 {
     portENTER_CRITICAL(&s_sensor_poll_mux);
@@ -759,7 +707,7 @@ void sensor_poll_kick(uint32_t bit)
 }
 
 // A9b：传感轮询任务——合并唤醒、逐位执行原 I2C+出口体（函数体自各 timer 回调原样迁移）。
-static void sensor_poll_task(void *arg)
+void sensor_poll_task(void *arg)
 {
     (void)arg;
     for (;;) {

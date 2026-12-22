@@ -228,6 +228,9 @@
   start/stop_recording + primary 手势 handlers；补 mini_encoder_c/stick_s3_board include 与重试宏。
   **main.c 1,563 → 1,211 行（−352；累计 4,204 → 1,211，−71.2%）**，bin 0x1cd400。
   build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第八批补：`init_buttons` 也移入 app_control；外露 front/side button handle 与
+  s_sensor_task_handle、sensor_poll_task；**main.c 1,211 → 1,159 行（−52；累计 4,204 → 1,159，
+  −72.4%）**，bin 0x1cd400。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证

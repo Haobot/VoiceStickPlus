@@ -1092,3 +1092,56 @@ void app_event_task(void *arg)
         }
     }
 }
+
+esp_err_t init_buttons(void)
+{
+    s_app_event_queue = xQueueCreate(12, sizeof(app_event_t));
+    if (!s_app_event_queue) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t err = init_gpio_button(STICK_S3_PIN_BUTTON_FRONT, &s_front_button);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = init_gpio_button(STICK_S3_PIN_BUTTON_SIDE, &s_side_button);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = iot_button_register_cb(s_front_button, BUTTON_PRESS_DOWN, NULL,
+                                 front_button_down_cb, NULL);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = iot_button_register_cb(s_front_button, BUTTON_PRESS_UP, NULL,
+                                 front_button_up_cb, NULL);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = iot_button_register_cb(s_side_button, BUTTON_PRESS_DOWN, NULL,
+                                 side_button_down_cb, NULL);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = iot_button_register_cb(s_side_button, BUTTON_PRESS_UP, NULL,
+                                 side_button_up_cb, NULL);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    // 5120（2026-10-12 +1024）：承担原在 host 任务内联的 gateway_keymap 回执发送
+    //（json[512]+分片拼装 ≈800B），留足基线余量。
+    BaseType_t ok = xTaskCreate(app_event_task, "app_event_task", 5120,
+                                NULL, 6, NULL);
+    if (ok != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    ok = xTaskCreate(sensor_poll_task, "sensor_poll_task", 3072,
+                      NULL, 6, &s_sensor_task_handle);
+    return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+// 拿起检测轮询：仅在 S1(Resting) 态启用。
+// 进入 Resting 时启动，回到 Active 或进入录音/OTA 时停止，避免无谓的 I2C 读与功耗。
+// IMU 不在线时定时器仍启动但 bmi270_pickup_detected 返回 false，轮询空转无开销。

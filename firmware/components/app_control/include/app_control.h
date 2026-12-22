@@ -104,3 +104,9 @@ uint32_t stop_recording(void);
 void handle_primary_down(app_input_source_t source, uint32_t request_id);
 void handle_primary_up(app_input_source_t source, uint32_t request_id);
 void finish_primary_release(app_input_source_t source);
+
+esp_err_t init_buttons(void);
+void sensor_poll_task(void *arg);
+extern button_handle_t s_front_button;
+extern button_handle_t s_side_button;
+extern TaskHandle_t s_sensor_task_handle;
