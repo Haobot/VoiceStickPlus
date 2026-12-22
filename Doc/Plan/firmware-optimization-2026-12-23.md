@@ -168,6 +168,9 @@
   esp_sleep/gpio/rtc_io include + REQUIRES。**main.c 2,545 → 2,428 行（−117；累计 4,204 → 2,428，
   −1,776 / 42.2%）**，bin 0x1cd620。验证：build、9 host、size guard、release_guard 全过；真机
   flash 后 latency bench 1 个 boot+audio session：boot→广播 1004ms，first frame 67566µs，host 96.6ms。
+- 第六批再补 2：`note_activity`（29 行）也移入 app_power；`exit_s2_pm_save` / `cancel_idle_slow_interval`
+  改 extern。**main.c 2,428 → 2,399 行（−29；累计 4,204 → 2,399，−1,805 / 42.9%）**，bin 0x1cd640。
+  验证：build、9 host、size guard（复跑）、release_guard 全过；真机 smoke boot 997ms / first 63030µs / host 115.0ms。
 
 
 ## 3. 验证

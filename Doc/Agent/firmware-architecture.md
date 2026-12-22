@@ -18,7 +18,7 @@
 - `components/app_gateway/`：原 main.c 的网关接线域（按键路由持久化、ATVV/HID 回调、侧键切换器、模式应用），2026-12-23 拆出。
 - `components/app_control/`：原 main.c 的 control_rx 命令执行域（execute_control_cmd / ble_control_cb），2026-12-23 拆出。
 - `components/app_ota/`：原 main.c 的 OTA 回调桥接域（BLE/Wi-Fi OTA 事件→app_event、wifi_ota park gate、state_tx 订阅补推）及 A6 rollback 签到定时器，2026-12-23 第五批拆出。
-- `components/app_power/`：原 main.c 的显示/电源空闲定时器域（display dim/off、poweroff、disc poweroff、host response、double click、battery refresh callbacks 与 restart/init）及电源状态推导 helper（is_external_powered/display_keep_awake/power_log_refresh_mode/poweroff_allowed_now），2026-12-23 第六批拆出。
+- `components/app_power/`：原 main.c 的显示/电源空闲定时器域（display dim/off、poweroff、disc poweroff、host response、double click、battery refresh callbacks 与 restart/init）、电源状态推导 helper（is_external_powered/display_keep_awake/power_log_refresh_mode/poweroff_allowed_now）、enter_power_off 与 note_activity，2026-12-23 第六批拆出。
 - `components/app_settings/`：`g_app_settings` 单一设置状态 + NVS 读写（`voicestick` 命名空间，key 不变）；纯数值收敛在 app_logic。
 
 ## 板级硬件映射

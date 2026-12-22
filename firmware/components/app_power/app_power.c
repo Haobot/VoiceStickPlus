@@ -24,6 +24,7 @@ static const char *TAG = "voice_stick";
 #define DISC_POWEROFF_TIMEOUT_MS (10 * 60 * 1000)
 #define USB_POWEROFF_TIMEOUT_MS (10 * 60 * 1000)
 #define DISPLAY_DIM_BRIGHTNESS 4
+#define DISPLAY_ACTIVE_BRIGHTNESS 20
 #define DISPLAY_DIM_TIMEOUT_US (DISPLAY_DIM_TIMEOUT_MS * 1000ULL)
 #define DISPLAY_OFF_TIMEOUT_US (DISPLAY_OFF_TIMEOUT_MS * 1000ULL)
 #define POWEROFF_TIMEOUT_US (POWEROFF_TIMEOUT_MS * 1000ULL)
@@ -469,4 +470,33 @@ void enter_power_off(void)
     ui_status_prepare_deep_sleep();
     stick_s3_board_prepare_deep_sleep();
     esp_deep_sleep_start();
+}
+
+void note_activity(void)
+{
+    // 任何用户活动（拿起/按键/编码器）都先把连接拉到快档并推迟空闲降档——
+    // 移植自 2.4.10 fb09bec（五连修 #3）：central 应用参数更新有 ~5s 延迟，
+    // 由「拿起到开口」的自然间隔吸收（幂等，已是快档时不发请求）。
+    cancel_idle_slow_interval();
+    (void)voice_ble_request_fast_interval();
+    if (s_screen_off || s_display_dimmed) {
+        // S2 → S0：先回 PERF 档并恢复轮询周期，再恢复背光。S2 因没关 L3B、panel
+        // 一直供电，PWM 恢复即亮屏；S1 从未进 SAVE 档，exit_s2_pm_save 为空操作。
+        exit_s2_pm_save();
+        esp_err_t err = ui_status_set_brightness(DISPLAY_ACTIVE_BRIGHTNESS);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "restore brightness failed: %s", esp_err_to_name(err));
+        }
+        s_screen_off = false;
+        s_display_dimmed = false;
+        ui_status_set_idle_dimmed(false);
+    }
+    // 回到 Active 态：停止拿起轮询，重启三级空闲计时器。
+    set_pickup_polling_enabled(false);
+    restart_display_dim_timer();
+    restart_display_off_timer();
+    restart_poweroff_timer();
+    // 任何活动均回到 S0 屏幕态；录音/OTA/广播期间 refresh 仍会上报叠加态。
+    s_power_screen_mode = POWER_MODE_S0_ACTIVE;
+    power_log_refresh_mode();
 }

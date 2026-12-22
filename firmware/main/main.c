@@ -242,7 +242,7 @@ static void handle_primary_up(app_input_source_t source, uint32_t request_id);
 static void finish_primary_release(app_input_source_t source);
 static uint32_t elapsed_button_ms(int64_t down_us);
 static void schedule_idle_slow_interval(void);
-static void cancel_idle_slow_interval(void);
+void cancel_idle_slow_interval(void);
 // gateway_keymap 回执 / 主页图标待办状态在 app_control.h（app_control.c 定义）。
 static void sensor_poll_task(void *arg);
 // A9b 二期：消费 power_log 记条目环（组件内去重兜底，逐条直呼同步原函数）。
@@ -452,7 +452,7 @@ void enter_s2_pm_save(void)
 }
 
 // S2 退出（note_activity）：先恢复各定时器原周期与 LVGL tick，再回 PERF 档。
-static void exit_s2_pm_save(void)
+void exit_s2_pm_save(void)
 {
     if (!s_pm_save_active) {
         return;
@@ -467,35 +467,6 @@ static void exit_s2_pm_save(void)
 
 
 // 活动复位钩子：按键/拿起/BLE事件/UI变化时调用，回到 S0 Active 态并重启全部空闲计时器。
-void note_activity(void)
-{
-    // 任何用户活动（拿起/按键/编码器）都先把连接拉到快档并推迟空闲降档——
-    // 移植自 2.4.10 fb09bec（五连修 #3）：central 应用参数更新有 ~5s 延迟，
-    // 由「拿起到开口」的自然间隔吸收（幂等，已是快档时不发请求）。
-    cancel_idle_slow_interval();
-    (void)voice_ble_request_fast_interval();
-    if (s_screen_off || s_display_dimmed) {
-        // S2 → S0：先回 PERF 档并恢复轮询周期，再恢复背光。S2 因没关 L3B、panel
-        // 一直供电，PWM 恢复即亮屏；S1 从未进 SAVE 档，exit_s2_pm_save 为空操作。
-        exit_s2_pm_save();
-        esp_err_t err = ui_status_set_brightness(DISPLAY_ACTIVE_BRIGHTNESS);
-        if (err != ESP_OK) {
-            ESP_LOGW(TAG, "restore brightness failed: %s", esp_err_to_name(err));
-        }
-        s_screen_off = false;
-        s_display_dimmed = false;
-        ui_status_set_idle_dimmed(false);
-    }
-    // 回到 Active 态：停止拿起轮询，重启三级空闲计时器。
-    set_pickup_polling_enabled(false);
-    restart_display_dim_timer();
-    restart_display_off_timer();
-    restart_poweroff_timer();
-    // 任何活动均回到 S0 屏幕态；录音/OTA/广播期间 refresh 仍会上报叠加态。
-    s_power_screen_mode = POWER_MODE_S0_ACTIVE;
-    power_log_refresh_mode();
-}
-
 static void stop_host_response_timer(void)
 {
     if (s_host_response_timer) {
@@ -591,7 +562,7 @@ static void schedule_idle_slow_interval(void)
     (void)esp_timer_start_once(s_idle_slow_timer, IDLE_SLOW_DELAY_US);
 }
 
-static void cancel_idle_slow_interval(void)
+void cancel_idle_slow_interval(void)
 {
     if (s_idle_slow_timer) {
         (void)esp_timer_stop(s_idle_slow_timer);
