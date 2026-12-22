@@ -215,7 +215,7 @@ static primary_owner_t s_primary_owner = PRIMARY_OWNER_NONE;
 // timer（double_click_timer_cb）/app_event 双任务访问，与 s_primary_owner 同模式可接受。
 static app_input_source_t s_primary_press_source = APP_INPUT_SOURCE_PHYSICAL;
 
-static app_ui_state_t s_app_ui_state = APP_UI_STATE_READY;
+app_ui_state_t s_app_ui_state = APP_UI_STATE_READY;
 
 static interaction_mode_t s_interaction_mode = INTERACTION_MODE_HOLD_TO_TALK;
 
@@ -241,7 +241,7 @@ static void handle_primary_down(app_input_source_t source, uint32_t request_id);
 static void handle_primary_up(app_input_source_t source, uint32_t request_id);
 static void finish_primary_release(app_input_source_t source);
 static uint32_t elapsed_button_ms(int64_t down_us);
-static void schedule_idle_slow_interval(void);
+void schedule_idle_slow_interval(void);
 void cancel_idle_slow_interval(void);
 // gateway_keymap 回执 / 主页图标待办状态在 app_control.h（app_control.c 定义）。
 static void sensor_poll_task(void *arg);
@@ -276,83 +276,6 @@ static void sensor_poll_imu(void);
 // app 任务上下文（如关机前按住检查）用此活读判定；编码器 absent 时退化为纯 GPIO 判定。
 // 小米语音键无本地 GPIO：以 ATVV 会话 STREAMING 态代替（MIC_OPEN 后未 STOP）。
 // esp_timer 上下文（双击/hold 阈值定时器）改用 primary_button_held_from_timer()。
-static bool app_ui_allows_recording_start(void)
-{
-    return s_app_ui_state != APP_UI_STATE_PENDING_CONFIRMATION;
-}
-
-// 录音期间快连接间隔周期重申（2026-10-11）：录音开始时的 fast 请求可能丢失或被
-// central 静默忽略（实测音频通知塌到 ~2.4fps、3.4s 语音拖 28s 才送完）。每 1.5s
-// 重申一次；request_fast_interval 已幂等（已是快档不发请求），此调用开销可忽略。
-static esp_timer_handle_t s_fast_interval_reassert_timer;
-
-static void fast_interval_reassert_cb(void *arg)
-{
-    (void)arg;
-    (void)voice_ble_request_fast_interval();
-}
-
-static void start_fast_interval_reassert_timer(void)
-{
-    if (!s_fast_interval_reassert_timer) {
-        const esp_timer_create_args_t args = {
-            .callback = &fast_interval_reassert_cb,
-            .name = "fast_itvl_re",
-        };
-        if (esp_timer_create(&args, &s_fast_interval_reassert_timer) != ESP_OK) {
-            return;
-        }
-    }
-    (void)esp_timer_stop(s_fast_interval_reassert_timer);
-    (void)esp_timer_start_periodic(s_fast_interval_reassert_timer, 1500 * 1000ULL);
-}
-
-static void stop_fast_interval_reassert_timer(void)
-{
-    if (s_fast_interval_reassert_timer) {
-        (void)esp_timer_stop(s_fast_interval_reassert_timer);
-    }
-}
-
-// 空闲降档延迟化（2026-10-11）：ready 即切 400ms 省电档会让下一次录音的头几秒
-// 音频在慢档里爬行——macOS 应用连接参数更新要 ~5s，短句（3-4s）整段都在慢档，
-// 实测松键后 2.8s 才收到尾帧。改为「活动后 5 分钟内保持当前档位，纯空闲才降档」；
-// 拿起/按键等 note_activity 路径同时拉快档（幂等）。电池代价量化：快档比慢档多
-// ~0.5mA，5 分钟窗口每次活动只多 0.04mAh，可忽略；长时静置仍回省电档不变。
-#define IDLE_SLOW_DELAY_US (300ULL * 1000 * 1000)
-static esp_timer_handle_t s_idle_slow_timer;
-
-static void idle_slow_timer_cb(void *arg)
-{
-    (void)arg;
-    if (!s_recording && s_app_ui_state == APP_UI_STATE_READY) {
-        ESP_LOGI(TAG, "idle 5min, dropping to power-save conn interval");
-        (void)voice_ble_request_slow_interval();
-    }
-}
-
-static void schedule_idle_slow_interval(void)
-{
-    if (!s_idle_slow_timer) {
-        const esp_timer_create_args_t args = {
-            .callback = &idle_slow_timer_cb,
-            .name = "idle_slow",
-        };
-        if (esp_timer_create(&args, &s_idle_slow_timer) != ESP_OK) {
-            return;
-        }
-    }
-    (void)esp_timer_stop(s_idle_slow_timer);
-    (void)esp_timer_start_once(s_idle_slow_timer, IDLE_SLOW_DELAY_US);
-}
-
-void cancel_idle_slow_interval(void)
-{
-    if (s_idle_slow_timer) {
-        (void)esp_timer_stop(s_idle_slow_timer);
-    }
-}
-
 static uint32_t start_recording(void)
 {
     const bool ble_ready = voice_ble_is_ready();
