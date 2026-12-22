@@ -121,8 +121,8 @@ bool s_display_dimmed;   // S1 Resting：背光降到 8
 bool s_screen_off;       // S2 ScreenOff：背光 0 + L3B 关，BLE 保连
 static bool s_recording_pm_locked;
 static bool s_ota_pm_locked;
-static bool s_battery_charging;
-static bool s_usb_powered;
+bool s_battery_charging;
+bool s_usb_powered;
 static int s_battery_level = 0;
 // 设置状态（tap / usb_auto_off / encoder）在 app_settings 组件：g_app_settings。
 // 按键事件后的敲击检测抑制截止时间戳（us）。在此之前 tap_poll_timer_cb 直接 return。
@@ -157,13 +157,13 @@ static esp_timer_handle_t s_encoder_poll_timer;
 #define SENSOR_POLL_POWER_LOG_BIT (1u << 5)
 static TaskHandle_t s_sensor_task_handle;
 static volatile uint32_t s_sensor_poll_pending;
-static portMUX_TYPE s_sensor_poll_mux = portMUX_INITIALIZER_UNLOCKED;
+portMUX_TYPE s_sensor_poll_mux = portMUX_INITIALIZER_UNLOCKED;
 // A9b 二期（power_log 模式切换 I2C 2 笔 @power_log.c:94/104）：refresh 侧纯状态推导，
 // 记条目改入本环由 sensor_poll_task 执行（电量/充电读不再卡 display 定时器与 app_event 任务）；
 // S3 关机条目仍由 enter_power_off 直呼同步（组件内唯一同步 flush 点，勿走本环）。
-static power_mode_t s_power_note_ring[4];
-static uint8_t s_power_note_head;
-static uint8_t s_power_note_tail;static bool s_encoder_button_pressed;
+power_mode_t s_power_note_ring[4];
+uint8_t s_power_note_head;
+uint8_t s_power_note_tail;static bool s_encoder_button_pressed;
 // 小米语音键状态 / XIAOMI_STOP_DELAY_MS 在 app_gateway 组件（app_gateway.h）。
 // MiniEncoderC 每格（detent）产生 2 个正交计数（真机验证）：跨轮询窗口累计计数，
 // 每满 2 个同向计数上报 1 步；方向反转时丢弃反向余数。取值为 [-1,1] 的余数。
@@ -196,7 +196,7 @@ static esp_timer_handle_t s_side_double_click_timer;
 // s_power_reported_mode 记录已上报模式用于去重，避免 note_activity 等高频路径
 // 对同一模式重复落日志。POWER_MODE_COUNT 表示尚未上报，首次刷新必产生一条记录。
 power_mode_t s_power_screen_mode = POWER_MODE_S0_ACTIVE;
-static power_mode_t s_power_reported_mode = POWER_MODE_COUNT;
+power_mode_t s_power_reported_mode = POWER_MODE_COUNT;
 
 typedef enum {
     DISPLAY_ORIENTATION_NORMAL = 0,
@@ -265,76 +265,13 @@ static void sensor_poll_power_log(void)
     }
 }
 
-static void sensor_poll_kick(uint32_t bit);
+void sensor_poll_kick(uint32_t bit);
 static void sensor_poll_pickup(void);
 static void sensor_poll_tap(void);
 static void sensor_poll_encoder(void);
 static void sensor_poll_air_mouse(void);
 static void sensor_poll_power_log(void);
 static void sensor_poll_imu(void);
-bool is_external_powered(void)
-{
-    return s_battery_charging || s_usb_powered;
-}
-
-// 供电态屏幕常亮：外部供电（充电/USB）且用户未开启 usb_auto_off 时跳过 dim/off
-// 空闲降级。网关模式下灭屏/深睡会让小米遥控器链路「像失联」（深睡只能按主键
-// 唤醒）；插电即常驻是桌面网关的预期形态，拔电回到电池空闲策略。
-bool display_keep_awake(void)
-{
-    return is_external_powered() && !g_app_settings.usb_auto_off;
-}
-
-// 由当前状态推导上报模式并去重记录。各转移点只更新 s_power_screen_mode 或
-// 直接调用本函数；模式未变化时不产生日志条目。
-void power_log_refresh_mode(void)
-{
-    power_mode_t mode;
-    if (s_ota_updating || voice_ble_ota_is_active() || voice_net_ota_is_active()) {
-        mode = POWER_MODE_OTA;
-    } else if (s_recording) {
-        mode = POWER_MODE_RECORDING;
-    } else if (!voice_ble_is_connected()) {
-        mode = POWER_MODE_ADVERTISING;
-    } else {
-        mode = s_power_screen_mode;
-    }
-    if (mode != s_power_reported_mode) {
-        s_power_reported_mode = mode;
-        // A9b 二期：记条目（含 2 笔 I2C 读）入环异步执行；本函数保持纯状态推导，
-        // 调用方（display 定时器/app_event/note_activity 等）不再内联阻塞在 I2C 上。
-        bool pushed = false;
-        portENTER_CRITICAL(&s_sensor_poll_mux);
-        uint8_t next = (uint8_t)((s_power_note_head + 1) % 4);
-        if (next != s_power_note_tail) {
-            s_power_note_ring[s_power_note_head] = mode;
-            s_power_note_head = next;
-            pushed = true;
-        }
-        portEXIT_CRITICAL(&s_sensor_poll_mux);
-        if (pushed) {
-            sensor_poll_kick(SENSOR_POLL_POWER_LOG_BIT);
-        } else {
-            ESP_LOGW(TAG, "power note ring full, dropped mode=%d", (int)mode);
-        }
-    }
-}
-
-// S3 关机准入：允许 BLE 连接态关机（关机即断连），但录音/OTA 时禁止。
-// USB 供电默认禁止；g_app_settings.usb_auto_off 开启时放行（空闲 T_usb 后关机）。
-// 阶段 2 走 deep sleep 路径 B，阶段 3 升级为 M5PM1 真关机（路径 A）。
-bool poweroff_allowed_now(void)
-{
-    if (s_recording || s_ota_updating || voice_ble_ota_is_active() ||
-        voice_net_ota_is_active()) {
-        return false;
-    }
-    if (is_external_powered()) {
-        return g_app_settings.usb_auto_off;
-    }
-    return true;
-}
-
 // 主键当前是否处于按住态：正面物理键（GPIO 低电平）或编码器按钮任一按下即视为按住。
 // app 任务上下文（如关机前按住检查）用此活读判定；编码器 absent 时退化为纯 GPIO 判定。
 // 小米语音键无本地 GPIO：以 ATVV 会话 STREAMING 态代替（MIC_OPEN 后未 STOP）。
@@ -2011,7 +1948,7 @@ void set_pickup_polling_enabled(bool enabled)
     }
 }
 
-static void sensor_poll_kick(uint32_t bit)
+void sensor_poll_kick(uint32_t bit)
 {
     portENTER_CRITICAL(&s_sensor_poll_mux);
     s_sensor_poll_pending |= bit;

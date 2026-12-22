@@ -158,6 +158,11 @@
 - 验证：build OK、9 host 通过、firmware_size_guard PASS、release_guard 通过；真机 flash 后
   `rollback signoff scheduled in 15000 ms` (1710ms) → `rollback signoff after 15000 ms` (16710ms)。
   USB 供电下 display_keep_awake 会让 dim 不触发，故本次未把无 USB 的 S1/S2 当验证项。
+- 第六批补：把 `is_external_powered` / `display_keep_awake` / `power_log_refresh_mode` /
+  `poweroff_allowed_now` 也移入 app_power；再外露 7 个状态（battery/usb/power log ring 等）和
+  `sensor_poll_kick`；**main.c 2,608 → 2,545 行（−63；累计 4,204 → 2,545，−1,659 / 39.5%）**，
+  bin 0x1cd700。验证：build、9 host、size guard、release_guard 全过；真机 flash 后
+  latency bench 1 个 boot+audio session 正常（init 68566µs first frame / 322.9ms host cold）。
 
 
 ## 3. 验证

@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
 #include "esp_timer.h"
 #include "power_log.h"
 
@@ -23,8 +24,20 @@ extern bool s_hold_threshold_pending;
 extern bool s_click_to_talk_pending_start;
 extern bool s_recording_retry_pending;
 extern power_mode_t s_power_screen_mode;
+extern bool s_battery_charging;
+extern bool s_usb_powered;
+extern portMUX_TYPE s_sensor_poll_mux;
+extern power_mode_t s_power_note_ring[4];
+extern uint8_t s_power_note_head;
+extern uint8_t s_power_note_tail;
+extern power_mode_t s_power_reported_mode;
 
-// 电源/显示定时器入口（原 main.c）。
+// 电源/显示定时器与状态推导入口（原 main.c）。
+bool display_keep_awake(void);
+bool poweroff_allowed_now(void);
+bool is_external_powered(void);
+void power_log_refresh_mode(void);
+void sensor_poll_kick(uint32_t bit);
 void restart_display_dim_timer(void);
 void restart_display_off_timer(void);
 void restart_poweroff_timer(void);
@@ -39,9 +52,5 @@ esp_err_t init_double_click_timer(void);
 esp_err_t init_battery_refresh_timer(void);
 
 // main.c 提供（过渡期；待后续迁走）。
-bool display_keep_awake(void);
-bool poweroff_allowed_now(void);
-bool is_external_powered(void);
-void power_log_refresh_mode(void);
 void enter_s2_pm_save(void);
 void set_pickup_polling_enabled(bool enabled);
