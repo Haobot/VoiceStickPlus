@@ -28,6 +28,7 @@
 #include "esp_netif_sntp.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -224,12 +225,11 @@ static const char *download_attempt(const char *url, const voice_net_manifest_t 
 
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) return "ota_http_failed";
-    uint8_t *buf = (uint8_t *)heap_caps_malloc(OTA_READ_BUF_SIZE,
-                                               MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!buf) {
-        esp_http_client_cleanup(client);
-        return "ota_no_mem";
-    }
+    // Allocate the OTA write buffer only AFTER the TLS handshake + response headers:
+    // during the earlier low-heap OTA runs these were the peak points (holding this 4KB
+    // buffer throughout caused intermittent mbedTLS read errors -0x0001). Keeping the
+    // allocation late is harmless now that heap headroom is restored via NimBLE PSRAM.
+    uint8_t *buf = NULL;
     const char *error = NULL;
     esp_ota_handle_t handle = 0;
     bool ota_begun = false;
@@ -259,6 +259,12 @@ static const char *download_attempt(const char *url, const voice_net_manifest_t 
         ESP_LOGW(TAG, "ota content-length %d != manifest ota_size %u",
                  content_length, (unsigned)manifest->ota_size);
         error = "ota_size_mismatch";
+        goto cleanup;
+    }
+    buf = (uint8_t *)heap_caps_malloc(OTA_READ_BUF_SIZE,
+                                      MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!buf) {
+        error = "ota_no_mem";
         goto cleanup;
     }
     err = esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &handle);
@@ -360,7 +366,7 @@ cleanup:
     if (ota_begun) esp_ota_abort(handle);
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
-    heap_caps_free(buf);
+    if (buf) heap_caps_free(buf);
     return error;
 }
 
@@ -381,6 +387,10 @@ static void ota_task(void *arg)
     const char *chosen_url = NULL;
     voice_net_manifest_t manifest;
     memset(&manifest, 0, sizeof(manifest));
+    wifi_ps_type_t orig_ps = WIFI_PS_NONE;
+    bool ps_changed = false;
+    wifi_bandwidth_t orig_bw = WIFI_BW_HT20;
+    bool bw_changed = false;
 
     snapshot_update(VOICE_NET_OTA_MANIFEST, 0, "", "");
     voice_net_internal_publish_ota_status();
@@ -389,6 +399,23 @@ static void ota_task(void *arg)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+
+    // OTA 期间关闭 Wi-Fi Modem-sleep（Wi-Fi OTA 旧版优化 f4fb07e1 的经验：默认 MIN_MODEM
+    // 的 DTIM 节拍会限制 TCP 吞吐）。失败时恢复原设置。
+    if (esp_wifi_get_ps(&orig_ps) == ESP_OK) {
+        if (orig_ps != WIFI_PS_NONE && esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK) {
+            ps_changed = true;
+            ESP_LOGI(TAG, "WiFi power-save disabled for OTA (was %d)", (int)orig_ps);
+        }
+    }
+    // AP 支持时用 HT40 提升空口速率；只设 20MHz 的 AP 会失败/无效果，失败不影响 OTA。
+    if (esp_wifi_get_bandwidth(WIFI_IF_STA, &orig_bw) == ESP_OK) {
+        if (orig_bw != WIFI_BW_HT40 &&
+            esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT40) == ESP_OK) {
+            bw_changed = true;
+            ESP_LOGI(TAG, "WiFi bandwidth set to HT40 for OTA (was %d)", (int)orig_bw);
+        }
+    }
 
     if (!wait_for_valid_time()) { error = "time_sync_failed"; goto fail; }
 
@@ -429,6 +456,7 @@ static void ota_task(void *arg)
     voice_net_internal_publish_ota_status();
     if (cb) cb(VOICE_NET_OTA_EVENT_PROGRESS, 0, size);
 
+    const int64_t download_start_us = esp_timer_get_time();
     error = download_attempt(manifest.ota_url, &manifest, target, cb, &written);
     chosen_url = manifest.ota_url;
     if (error != NULL && manifest.has_fallback) {
@@ -437,6 +465,14 @@ static void ota_task(void *arg)
         chosen_url = manifest.ota_url_fallback;
     }
     if (error != NULL) goto fail;
+    {
+        const int64_t elapsed_us = esp_timer_get_time() - download_start_us;
+        const uint32_t elapsed_ms = elapsed_us > 0 ? (uint32_t)(elapsed_us / 1000) : 0;
+        const uint32_t kbps = elapsed_ms > 0
+            ? (uint32_t)(((uint64_t)written * 1000u) / elapsed_ms / 1024u) : 0;
+        ESP_LOGI(TAG, "ota download done: bytes=%u time=%u ms throughput=%u kB/s",
+                 (unsigned)written, (unsigned)elapsed_ms, (unsigned)kbps);
+    }
 
     snapshot_update(VOICE_NET_OTA_VERIFYING, 100, manifest.version, "");
     voice_net_internal_publish_ota_status();
@@ -461,6 +497,14 @@ static void ota_task(void *arg)
 
 fail:
     ESP_LOGE(TAG, "Wi-Fi OTA failed: %s", error ? error : "unknown");
+    if (bw_changed) {
+        esp_wifi_set_bandwidth(WIFI_IF_STA, orig_bw);
+        ESP_LOGI(TAG, "WiFi bandwidth restored to %d", (int)orig_bw);
+    }
+    if (ps_changed) {
+        esp_wifi_set_ps(orig_ps);
+        ESP_LOGI(TAG, "WiFi power-save restored to %d", (int)orig_ps);
+    }
     if (s_ota_lock) {
         xSemaphoreTake(s_ota_lock, portMAX_DELAY);
         s_ota_snap.state = VOICE_NET_OTA_FAILED;

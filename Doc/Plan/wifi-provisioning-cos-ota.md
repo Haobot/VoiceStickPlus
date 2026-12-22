@@ -140,40 +140,61 @@ voice_ble/control_cmd.c  ──(纯解析)──▶ main.c execute_control_cmd
 | 字节数 / SHA-256 / 镜像校验失败 | `ota_size_mismatch` / `ota_sha256_mismatch` / `ota_validate_failed`；abort，不切换 | 重发 `wifi_ota` |
 | 新固件启动后崩溃 | 原 bootloader `PENDING_VERIFY`；15s 未签到回滚上一槽；`wifi_status.pending` 可见 | 回滚后 BLE/USB 仍可用 |
 
-### 4.4 内部 RAM 预算（2026-12-22 真机实测，必须保留）
+### 4.4 内部 RAM 预算（2026-12-22 最终）
 
-这台 Stick S3 在全部功能就绪后内部堆余量很小（原固件约 20KB）；`esp_wifi_init` 本身要
-占用几十 KB，且必须等 UI/LVGL draw buffer 先分配完，否则 `ui_status_init()` 会因为
-`ESP_ERR_NO_MEM` 走 `ESP_ERROR_CHECK` abort，形成重启循环（本轮实测过）。按真机串口日志
-`heap after ui_status_init` → `heap after voice_net_init` → `Voice Stick booted` 逐项调过：
+初版在内存紧时靠收紧 WiFi 缓冲 / TCP 窗口 / 关闭 WPA3 换得启动；当时 boot 内部堆只有
+`voice_net_init` 后 71KB、boot 后 46.6KB（约值）。**本轮把 NimBLE host 堆搬到 PSRAM**
+（`CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y`，含 200×256B msys 池）后，内部堆
+`after ui_status_init free=175779 → after voice_net_init free=118779 → booted free=94547`
+（full WiFi buffers + WPA3 已重开）。因此恢复了 IDF 默认 WiFi buffer/TCP window，并重新打开
+WPA3。现在仍需保留的约束：
 
-| 配置 | 原值 | 最终值 | 原因 |
-| --- | --- | --- | --- |
-| LVGL malloc | builtin（`LV_MEM_SIZE_KILOBYTES=64` 静态 BSS） | `CONFIG_LV_USE_CLIB_MALLOC=y`（CLIB） | 64KB 静态堆太贵；内置 16KB 时实测 `lv_mem_monitor` used≈7964，改 CLIB 把它放堆上。16KB builtin 也能 boot，但 CLIB 多点弹性 |
-| `ESP_WIFI_STATIC_RX_BUFFER_NUM` | 10 | 4 | 省约 9.6KB |
-| `ESP_WIFI_DYNAMIC_RX_BUFFER_NUM` / `DYNAMIC_TX_BUFFER_NUM` | 32 / 32 | 8 / 8 | 只用配网 + 单条 HTTPS OTA 流，够用 |
-| `ESP_WIFI_RX_MGMT_BUF_NUM_DEF` / `MGMT_SBUF_NUM` | 5 / 32 | 2 / 8 | 管理帧缓冲 |
-| `ESP_WIFI_TX_BA_WIN` / `RX_BA_WIN` | 16 / 16 | 4 / 4 | 与 4 个 static RX buffer 匹配 |
-| `ESP_WIFI_ENTERPRISE_SUPPORT` | y | n | 仅个人/开放网络 |
-| `ESP_WIFI_SOFTAP_SUPPORT` | y | n | 仅 STA |
-| `ESP_WIFI_ENABLE_WPA3_SAE` / SAE_PK / SAE_H2E / WPA3_OWE | y | n | 现场 AP 是 WPA2-PSK；省 SAE 表。**代价：WPA3 未再验证** |
-| `LWIP_TCP_WND_DEFAULT` / `TCP_SND_BUF_DEFAULT` | 65535 / 65535 | 16384 / 16384 | 单个 OTA 连接的 lwIP 接收/发送缓冲 |
-| `MBEDTLS_EXTERNAL_MEM_ALLOC` | n | y | mbedTLS 动态内存优先 PSRAM |
-| `MBEDTLS_SSL_IN_CONTENT_LEN` | 16384 | **16384** | 曾试 8192：第二次 TLS 握手报 `-0x7200 MBEDTLS_ERR_SSL_INVALID_RECORD`，恢复 16384 后成功，**不能再降** |
+| 项 | 最终值 | 说明 |
+| --- | --- | --- |
+| LVGL malloc | `CONFIG_LV_USE_CLIB_MALLOC=y` | 不用 64KB builtin 静态 BSS（内置 16KB 时实测 used≈7964，CLIB 也 OK） |
+| `BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL` | y | NimBLE host（含 msys 池）放 PSRAM；本轮省约 48KB 内部堆，WPA3 也重新有空间 |
+| `ESP_WIFI_STATIC_RX_BUFFER_NUM` / `DYNAMIC_RX` / `DYNAMIC_TX` | 10 / 32 / 32（恢复 IDF 默认） | 上一轮曾收紧到 4/8/8；搬 NimBLE 后安全恢复 |
+| `RX_MGMT_BUF_NUM_DEF` / `MGMT_SBUF_NUM` / `TX_BA_WIN` / `RX_BA_WIN` | 5 / 32 / 16 / 16（恢复默认） | 同上 |
+| `ESP_WIFI_ENTERPRISE_SUPPORT` / `SOFTAP_SUPPORT` | 仍 n / n | 只用 STA + 个人/开放网络 |
+| `ESP_WIFI_ENABLE_WPA3_SAE` / SAE_PK / SAE_H2E / WPA3_OWE | **y（重新开启）** | 上一轮为省 RAM 关了；现在搬 NimBLE 后有空间。**实际 SAE 握手未验，见 §5** |
+| `LWIP_TCP_WND_DEFAULT` / `TCP_SND_BUF_DEFAULT` | 65535 / 65535（恢复默认） | 上一轮曾 16384/16384、甚至 SND 4096；恢复默认后 OTA 可成功（吞吐见 §5） |
+| `MBEDTLS_EXTERNAL_MEM_ALLOC` | y | mbedTLS 动态内存优先 PSRAM |
+| `MBEDTLS_SSL_IN_CONTENT_LEN` | **16384** | 曾试 8192：第二次 TLS 握手报 `-0x7200 MBEDTLS_ERR_SSL_INVALID_RECORD`；不要再降 |
 
-最终 boot 实测（约值，随 UI 动态分配小幅波动）：`heap after ui_status_init: free=113107/largest=40960`
-→ `heap after voice_net_init: free=71007/largest=31744` → `Voice Stick booted: free≈46.6KB`。
-`voice_net_init` 的调用点固定在 `ui_status_init` 之后。另试过 `SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y`：
-它强制把 TX 改成 16 个 static + 32 个 cache buffer，占用反而更大、在 ui 之后仍失败，已回退不用。
+内存紧张阶段的 OTA 第二 TLS 连接经验（仍保留代码）：解析完 manifest 立刻 `free(manifest_buf)`
+再打开镜像 HTTPS 连接；4KB OTA 写缓冲挪到 `fetch_headers` 之后才分配（当时读头峰值会因
+它只有 10~15KB 内部堆而 mbedTLS read error）。现在 boot 有 94.5KB，OTA start 84899 →
+after manifest 83783 → fetch_headers 59255，余量充足。曾试 `SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y`：
+强制把 TX 改成 static/cache buffer，占用更大且失败，已回退不用。`voice_net_init` 仍固定在
+`ui_status_init` 之后（已验证顺序）。
 
-**OTA 的第二个 TLS 连接是内存最紧的点**。原实现把 8KB 的 manifest 文本缓冲保留到 task 结束；
-解析完 manifest 立刻 `free(manifest_buf)` 后再打开镜像 HTTPS 连接（成功那次：after manifest
-`int=35531 largest=11776` → fetch_headers 后 25KB）。不释放时观察过 mbedTLS read error。
-最终成功的 COS 2.6.0（1,304,016B，约 65s）与 jsDelivr 2.6.1（1,870,976B，约 288s）实测通过。
+### 4.5 2026-12-22 续调：吞吐与 WPA3 实测
+
+- **吞吐**：上一轮最终为 COS 1.3MB 约 65s / 20kB/s。本轮加了 OTA 期间 `WIFI_PS_NONE`
+  （旧版 Wi-Fi OTA f4fb07e1 的经验）、HT40 尝试、延迟缓冲分配和 `ota download done:
+  bytes/time/throughput` 统计日志。同 AP（RSSI -52…-58）先后跑出 48.4s/26、42.2s/30、
+  65s/19、63s/20、60.6s/20、55.8s/22（时间 / kB/s，实测仍 **19–30 kB/s、42–66s 波动**）；
+  其中多轮在内存边缘出现过 mbedTLS read error。**不能把某次 42s 归因于配置**；可能主要是
+  AP/环境波动。结论：未得到可复现的显著提速。
+- **试过并回退**：把 BLE 连接间隔在整个 OTA 期间压到慢档（`voice_ble_request_slow_interval`）
+  实测反而 63–65s（比 fast 的 42–48s 慢），所有 slow-interval 改动已撤回；
+  把 OTA 读缓冲降到 2KB / HTTP buffer 1KB 后虽能过但常 60s；恢复 4KB/2KB 后仍在内存紧时
+  偶发 TLS read error。
+- **有效改进**：NimBLE host 堆搬 PSRAM 把 boot 内部堆 46.6→94.5KB；恢复 WiFi 默认 buffer +
+  64KB TCP 窗口，且 WPA3 可重开。保留的吞吐代码只有 PS_NONE/HT40 尝试、延迟分配和统计日志。
+- **WPA3 兼容性**：CoreWLAN 扫描称 `newhome_iot` 为 WPA2/WPA3 transition。重开 WPA3-SAE 后
+  用原 threshold=`WIFI_AUTH_OPEN` 配网仍协商为 **WPA2-PSK**（连接成功）；为强制 SAE 把
+  threshold 设为 `WIFI_AUTH_WPA3_PSK` 或 `WIFI_AUTH_WPA2_WPA3_PSK` 后，ESP 断开原因均为
+  **211 NO_AP_FOUND_IN_AUTHMODE_THRESHOLD**（另见 201），没有完成 SAE 握手。现场无 WPA3-only AP
+  及其凭据，**WPA3 实际连接尚未验证**（只能确认配置已开、普通 WPA2 路径仍通过；threshold 已
+  恢复 `WIFI_AUTH_OPEN`）。
+- 仍有一个小 race：在设备正在 connecting 时收到 `wifi_provision` 会 `esp_wifi_set_config`
+  返回 `ESP_ERR_WIFI_STATE/wifi_config_failed`（WPA3 强制阈值测试时暴露）。正常已连接/disabled
+  状态预配网通过；本轮未改主状态机，留给后续修。
 
 ## 5. 验证（2026-12-22，真机 VS-53A8 + 宿主机）
 
-- `idf.py build`（ESP-IDF 5.5.1）：通过，`voice_stick.bin` 0x1c8bd0 / 3MB 槽（41% 空闲）。
+- `idf.py build`（ESP-IDF 5.5.1）：通过，`voice_stick.bin` 0x1cf4b0 / 3MB 槽（40% 空闲）。
 - `python3 firmware/components/gateway/test/run_tests.py`：8 个 host 目标全过（`voice_net_ota_policy`
   含真实 COS manifest 字段、URL/长度/SHA/JSON 转义正反用例；contract 54 样本 / 22 control）。
 - `swift build` + `swift run VoiceStickTests`：`PASSED 2628/2628`，contract 54 样本；
@@ -181,26 +202,26 @@ voice_ble/control_cmd.c  ──(纯解析)──▶ main.c execute_control_cmd
 - `python3 scripts/release_guard.py`：13 项全过；`wifi_provision_ota.py --self-test`：ALL PASS。
 - 宿主 live COS：取到 manifest 2.6.0、ota bin 1,304,016B，size/SHA-256 与清单一致。
 - **真机配网成功**：BLE `wifi_provision` (2.4GHz SSID `newhome_iot`) → `wifi_status.state="connected"`，
-  IP 192.168.3.199，RSSI -53…-64；脚本退出码 0。把 SSID 误写为带连字符的 `newhome-iot` 时
+  IP 192.168.3.199，RSSI -52…-64；脚本退出码 0。把 SSID 误写为带连字符的 `newhome-iot` 时
   正确收到 `error/no_ssid`（配网失败路径）。
-- **真机 COS OTA（默认清单，2.6.0 同版本重装）**：默认 manifest → HTTPS 证书校验证书
-  → ota_url 1,304,016B 进度 5%…100% → SHA-256 校验通过 → 写 ota_1 → `ota_state=success`
-  → 重启加载 `partition offset 0x310000`、`App version: 2.6.0`。确认默认 COS 成功路径。
-  （首次脚本返回 4：macOS 复用完重启前缓存的 CBPeripheral 导致重连失败；已修脚本的
-  connected-peripheral 重置与重试，随后 2.6.1 路径脚本完整通过。）
+- **真机 COS OTA（默认清单，2.6.0 同版本重装）**：默认 manifest → HTTPS 证书校验 → ota_url
+  1,304,016B 进度 5%…100% → SHA-256 校验通过 → 写 ota_1 → `ota_state=success` → 重启加载
+  `partition offset 0x310000`、`App version: 2.6.0`。本轮在 NimBLE PSRAM + 默认 WiFi buffer +
+  WPA3 开启配置下再次通过：`ota download done: bytes=1304016 time=55791 ms throughput=22 kB/s`。
 - **真机新版本 OTA（2.6.1）**：COS latest 仍是 2.6.0 且本机无 COS 写凭据，故临时把
   `VERSION`/`firmware/version.txt` 改 2.6.1 构建，将 bin+manifest 放到临时 GitHub 分支
   用 jsDelivr HTTPS 托管，再用 `wifi_ota.manifest_url` 指定：下载 1,870,976B → 进度 5%…100%
   → `success` → 重启 App version 2.6.1 → 脚本重连读 `device_info.firmware_version="2.6.1"`，
   输出 `ACCEPTED ... new version (2.6.1)`，退出码 0。**“新版本”这轮是通过 manifest_url
-  指定的替代 HTTPS 源；COS 路径由上一项默认清单同版本 OTA 单独验证**。临时分支已删除。
+  指定的替代 HTTPS 源；COS 路径由上一项默认清单同版本 OTA 单独验证**。临时分支已删；
+  续调用的临时测试 GitHub 仓库因 gh token 无 delete_repo scope 未能删除，已 **转为 private**。
 - **真机失败保持**：用 `ota_size=12345`（实际 1,870,976）的 manifest 触发：进度到 99% 后
   `wifi_ota_status.failed/ota_size_mismatch`，`esp_ota_abort`，不 `set_boot_partition`；
   重新 BLE 连接读 `device_info=2.6.1`，设备仍可操作。另验证过 `no_ssid` → `wifi_clear` →
   `disabled`、无凭据 `wifi_ota` → `wifi_not_provisioned`、非 HTTPS URL →
   `invalid_manifest_url`；开发过程中多次失败后重发成功。
-- 吞吐：本轮收紧缓冲后 COS 1.3MB 约 65s、jsDelivr 1.87MB 约 288s。能通过验收但明显偏慢，
-  后续可在内存允许时调大 RX buffer / BA / TCP window 或用更多 PSRAM 缓冲。
+- 吞吐：见 §4.5；同 AP 19–30kB/s、42–66s 波动，无可复现显著提速。最终配置 boot 内部堆
+  94.5KB，OTA start 84.9KB。
 - 测试结束后已 USB 烧回最终 2.6.0 固件；测试用的 WiFi 凭据已 `wifi_clear` 清除。
 
 ## 6. 验收操作（真机）
@@ -227,10 +248,12 @@ voice_ble/control_cmd.c  ──(纯解析)──▶ main.c execute_control_cmd
 - `wifi_status` 不包含目标分区 label（为守 240B 预算省略）；`wifi_ota_status` 不带 URL。
 - Windows 端目前只有既有 `--control <json>` 透传入口与 `BleProtocol` 构建器/解析器，尚未
   加托盘 UI（macOS 已加设备子菜单入口）；两端的状态日志都来自 coordinator 的统一日志。
-- 本轮现场 AP 是 WPA2-PSK；为省内部 RAM 关闭了 WPA3-SAE，故 WPA3 AP 未验证。企业级
-  (WPA-Enterprise)、SoftAP 也已关闭（本功能只用 STA）。
-- 小缓冲/小 TCP 窗口换来了 RAM，代价是 OTA 吞吐偏低（见 §5）；后续可在确认内存余量后调大。
-- 未做 `ota_sha256_mismatch` 真机（同版本完整下载 1.3MB 耗时 65s）；已真机验 `ota_size_mismatch`
-  与 SHA 校验逻辑的 host 用例 / 真实下载后 SHA 一致。`wifi_ota` 对 GitHub fallback 的 302
+- WPA3-SAE 已重新开启，但现场只有 transition AP 且 forcing threshold 碰到 211，实际 SAE
+  握手未验；WPA2-PSK 路径已验证。企业级(WPA-Enterprise)、SoftAP 关闭（本功能只用 STA）。
+- 吞吐同链路 19–30kB/s 波动；NimBLE 放 PSRAM 后内存不再紧，但未找到可复现的提速配置。
+- 未做 `ota_sha256_mismatch` 真机（完整下载 1.3MB 约 56s）；已真机验 `ota_size_mismatch`
+  与 SHA 校验 host 用例 / 真实下载后 SHA 一致。`wifi_ota` 对 GitHub fallback 的 302
   没跟随（主 COS 正常）；`ota_url_fallback` 仅宜填最终 HTTPS 直链。
 - 真机下载完成后未做长时间多屏切换/多 AP 兼容性/弱信号压力测试。
+- 已知 race：connecting 状态下收到 wifi_provision 会报 wifi_config_failed（本轮 WPA3
+  强制测试暴露，未改主状态机；正常 connected/disabled 状态通过）。

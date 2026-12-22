@@ -15,6 +15,10 @@ CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3
 # bond 覆盖双端：网关模式下设备可能同时保留 OS-HID 与桌面 app 两条 bond。
 CONFIG_BT_NIMBLE_MAX_BONDS=6
 CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=247
+# NimBLE host msys pool is 200x256B; moving host allocations to PSRAM frees ~50KB internal
+# heap for the Wi-Fi/TLS OTA path (override after testing; 2026-12-22).
+# CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL is not set
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=200
 CONFIG_BT_NIMBLE_MSYS_1_BLOCK_SIZE=256
 CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT=0
@@ -39,26 +43,26 @@ CONFIG_LV_FONT_DEFAULT_MONTSERRAT_14=y
 # CONFIG_LV_USE_BUILTIN_MALLOC is not set
 CONFIG_LV_USE_CLIB_MALLOC=y
 
-# Wi-Fi STA only needs a modest buffer set for provisioning + HTTPS OTA. The IDF defaults
-# (10 static RX + 32 dynamic RX/TX + 32 mgmt short buffers + WPA-Enterprise) cost more
-# than the 21KB internal heap left after BLE/LVGL/audio; the static part alone is ~10KB.
-CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
-CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
-CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=8
-CONFIG_ESP_WIFI_RX_MGMT_BUF_NUM_DEF=2
-CONFIG_ESP_WIFI_TX_BA_WIN=4
-CONFIG_ESP_WIFI_RX_BA_WIN=4
-CONFIG_ESP_WIFI_MGMT_SBUF_NUM=8
+# NimBLE host allocations are moved to PSRAM (see below) so internal heap has ~100KB
+# headroom after boot. Restore the fuller IDF Wi-Fi buffer set + 64KB TCP windows for
+# OTA throughput; the earlier minimal set (4/8/8, BA 4) was only needed before that
+# move and measured ~20-30KB/s on-device (2026-12-22).
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=32
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=32
+CONFIG_ESP_WIFI_RX_MGMT_BUF_NUM_DEF=5
+CONFIG_ESP_WIFI_TX_BA_WIN=16
+CONFIG_ESP_WIFI_RX_BA_WIN=16
+CONFIG_ESP_WIFI_MGMT_SBUF_NUM=32
 # CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT is not set
-# WPA3-SAE is not needed for the WPA2-PSK target here; disabling its SAE tables frees internal RAM.
-# CONFIG_ESP_WIFI_ENABLE_WPA3_SAE is not set
-# CONFIG_ESP_WIFI_ENABLE_SAE_PK is not set
-# CONFIG_ESP_WIFI_ENABLE_SAE_H2E is not set
-# CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA is not set
-# Smaller TCP windows (16KB each) for the single HTTPS OTA stream; LWIP uses these for its
-# per-connection receive/send buffering and 64KB was costing scarce internal RAM.
-CONFIG_LWIP_TCP_WND_DEFAULT=16384
-CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
+# WPA3-Personal: after NimBLE host allocations moved to PSRAM the internal heap has ~100KB
+# headroom, so SAE is enabled again (newhome_iot advertises WPA3 transition).
+CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y
+CONFIG_ESP_WIFI_ENABLE_SAE_PK=y
+CONFIG_ESP_WIFI_ENABLE_SAE_H2E=y
+CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=y
+CONFIG_LWIP_TCP_WND_DEFAULT=65535
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=65535
 # STA-only provisioning/OTA: no soft-AP code, mbedTLS buffers in PSRAM.
 # Frees internal heap for the WPA2 handshake / HTTPS manifest + OTA at runtime.
 # CONFIG_ESP_WIFI_SOFTAP_SUPPORT is not set
