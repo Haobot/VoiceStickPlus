@@ -21,6 +21,20 @@
 | used_diram | 177,455 B（51.92%） | 同上 |
 | host 单测 | 9 个目标全过，`app_logic` 为 2026-12-23 新增 | `firmware/components/gateway/test/run_tests.py` |
 
+**N=10 复测（2026-12-23 app_ota 构建，-O2；`scripts/e2e_test/firmware_latency_bench.py --boot-samples 10 --sessions 10`）**
+
+| 指标 | mean | p50 | p95 | min–max |
+|---|---:|---:|---:|---:|
+| boot→广播 (ms) | 998 | 998 | 1006 | 992–1006 |
+| init_i2s (µs) | 1134.2 | 1132 | 1153 | 1131–1153 |
+| init_codec (µs) | 29106.9 | 28908 | 29702 | 28797–29702 |
+| init_opus (µs) | 926.3 | 843 | 1760 | 755–1760 |
+| first frame enqueued (µs) | 67438 | 68447 | 69265 | 63038–69265 |
+
+采集方法：脚本通过 pyserial 开串口复位读设备 `advertising as VS-…` 毫秒戳 10 次；再用 bleak 订阅 state_tx/audio_tx，
+做 10 次 `remote_button_down` 1s→up 的 remote 录音，从串口解析 `latency:` 行（脚本 `--self-test` 覆盖解析/百分位）。
+N=10 只够初版 P50/P95，仍不是长期分布；采集前需退出 VoiceStick.app（避免它占用 state_tx 订阅）。
+
 ## 2. 可重复采集的设备端/主机端日志点
 
 | 指标 | 日志特征（举例） | 代码 |
@@ -46,6 +60,6 @@
 
 ## 4. 待补（尚无数据，不可写成已验证）
 
-- 上述延迟的 **P50/P95 大样本**（本轮只补 boot/音频 init N=5 初步；无 P95）；
+- 上述延迟的 **P50/P95 大样本**（已补 boot/音频 init 的 N=5 A/B 与 N=10 初版，仍非长期分布）；
 - **CPU 占用**（`vTaskGetRunTimeStats` 等）；
 - **-O2 vs -Og** 的 CPU/功耗对比（已补 boot/init 的 N=5 初测，§2.9）。

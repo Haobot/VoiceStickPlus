@@ -120,6 +120,9 @@
 - 结论：-O2 的 boot/初始化方向一致地更快，但 N=5 的差异只能算**初测方向证据**，不是
   「显著提速」或 P95 结论；首帧 enqueued 差异很小且波动大。A/B 后已还原 -O2 配置并回刷设备。
 - 仍未测：CPU 占用、功耗、P50/P95 大样本；「松键→浮窗/粘贴」端到端延迟。
+- 已加可重复采集工具 `scripts/e2e_test/firmware_latency_bench.py`（`--self-test` 过）；用它复测 app_ota 构建
+  N=10：boot→广播 p50 998 / p95 1006 ms，init_codec p50 28908 / p95 29702 µs，
+  first_frame p50 68447 / p95 69265 µs。结果与采集方法见 latency-baseline 文档。
 
 
 ### 2.10 第五批：OTA 回调域 → `app_ota` 组件

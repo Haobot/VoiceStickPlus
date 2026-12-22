@@ -28,6 +28,8 @@
   - L4 微信输入法复跑：`run_l4_wechat.py` 输入源无关（由桌面端 config 决定输入设备），待真机到位后执行。
   - fixtures 入库策略：`fixtures/xiaomi/demo_synthetic/`（约 78KB 冒烟资产，含 refs.json）入库 git 跟踪，供 golden 对拍/集成测试冒烟开箱即用；真机采集目录 `fixtures/xiaomi/<ts>/` 与评测产物 `bench_results/` 由 .gitignore 忽略，不入库。
 
+- **固件启动/音频初始化延迟基准**：`firmware_latency_bench.py --port <串口> --device-id <4位> --boot-samples 5 --sessions 5 [--out report.json]`。用 pyserial 开串口复位读 `voice_ble: advertising` 毫秒戳（boot→广播），再 BLE 订阅 state_tx/audio_tx 做 `remote_button_down` 1s→up 的 remote 录音，解析串口 `audio_pipeline: latency: init_i2s/init_codec/init_opus/first frame enqueued`，输出 mean/p50/p95/min/max。`--self-test` 离线验证解析与百分位。**采前先退出 VoiceStick.app**，否则 app 占 state 订阅会让 BLE 读不到 device_info。
+
 ## 依赖与设计文档
 
 - 依赖 `bleak` / `numpy` / `sounddevice`（另 `battery_voltage_monitor.py` 需 `matplotlib`；`gen_corpus.py` / `run_hotword_acceptance.py` / `run_audio_regression.py` 的合成路径需 `edge-tts` 与 ffmpeg），**未列入根目录 `requirements.txt`**（该文件只含 `pyyaml` / `pyserial` / `Pillow`），运行前需另行 `pip install`。
