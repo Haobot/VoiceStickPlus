@@ -132,3 +132,5 @@ void sensor_poll_tap(void);
 void sensor_poll_encoder(void);
 void sensor_poll_air_mouse(void);
 void sensor_poll_imu(void);
+
+extern uint32_t s_session_id;

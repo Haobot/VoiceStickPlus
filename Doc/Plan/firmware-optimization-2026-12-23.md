@@ -235,6 +235,10 @@
   timer callbacks + init/set 入口）移入 app_control；外露 5 个状态与 sensor 周期/bit 宏。
   **main.c 1,159 → 855 行（−304；累计 4,204 → 855，−79.7%）**，bin 0x1cd4c0。
   build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第十批：`start_recording` / `stop_recording` / `handle_primary_down` / `handle_primary_up` /
+  `finish_primary_release` / `sensor_poll_power_log` 再移入 app_control；`s_session_id` 改 extern，
+  补 gesture timing 宏。**main.c 855 → 380 行（−475；累计 4,204 → 380，−91.0%）**，
+  bin 0x1cd4b0。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证
