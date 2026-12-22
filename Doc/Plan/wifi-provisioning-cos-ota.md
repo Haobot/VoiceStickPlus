@@ -188,13 +188,15 @@ after manifest 83783 → fetch_headers 59255，余量充足。曾试 `SPIRAM_TRY
   **211 NO_AP_FOUND_IN_AUTHMODE_THRESHOLD**（另见 201），没有完成 SAE 握手。现场无 WPA3-only AP
   及其凭据，**WPA3 实际连接尚未验证**（只能确认配置已开、普通 WPA2 路径仍通过；threshold 已
   恢复 `WIFI_AUTH_OPEN`）。
-- 仍有一个小 race：在设备正在 connecting 时收到 `wifi_provision` 会 `esp_wifi_set_config`
-  返回 `ESP_ERR_WIFI_STATE/wifi_config_failed`（WPA3 强制阈值测试时暴露）。正常已连接/disabled
-  状态预配网通过；本轮未改主状态机，留给后续修。
+- **connecting 时再次 `wifi_provision` 的 race（本轮已修）**：旧路径直接 `esp_wifi_set_config`
+  会返回 `ESP_ERR_WIFI_STATE/wifi_config_failed`。现在 worker 在
+  `state==CONNECTING && s_radio_on` 时先 `stop_radio(true)` 再 `begin_connect(true)`，用新凭据
+  重启连接。真机实测：disabled→第一次 provision→connecting→立刻第二次 provision→
+  radio stopped/started→`connected/192.168.3.199` 成功，随后 `wifi_clear` 回 disabled。
 
 ## 5. 验证（2026-12-22，真机 VS-53A8 + 宿主机）
 
-- `idf.py build`（ESP-IDF 5.5.1）：通过，`voice_stick.bin` 0x1cf4b0 / 3MB 槽（40% 空闲）。
+- `idf.py build`（ESP-IDF 5.5.1）：通过，`voice_stick.bin` 0x1cf670 / 3MB 槽（40% 空闲）。
 - `python3 firmware/components/gateway/test/run_tests.py`：8 个 host 目标全过（`voice_net_ota_policy`
   含真实 COS manifest 字段、URL/长度/SHA/JSON 转义正反用例；contract 54 样本 / 22 control）。
 - `swift build` + `swift run VoiceStickTests`：`PASSED 2628/2628`，contract 54 样本；
@@ -215,6 +217,12 @@ after manifest 83783 → fetch_headers 59255，余量充足。曾试 `SPIRAM_TRY
   输出 `ACCEPTED ... new version (2.6.1)`，退出码 0。**“新版本”这轮是通过 manifest_url
   指定的替代 HTTPS 源；COS 路径由上一项默认清单同版本 OTA 单独验证**。临时分支已删；
   续调用的临时测试 GitHub 仓库因 gh token 无 delete_repo scope 未能删除，已 **转为 private**。
+- **BLE 回归（NimBLE host 搬 PSRAM 后）**：`remote_button_down` 3s → 收到 75 个 audio_tx Opus
+  帧（seq 0–74，payload 11,840B，end 帧 1，session=1；`sent=74 dropped=0`、`overflow_drops=0`）。
+  用 bleak 直接走 `ota_rx`：1,898,032B、chunk 232，并用 CoreBluetooth
+  `canSendWriteWithoutResponse()` 做流控 → ready/progress/done → 重启
+  `Loaded app from partition at offset 0x310000` → 重新读 `device_info.firmware_version="2.6.0"`。
+  耗时约 181s（~10.4kB/s）。
 - **真机失败保持**：用 `ota_size=12345`（实际 1,870,976）的 manifest 触发：进度到 99% 后
   `wifi_ota_status.failed/ota_size_mismatch`，`esp_ota_abort`，不 `set_boot_partition`；
   重新 BLE 连接读 `device_info=2.6.1`，设备仍可操作。另验证过 `no_ssid` → `wifi_clear` →
@@ -255,5 +263,3 @@ after manifest 83783 → fetch_headers 59255，余量充足。曾试 `SPIRAM_TRY
   与 SHA 校验 host 用例 / 真实下载后 SHA 一致。`wifi_ota` 对 GitHub fallback 的 302
   没跟随（主 COS 正常）；`ota_url_fallback` 仅宜填最终 HTTPS 直链。
 - 真机下载完成后未做长时间多屏切换/多 AP 兼容性/弱信号压力测试。
-- 已知 race：connecting 状态下收到 wifi_provision 会报 wifi_config_failed（本轮 WPA3
-  强制测试暴露，未改主状态机；正常 connected/disabled 状态通过）。

@@ -268,6 +268,9 @@ static esp_err_t ota_send_state_json(const char *json)
 {
     if (!s_connected || s_conn_handle == BLE_HS_CONN_HANDLE_NONE ||
         s_ota_state_attr_handle == 0) {
+        ESP_LOGW(TAG, "ota state notification gated: connected=%d conn=%u attr=%u",
+                 (int)s_connected, (unsigned)s_conn_handle,
+                 (unsigned)s_ota_state_attr_handle);
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -291,7 +294,13 @@ static esp_err_t ota_send_state_json(const char *json)
     }
 
     rc = ble_gatts_notify_custom(s_conn_handle, s_ota_state_attr_handle, om);
-    return rc == 0 ? ESP_OK : ESP_FAIL;
+    if (rc != 0) {
+        ESP_LOGW(TAG, "ota state notification failed rc=%d attr=%u json=%s", rc,
+                 (unsigned)s_ota_state_attr_handle, json);
+        return ESP_FAIL;
+    }
+    ESP_LOGD(TAG, "ota state notification sent: %s", json);
+    return ESP_OK;
 }
 
 static void ota_send_error(const char *code, esp_err_t err)

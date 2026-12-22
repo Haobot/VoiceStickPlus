@@ -627,6 +627,13 @@ static void voice_net_task(void *arg)
         switch ((vn_cmd_type_t)cmd.type) {
         case VN_CMD_APPLY_CREDENTIALS:
             if (s_ota_waiting) ota_fail_waiting("wifi_reconfigured");
+            if (status_get_state() == NET_STATE_CONNECTING && s_radio_on) {
+                // esp_wifi_set_config returns ESP_ERR_WIFI_STATE ("sta is connecting")
+                // if another wifi_provision arrives mid-connection attempt. Tear the
+                // radio down synchronously, then reconnect with the new credentials.
+                ESP_LOGI(TAG, "wifi_provision while connecting: restart radio with new credentials");
+                stop_radio(true);
+            }
             begin_connect(true);
             break;
         case VN_CMD_RESUME:
