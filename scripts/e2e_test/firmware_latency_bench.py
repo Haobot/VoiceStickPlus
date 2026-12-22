@@ -57,6 +57,7 @@ def summary(values):
         'mean': round(statistics.mean(values), 1),
         'p50': percentile(values, 50),
         'p95': percentile(values, 95),
+        'p99': percentile(values, 99),
         'min': min(values),
         'max': max(values),
     }

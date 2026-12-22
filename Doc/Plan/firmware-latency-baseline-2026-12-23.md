@@ -62,6 +62,8 @@ N=20 的 host 分布较 N=10 更稳（首条 115.1ms，无 309ms 冷尖峰）；
 | host remote_down→first audio_tx (ms) | 107.1 | 90.4 | 113.6 | 81.7–656.8 |
 
 N=50 的 p50/p95 更可信；host 仍有 2 个长尾（311.0、656.8ms），p95 规则未覆盖它们。boot 本轮未采。
+同批样本补算 p99：init_i2s 1887µs、init_codec 29967µs、init_opus 1739µs、first_frame 69867µs、host 656.8ms
+（n=50 时 p99 取到最大值，只能提示突发长尾，不能估计长期发生率）。`firmware_latency_bench.py` 的 summary 已加 p99 字段。
 
 ## 2. 可重复采集的设备端/主机端日志点
 
