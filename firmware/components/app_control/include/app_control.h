@@ -3,6 +3,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include "esp_err.h"
 #include <stdint.h>
 
 #include "app_logic.h"
@@ -26,3 +27,6 @@ void set_tap_polling_enabled(bool enabled);
 // control_rx JSON → 执行（原 main.c execute_control_cmd）与 BLE 回调入口。
 void execute_control_cmd(const control_cmd_t *cmd);
 void ble_control_cb(const char *json);
+
+esp_err_t home_icon_apply_cb(const uint8_t *data, uint32_t size);
+esp_err_t home_icon_reset_cb(void);

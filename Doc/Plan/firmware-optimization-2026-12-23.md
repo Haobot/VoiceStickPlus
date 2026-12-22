@@ -201,6 +201,9 @@
 - 第六批再补 10：`elapsed_button_ms` / `primary_button_source_tag` 移入 app_power；
   `s_primary_press_source` 改 extern。**main.c 1,982 → 1,961 行（−21；累计 4,204 → 1,961，−53.4%）**，
   bin 0x1cd410。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第六批再补 11：主页图标回调包装 `home_icon_apply_cb` / `home_icon_reset_cb` 移入 app_control，
+  app_control 补 esp_err.h / ui_status.h include 与声明。**main.c 1,961 → 1,951 行（−10；累计
+  4,204 → 1,951，−53.6%）**，bin 0x1cd420。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证

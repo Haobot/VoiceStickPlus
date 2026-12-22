@@ -558,16 +558,6 @@ static void ble_connection_cb(bool connected)
 // ---- 运行时主页图标（Windows 托盘「更换设备图标」）----
 // voice_ble 校验 CRC 后在 app 任务内回调（APP_EVENT_HOME_ICON_APPLY 路径），
 // SPIFFS 写 + LVGL 换图/恢复都封装在 ui_status（组件内聚，main 只接线）。
-static esp_err_t home_icon_apply_cb(const uint8_t *data, uint32_t size)
-{
-    return ui_status_home_icon_apply(data, size);
-}
-
-static esp_err_t home_icon_reset_cb(void)
-{
-    return ui_status_home_icon_reset();
-}
-
 static void side_double_click_timer_cb(void *arg)
 {
     (void)arg;

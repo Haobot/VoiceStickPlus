@@ -17,6 +17,7 @@
 #include "nvs.h"
 #include "voice_ble.h"
 #include "voice_net.h"
+#include "ui_status.h"
 
 static const char *TAG = "voice_stick";
 
@@ -352,3 +353,12 @@ void ble_control_cb(const char *json)
     execute_control_cmd(&cmd);
 }
 
+esp_err_t home_icon_apply_cb(const uint8_t *data, uint32_t size)
+{
+    return ui_status_home_icon_apply(data, size);
+}
+
+esp_err_t home_icon_reset_cb(void)
+{
+    return ui_status_home_icon_reset();
+}
