@@ -88,3 +88,19 @@ extern portMUX_TYPE s_crit_retry_mux;
 extern volatile uint32_t s_app_event_dropped_total;
 extern volatile uint32_t s_app_event_critical_dropped;
 void queue_encoder_rotate_event(int32_t delta);
+
+void app_event_task(void *arg);
+extern bool s_air_mouse_enabled;
+extern int64_t s_click_to_talk_first_click_us;
+extern bool s_double_click_second_press;
+extern uint32_t s_pending_button_up_duration_ms;
+extern int64_t s_primary_down_us;
+extern primary_owner_t s_primary_owner;
+extern uint32_t s_primary_session_id;
+extern int64_t s_recording_retry_deadline_us;
+
+uint32_t start_recording(void);
+uint32_t stop_recording(void);
+void handle_primary_down(app_input_source_t source, uint32_t request_id);
+void handle_primary_up(app_input_source_t source, uint32_t request_id);
+void finish_primary_release(app_input_source_t source);

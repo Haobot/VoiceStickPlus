@@ -224,6 +224,10 @@
   encoder rotate、ui_state）及 retry state 移入 app_control；s_app_event_queue 改 extern。
   **main.c 1,734 → 1,563 行（−171；累计 4,204 → 1,563，−62.8%）**，bin 0x1cd450。
   build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第八批：`app_event_task`（352 行，全事件 switch）移入 app_control；导出其 15 个状态依赖、
+  start/stop_recording + primary 手势 handlers；补 mini_encoder_c/stick_s3_board include 与重试宏。
+  **main.c 1,563 → 1,211 行（−352；累计 4,204 → 1,211，−71.2%）**，bin 0x1cd400。
+  build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证

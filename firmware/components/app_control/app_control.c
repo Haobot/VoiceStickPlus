@@ -11,6 +11,8 @@
 #include "app_power.h"
 #include "audio_pipeline.h"
 #include "bmi270.h"
+#include "mini_encoder_c.h"
+#include "stick_s3_board.h"
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -24,6 +26,9 @@
 #include "ui_status.h"
 
 static const char *TAG = "voice_stick";
+
+#define RECORDING_RETRY_INTERVAL_MS 100
+#define RECORDING_RETRY_WINDOW_MS 2000
 
 #define DOUBLE_CLICK_WINDOW_MS 500
 
@@ -735,3 +740,355 @@ void queue_ui_state_event(const char *state, const char *text)
 // ---- 运行时主页图标（Windows 托盘「更换设备图标」）----
 // voice_ble 校验 CRC 后在 app 任务内回调（APP_EVENT_HOME_ICON_APPLY 路径），
 // SPIFFS 写 + LVGL 换图/恢复都封装在 ui_status（组件内聚，main 只接线）。
+
+void app_event_task(void *arg)
+{
+    (void)arg;
+    app_event_t event;
+    while (true) {
+        if (xQueueReceive(s_app_event_queue, &event, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+
+        // A7：回灌重试槽——刚取走一件，槽位在手即回灌；临界区内拷+清单一并完成
+        // （防生产者在拷贝与清位之间覆盖）；发送失败（间隙被填满）原样回存。
+        app_event_t retry_event;
+        bool have_retry = false;
+        portENTER_CRITICAL(&s_crit_retry_mux);
+        if (s_critical_retry_valid) {
+            retry_event = s_critical_retry_pending;
+            s_critical_retry_valid = false;
+            have_retry = true;
+        }
+        portEXIT_CRITICAL(&s_crit_retry_mux);
+        if (have_retry && xQueueSend(s_app_event_queue, &retry_event, 0) != pdTRUE) {
+            portENTER_CRITICAL(&s_crit_retry_mux);
+            if (!s_critical_retry_valid) {
+                s_critical_retry_pending = retry_event;
+                s_critical_retry_valid = true;
+            } else {
+                s_app_event_critical_dropped++;
+            }
+            portEXIT_CRITICAL(&s_crit_retry_mux);
+        }
+
+        switch (event.type) {
+        case APP_EVENT_FRONT_DOWN:
+            handle_primary_down(event.source, event.request_id);
+            break;
+        case APP_EVENT_FRONT_UP:
+            handle_primary_up(event.source, event.request_id);
+            break;
+        case APP_EVENT_SIDE_DOWN:
+            ESP_LOGI(TAG, "button side down");
+            note_activity();
+            s_secondary_down_us = esp_timer_get_time();
+            break;
+        case APP_EVENT_SIDE_UP:
+            ESP_LOGI(TAG, "button side up");
+            note_activity();
+            handle_side_up();
+            break;
+        case APP_EVENT_UI_STATE:
+            apply_app_ui_state(event.state, event.text);
+            break;
+        case APP_EVENT_BLE_CONNECTED:
+            s_app_ui_state = APP_UI_STATE_READY;
+            ui_status_set_idle();
+            cancel_disc_poweroff_timer();
+            note_activity();
+            send_current_battery_status();
+            // 连接即上报供电态关机开关状态（与 battery_status 同批，供监测窗口初始化勾选框）。
+            (void)voice_ble_send_power_mgmt_status(g_app_settings.usb_auto_off);
+            // Wi-Fi：有持久化凭据时恢复连接（射频按需启动，空闲自动关）；状态快照在
+            // state_tx 订阅后的 on_ble_state_subscribed 里补推。
+            voice_net_resume_if_configured();
+            break;
+        case APP_EVENT_BLE_DISCONNECTED: {
+            // Wi-Fi OTA 不依赖 BLE 会话：断链时若它正在进行，必须保留 OTA UI/电源锁
+            // （s_ota_updating / OTA PM locks），下载继续，成功或失败由 wifi_ota_cb 收尾。
+            const bool wifi_ota_active = voice_net_ota_is_active();
+            s_recording = false;
+            s_ota_updating = wifi_ota_active;
+            s_app_ui_state = APP_UI_STATE_READY;
+            s_primary_owner = PRIMARY_OWNER_NONE;
+            s_primary_down_us = 0;
+            s_primary_session_id = 0;
+            s_double_click_pending = false;
+            s_double_click_second_press = false;
+            s_hold_threshold_pending = false;
+            s_recording_retry_pending = false;
+            s_click_to_talk_first_click_us = 0;
+            s_click_to_talk_pending_start = false;
+            (void)esp_timer_stop(s_double_click_timer);
+            stop_host_response_timer();
+            audio_pipeline_stop();
+            // 断连直接停 pipeline（不走 stop_recording），同样灭编码器 LED。
+            if (mini_encoder_c_present()) {
+                (void)mini_encoder_c_set_led(0, 0, 0);
+            }
+            release_recording_pm_locks();
+            if (!wifi_ota_active) {
+                release_ota_pm_locks();
+                ui_status_set_pairing(voice_ble_device_name());
+                // 断连后改用 T_disc 倒计时关机（替代连接态 T_pwr）；重连则取消。
+                (void)esp_timer_stop(s_poweroff_timer);
+                restart_display_dim_timer();
+                start_disc_poweroff_timer();
+            }
+            // 断连进入广播态（录音已停；Wi-Fi OTA 进行中时保留 OTA 屏显与计时器）。
+            power_log_refresh_mode();
+            break;
+        }
+        case APP_EVENT_POWER_IRQ:
+            // A19：**先清源再 enable**——原顺序 enable 在前，此时 PMIC 源未清、
+            // 线仍为低电平（GPIO_INTR_LOW_LEVEL），ISR 立即重入（disable→队列→
+            // enable→…），期间任一次队列满即永久失效。
+            update_battery_status();
+            gpio_intr_enable(STICK_S3_PIN_PMIC_IRQ);
+            // 供电态双向兜底（§4.5）：SAVE 中插入 USB → 回 PERF（USB 态调试行为与现状一致）；
+            // S2 息屏下拔出 USB → 补进 SAVE。进 SAVE 的录音/OTA 守卫在 enter_s2_pm_save 内。
+            if (s_pm_save_active && is_external_powered()) {
+                apply_pm_config_perf();
+            } else if (!s_pm_save_active && s_screen_off && !is_external_powered()) {
+                enter_s2_pm_save();
+            }
+            break;
+        case APP_EVENT_BATTERY_REFRESH:
+            update_battery_status();  // 同时清 PMIC IRQ 源
+            if (s_pmic_irq_dropped) {
+                // A19：ISR 队列满导致的丢失补臂（清源已在其上方完成，此刻 enable 安全）。
+                s_pmic_irq_dropped = false;
+                ESP_LOGW(TAG, "PMIC IRQ event dropped earlier (queue full); re-arming line");
+                gpio_intr_enable(STICK_S3_PIN_PMIC_IRQ);
+            }
+            break;
+        case APP_EVENT_BATTERY_STATUS_REQUEST:
+            update_battery_status();
+            send_current_battery_status();
+            break;
+        case APP_EVENT_ENTER_POWER_OFF:
+            enter_power_off();
+            break;
+        case APP_EVENT_OTA_BEGIN:
+            s_ota_updating = true;
+            // OTA 为最高优先级叠加态；OTA_END 路径经 note_activity 恢复屏幕态。
+            power_log_refresh_mode();
+            if (s_recording) {
+                const uint32_t session_id = stop_recording();
+                voice_ble_send_button_up("primary", elapsed_button_ms(s_primary_down_us),
+                                         session_id, primary_button_source_tag());
+            }
+            esp_err_t ota_pm_err = acquire_ota_pm_locks();
+            if (ota_pm_err != ESP_OK) {
+                ESP_LOGW(TAG, "acquire OTA pm lock failed: %s", esp_err_to_name(ota_pm_err));
+            }
+            note_activity();
+            ui_status_set_ota_progress(event.written, event.size);
+            break;
+        case APP_EVENT_OTA_PROGRESS:
+            s_ota_updating = true;
+            ui_status_set_ota_progress(event.written, event.size);
+            break;
+        case APP_EVENT_OTA_DONE:
+            ui_status_set_ota_rebooting();
+            break;
+        case APP_EVENT_OTA_END:
+            s_ota_updating = false;
+            release_ota_pm_locks();
+            s_app_ui_state = APP_UI_STATE_READY;
+            stop_host_response_timer();
+            if (voice_ble_is_connected()) {
+                ui_status_set_idle();
+            } else {
+                // Wi-Fi OTA 失败可能发生在 BLE 已断开之后：回广播配对屏而不是假装
+                // 已连接；补上断连关机计时器（断连分支因 OTA 进行中跳过了它）。
+                ui_status_set_pairing(voice_ble_device_name());
+                start_disc_poweroff_timer();
+            }
+            note_activity();
+            break;
+        // A9：double_click_timer_cb 派发的重活在 app_event_task 上下文执行
+        //（原回调内联 start_recording 的 I2S/ES8311/Opus 初始化与 BLE 帧发送，
+        // 挤占 esp_timer 共享任务致手势窗口/空闲计时/OTA 看门狗抖动）。
+        // 每案首行**复核标志**：派发与执行之间状态可能被新按键周期消费
+        //（双击定时器与按键事件共用同一状态机），复核失败即安全空操作。
+        case APP_EVENT_CLICK_TO_TALK_CONFIRM: {
+            if (!s_click_to_talk_pending_start) break;
+            s_click_to_talk_pending_start = false;
+            ESP_LOGI(TAG, "click_to_talk pending start timeout, confirming recording");
+            s_primary_session_id = start_recording();
+            if (s_primary_session_id != 0) {
+                esp_err_t err = voice_ble_send_button_click("primary", 0, s_primary_session_id, primary_button_source_tag());
+                if (err != ESP_OK) {
+                    (void)stop_recording();
+                    s_primary_session_id = 0;
+                    s_primary_owner = PRIMARY_OWNER_NONE;
+                    apply_app_ui_state("ready", "");
+                }
+            } else {
+                s_primary_down_us = 0;
+                s_primary_owner = PRIMARY_OWNER_NONE;
+            }
+            break;
+        }
+        case APP_EVENT_RECORDING_RETRY_TICK: {
+            if (!s_recording_retry_pending) break;
+            // 录音启动重试：hold threshold 到点时 ble_ready 未就绪被拒，按住期间续重试。
+            s_recording_retry_pending = false;
+            // 用户已松开 → 干净放弃（未发过 button_down，无需补 button_up）。
+            if (!primary_button_held_from_timer()) {
+                ESP_LOGI(TAG, "recording start retry aborted: button released");
+                s_primary_down_us = 0;
+                s_primary_owner = PRIMARY_OWNER_NONE;
+                break;
+            }
+            if (esp_timer_get_time() >= s_recording_retry_deadline_us) {
+                ESP_LOGW(TAG, "recording start retry timed out (ble not ready in window)");
+                s_primary_down_us = 0;
+                s_primary_owner = PRIMARY_OWNER_NONE;
+                break;
+            }
+            if (!voice_ble_is_ready()) {
+                // 仍未就绪，继续重试。
+                s_recording_retry_pending = true;
+                (void)esp_timer_start_once(s_double_click_timer,
+                                           RECORDING_RETRY_INTERVAL_MS * 1000ULL);
+                break;
+            }
+            // ble_ready 已就绪，启动录音（复用现有成功路径）。
+            ESP_LOGI(TAG, "recording start retry: ble ready, starting");
+            s_primary_session_id = start_recording();
+            if (s_primary_session_id != 0) {
+                esp_err_t err = voice_ble_send_button_down("primary", s_primary_session_id, primary_button_source_tag());
+                if (err != ESP_OK) {
+                    (void)stop_recording();
+                    s_primary_session_id = 0;
+                    s_primary_owner = PRIMARY_OWNER_NONE;
+                    apply_app_ui_state("ready", "");
+                }
+            } else {
+                // ble_ready=1 仍失败 → 不可恢复原因，放弃。
+                s_primary_down_us = 0;
+                s_primary_owner = PRIMARY_OWNER_NONE;
+            }
+            break;
+        }
+        case APP_EVENT_HOLD_THRESHOLD_CONFIRM: {
+            if (!s_hold_threshold_pending) break;
+            // 按住阈值达成：按钮仍按下则确认为长按，启动录音。
+            s_hold_threshold_pending = false;
+            if (primary_button_held_from_timer()) {
+                ESP_LOGI(TAG, "hold threshold reached, starting recording");
+                s_primary_session_id = start_recording();
+                if (s_primary_session_id != 0) {
+                    esp_err_t err = voice_ble_send_button_down("primary", s_primary_session_id, primary_button_source_tag());
+                    if (err != ESP_OK) {
+                        (void)stop_recording();
+                        s_primary_session_id = 0;
+                        s_primary_owner = PRIMARY_OWNER_NONE;
+                        apply_app_ui_state("ready", "");
+                    }
+                } else if (!voice_ble_is_ready()) {
+                    // ble_ready=0 可恢复：按住等待重试，覆盖 Windows 订阅完成的过渡期。
+                    ESP_LOGI(TAG, "ble not ready, deferring recording start (retrying)");
+                    s_recording_retry_pending = true;
+                    s_recording_retry_deadline_us =
+                        esp_timer_get_time() + RECORDING_RETRY_WINDOW_MS * 1000LL;
+                    (void)esp_timer_start_once(s_double_click_timer,
+                                               RECORDING_RETRY_INTERVAL_MS * 1000ULL);
+                    // 保留 s_primary_owner / s_primary_down_us 不变。
+                } else {
+                    // 不可恢复原因，放弃。
+                    s_primary_down_us = 0;
+                }
+            }
+            break;
+        }
+        case APP_EVENT_DOUBLE_CLICK_TIMEOUT: {
+            if (!s_double_click_pending) break;
+            // 双击窗口超时：单次短击。
+            s_double_click_pending = false;
+            ESP_LOGI(TAG, "double-click window expired, sending button_click");
+            voice_ble_send_button_click("primary", s_pending_button_up_duration_ms, 0,
+                                        primary_button_source_tag());
+            s_primary_down_us = 0;
+            s_primary_session_id = 0;
+            s_primary_owner = PRIMARY_OWNER_NONE;
+            break;
+        }
+        case APP_EVENT_HOST_RESPONSE_TIMEOUT:
+            if (!s_recording && (s_app_ui_state == APP_UI_STATE_RECORDING ||
+                                 s_app_ui_state == APP_UI_STATE_THINKING)) {
+                ESP_LOGW(TAG, "host response timeout, returning to ready");
+                apply_app_ui_state("ready", "");
+            }
+            break;
+        case APP_EVENT_PICKUP:
+            // 拿起唤醒：仅在 Resting 态有意义，亮屏回 Active。
+            // note_activity 会停止轮询并重置计时器。
+            if (s_display_dimmed) {
+                ESP_LOGI(TAG, "pickup detected, waking display");
+                note_activity();
+            }
+            break;
+        case APP_EVENT_TAP:
+            // 敲击手势：仅在 BLE 已连接且未录音/识别时上报，避免干扰语音周期。
+            if (voice_ble_is_connected() && !s_recording && !s_ota_updating &&
+                (s_app_ui_state == APP_UI_STATE_READY ||
+                 s_app_ui_state == APP_UI_STATE_PENDING_CONFIRMATION)) {
+                ESP_LOGI(TAG, "tap detected, sending to host");
+                voice_ble_send_tap("double");
+                note_activity();
+            }
+            break;
+        case APP_EVENT_ENCODER_ROTATE:
+            // 编码器旋转：发送门控仿 APP_EVENT_TAP，仅空闲态上报，避免干扰语音周期。
+            // 体感开关与 ui_state 下发是两条独立消息，存在 ui_state 仍为 READY 但体感
+            // 已开的窗口，故显式检查 s_air_mouse_enabled。方向映射在桌面端完成，
+            // 固件只报原始物理事实。连转时可达 100 帧/秒，成功路径用 LOGD 保持默认静默。
+            if (voice_ble_is_connected() && !s_recording && !s_ota_updating &&
+                !s_air_mouse_enabled &&
+                (s_app_ui_state == APP_UI_STATE_READY ||
+                 s_app_ui_state == APP_UI_STATE_PENDING_CONFIRMATION)) {
+                const char *direction = (event.encoder_direction == 0) ? "cw" : "ccw";
+                ESP_LOGD(TAG, "encoder rotate %s steps=%u, sending to host",
+                         direction, (unsigned)event.encoder_steps);
+                voice_ble_send_encoder_rotate(direction, event.encoder_steps);
+                note_activity();
+            }
+            break;
+        case APP_EVENT_XIAOMI_STOP_DUE:
+            // 小米语音键尾包宽限到期：ATVV 尾包已在宽限期内实时发出，走正常
+            // 停录收尾（stop drain → 双击窗/button_up）。非挂起态到达（如链路
+            // 断开补发后定时器又到期）为重复事件，忽略。
+            if (s_xiaomi_stop_pending) {
+                s_xiaomi_stop_pending = false;
+                ESP_LOGI(TAG, "xiaomi audio tail grace done, finishing release");
+                finish_primary_release(APP_INPUT_SOURCE_XIAOMI);
+            }
+            break;
+        case APP_EVENT_GW_KEYMAP_REPORT:
+            // 清标先行：发送期间新到的 set 重新置标，其事件会再触发一轮（幂等
+            // 全表回执）；清标与置标竞争最多漏发一次，连接/热更重推自愈。
+            if (s_gw_keymap_report_pending) {
+                s_gw_keymap_report_pending = false;
+                send_gateway_keymap_report();
+            }
+            break;
+        case APP_EVENT_HOME_ICON_APPLY: {
+            // 主页图标 end/reset 落地（host 任务移交，见 ble_control_cb 生产者处
+            // 注释）。voice_ble_home_icon_* 内部完成 CRC 校验、SPIFFS 写（经
+            // ui_status 回调）与 status 回执。
+            if (s_home_icon_end_pending) {
+                s_home_icon_end_pending = false;
+                (void)voice_ble_home_icon_end(s_home_icon_end_crc);
+            } else if (s_home_icon_reset_pending) {
+                s_home_icon_reset_pending = false;
+                (void)voice_ble_home_icon_reset();
+            }
+            break;
+        }
+        }
+    }
+}
