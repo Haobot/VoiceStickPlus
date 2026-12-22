@@ -1,0 +1,28 @@
+// app_control.h — control_rx 命令执行域，从 main.c 拆出（2026-12-23）。
+// 过渡期：以下 extern 状态与 main.c 的 helper 仍双向共享，后续再收窄。
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "app_logic.h"
+#include "control_cmd.h"
+
+// 由 main.c 定义、control 域写 / main event 读的共享状态。
+extern bool s_show_imu_debug;
+extern volatile bool s_gw_keymap_report_pending;
+extern volatile bool s_home_icon_end_pending;
+extern volatile bool s_home_icon_reset_pending;
+extern uint32_t s_home_icon_end_crc;
+
+// main.c 执行动作（过渡期声明）。
+void apply_interaction_mode(interaction_mode_t mode);
+void note_activity(void);
+void queue_ui_state_event(const char *state, const char *text);
+void restart_poweroff_timer(void);
+void set_air_mouse_enabled(bool enabled);
+void set_tap_polling_enabled(bool enabled);
+
+// control_rx JSON → 执行（原 main.c execute_control_cmd）与 BLE 回调入口。
+void execute_control_cmd(const control_cmd_t *cmd);
+void ble_control_cb(const char *json);

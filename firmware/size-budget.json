@@ -4,11 +4,11 @@
   "metrics": {
     "total_size": {
       "max": 2200000,
-      "baseline": 1890247
+      "baseline": 1889891
     },
     "flash_code": {
       "max": 1600000,
-      "baseline": 1316720
+      "baseline": 1316364
     },
     "flash_rodata": {
       "max": 500000,
@@ -16,11 +16,11 @@
     },
     "used_diram": {
       "max": 205056,
-      "baseline": 177455
+      "baseline": 177447
     },
     "used_diram_ratio": {
       "max": 0.6,
-      "baseline": 0.5192386470037453
+      "baseline": 0.519215238764045
     }
   }
 }

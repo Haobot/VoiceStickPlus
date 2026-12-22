@@ -24,6 +24,7 @@
 #include "app_logic.h"
 #include "app_settings.h"
 #include "app_gateway.h"
+#include "app_control.h"
 #include "audio_pipeline.h"
 #include "bmi270.h"
 #include "gateway_hid_host.h"
@@ -124,7 +125,6 @@ static bool s_ota_pm_locked;
 static bool s_battery_charging;
 static bool s_usb_powered;
 static int s_battery_level = 0;
-static bool s_show_imu_debug = false;
 // 设置状态（tap / usb_auto_off / encoder）在 app_settings 组件：g_app_settings。
 // 按键事件后的敲击检测抑制截止时间戳（us）。在此之前 tap_poll_timer_cb 直接 return。
 // 仅在 handle_primary_down/up（app_event 任务）与 tap_poll_timer_cb（timer 任务）读写，
@@ -218,12 +218,6 @@ static app_input_source_t s_primary_press_source = APP_INPUT_SOURCE_PHYSICAL;
 
 static app_ui_state_t s_app_ui_state = APP_UI_STATE_READY;
 
-typedef enum {
-    INTERACTION_MODE_HOLD_TO_TALK,
-    INTERACTION_MODE_HOLD_TO_TALK_INSTANT,  // wechat 模式：按下即录音，跳过 300ms hold 阈值
-    INTERACTION_MODE_CLICK_TO_TALK,
-} interaction_mode_t;
-
 static interaction_mode_t s_interaction_mode = INTERACTION_MODE_HOLD_TO_TALK;
 
 typedef struct {
@@ -243,8 +237,6 @@ typedef struct {
 static void update_battery_status(void);
 static void send_current_battery_status(void);
 static void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t size);
-static void queue_ui_state_event(const char *state, const char *text);
-static void apply_interaction_mode(interaction_mode_t mode);
 static void queue_encoder_rotate_event(int32_t delta);
 static void handle_primary_down(app_input_source_t source, uint32_t request_id);
 static void handle_primary_up(app_input_source_t source, uint32_t request_id);
@@ -252,17 +244,7 @@ static void finish_primary_release(app_input_source_t source);
 static uint32_t elapsed_button_ms(int64_t down_us);
 static void schedule_idle_slow_interval(void);
 static void cancel_idle_slow_interval(void);
-// gateway_keymap 回执待发标志：nimble host 任务（ATT 写回调）置位，app_event_task
-// 消费。volatile：跨核（双核）单标志单向流，丢标仅致一次回执延迟，连接/热更会
-// 重推全表自愈。
-static volatile bool s_gw_keymap_report_pending;
-// 主页图标 end/reset 落地待办：host 任务置位，app 任务消费（同上单向单标志）。
-// end 携带的 crc32 先存后用（host 侧 cmd 栈随回调返回失效）。
-static volatile bool s_home_icon_end_pending;
-static volatile bool s_home_icon_reset_pending;
-static uint32_t s_home_icon_end_crc;
-static void set_tap_polling_enabled(bool enabled);
-static void set_air_mouse_enabled(bool enabled);
+// gateway_keymap 回执 / 主页图标待办状态在 app_control.h（app_control.c 定义）。
 static void sensor_poll_task(void *arg);
 // A9b 二期：消费 power_log 记条目环（组件内去重兜底，逐条直呼同步原函数）。
 static void sensor_poll_power_log(void)
@@ -582,7 +564,7 @@ static void restart_display_off_timer(void)
 
 // S2→S3 关机计时器（原 deep_sleep_timer 改造，T_pwr=5min；USB 供电且开关开启时 T_usb=10min）。
 // 允许 BLE 连接态关机；录音/OTA 时暂停；USB 供电仅在 usb_auto_off 开启时计时。
-static void restart_poweroff_timer(void)
+void restart_poweroff_timer(void)
 {
     if (!s_poweroff_timer) {
         return;
@@ -610,7 +592,7 @@ static void start_disc_poweroff_timer(void);
 static void cancel_disc_poweroff_timer(void);
 
 // 活动复位钩子：按键/拿起/BLE事件/UI变化时调用，回到 S0 Active 态并重启全部空闲计时器。
-static void note_activity(void)
+void note_activity(void)
 {
     // 任何用户活动（拿起/按键/编码器）都先把连接拉到快档并推迟空闲降档——
     // 移植自 2.4.10 fb09bec（五连修 #3）：central 应用参数更新有 ~5s 延迟，
@@ -1070,7 +1052,7 @@ static void queue_encoder_rotate_event(int32_t delta)
     }
 }
 
-static void queue_ui_state_event(const char *state, const char *text)
+void queue_ui_state_event(const char *state, const char *text)
 {
     if (!s_app_event_queue) {
         ESP_LOGW(TAG, "drop ui_state state=%s text_len=%u: app queue unavailable",
@@ -1137,331 +1119,6 @@ static void ble_connection_cb(bool connected)
 // 解析/执行分层（0.1 固件端契约 reader，2026-10-08）：control_rx JSON 的结构化解析
 // 在 voice_ble/control_cmd.c（纯逻辑、宿主编译可测、消费 tests/contract 黄金样本）；
 // 本函数只做副作用执行——每个 case 的分支体与原 if-else 链逐条等价（含告警文案）。
-static void execute_control_cmd(const control_cmd_t *cmd)
-{
-    switch (cmd->kind) {
-    case CONTROL_CMD_UI_STATE:
-        queue_ui_state_event(cmd->str1, cmd->text);
-        break;
-    case CONTROL_CMD_INTERACTION_MODE:
-        if (strcmp(cmd->str1, "click_to_talk") == 0) {
-            apply_interaction_mode(INTERACTION_MODE_CLICK_TO_TALK);
-        } else if (strcmp(cmd->str1, "hold_to_talk") == 0) {
-            apply_interaction_mode(INTERACTION_MODE_HOLD_TO_TALK);
-        } else if (strcmp(cmd->str1, "hold_to_talk_instant") == 0) {
-            apply_interaction_mode(INTERACTION_MODE_HOLD_TO_TALK_INSTANT);
-        } else {
-            ESP_LOGW(TAG, "unknown interaction_mode %s", cmd->str1);
-        }
-        break;
-    case CONTROL_CMD_SHOW_IMU_DEBUG:
-        s_show_imu_debug = cmd->enabled;
-        ESP_LOGI(TAG, "show_imu_debug %s", s_show_imu_debug ? "enabled" : "disabled");
-        break;
-    case CONTROL_CMD_BATTERY_STATUS_REQUEST:
-        queue_app_event(APP_EVENT_BATTERY_STATUS_REQUEST);
-        break;
-    case CONTROL_CMD_USB_AUTO_OFF: {
-        // 供电态（USB）10min 自动关机开关：电池监测窗口勾选框控制，NVS 持久化。
-        g_app_settings.usb_auto_off = cmd->enabled;
-        app_settings_save_usb_auto_off();
-        // 开关切换即时改变供电态屏幕常亮与关机准入，按新状态刷新空闲计时器
-        //（LEDC 亮度与 esp_timer 启停均可跨任务调用，BLE 回调上下文安全）。
-        note_activity();
-        restart_poweroff_timer();
-        (void)voice_ble_send_power_mgmt_status(g_app_settings.usb_auto_off);
-        ESP_LOGI(TAG, "usb_auto_off %s", g_app_settings.usb_auto_off ? "enabled" : "disabled");
-        break;
-    }
-    case CONTROL_CMD_GATEWAY_SELECT_TARGET:
-        // P1 切换器：由桌面端/自动化选择目标（设备菜单是主入口，本命令供桌面端选择与 E2E
-        // 驱动；index 超范围或非网关模式时静默忽略）。clear=true 回到"不限制"。
-        if (cmd->flag_clear) {
-            ESP_LOGI(TAG, "gateway_select_target clear");
-            gateway_select_target(-1, true);
-        } else if (cmd->flag_self) {
-            // 桌面端口语化入口："把本机设为网关目标" —— 目标是当前连接对端，无需知道表下标。
-            ESP_LOGI(TAG, "gateway_select_target self");
-            gateway_select_self();
-        } else if (cmd->has_number) {
-            ESP_LOGI(TAG, "gateway_select_target index=%d", (int)cmd->value);
-            gateway_select_target(cmd->value, false);
-        } else {
-            ESP_LOGW(TAG, "gateway_select_target 缺少 index/clear");
-        }
-        break;
-    case CONTROL_CMD_GATEWAY_SIDE_SWITCH:
-        // 调试/自动化：驱动侧键切换器（预览当前目标 / 轮流切换），无需手按侧键。
-        // 走与侧键短按完全相同的内核（handle_side_up 的网关分支只多一层"录音中转发取消"）。
-        if (cmd->has_str1) {
-            ESP_LOGI(TAG, "gateway_side_switch action=%s", cmd->str1);
-            if (strcmp(cmd->str1, "preview") == 0) {
-                side_switch_show_current();
-            } else if (strcmp(cmd->str1, "cycle") == 0) {
-                side_switch_cycle();
-            } else {
-                ESP_LOGW(TAG, "gateway_side_switch 未知 action=%s", cmd->str1);
-            }
-        } else {
-            ESP_LOGW(TAG, "gateway_side_switch 缺少 action");
-        }
-        break;
-    case CONTROL_CMD_GATEWAY_TARGET_INFO: {
-        // P1 目标表：桌面端连上后上报自己的显示名（主机名）。命名对象是「当前连接对端」
-        // 的 identity address —— 桌面端无从得知自己的 RPA/identity 地址，由固件侧绑定。
-        uint8_t id_addr[6];
-        uint8_t addr_type = 0;
-        if (cmd->has_str1 && gateway_targets_current_peer(id_addr, &addr_type)) {
-            if (gateway_targets_set_name(id_addr, addr_type, cmd->str1) >= 0) {
-                ESP_LOGI(TAG, "网关目标命名: %s", cmd->str1);
-            } else {
-                ESP_LOGW(TAG, "网关目标命名失败（表内无该对端）");
-            }
-        } else {
-            ESP_LOGW(TAG, "gateway_target_info 缺少 name 或无当前对端");
-        }
-        break;
-    }
-    case CONTROL_CMD_USB_AUTO_OFF_GET:
-        (void)voice_ble_send_power_mgmt_status(g_app_settings.usb_auto_off);
-        break;
-    case CONTROL_CMD_REMOTE_BUTTON_DOWN:
-        ESP_LOGI(TAG, "remote primary down request_id=%" PRIu32, (uint32_t)cmd->value);
-        queue_primary_down_event(APP_INPUT_SOURCE_REMOTE, (uint32_t)cmd->value);
-        break;
-    case CONTROL_CMD_REMOTE_BUTTON_UP:
-        ESP_LOGI(TAG, "remote primary up request_id=%" PRIu32, (uint32_t)cmd->value);
-        queue_primary_up_event(APP_INPUT_SOURCE_REMOTE, (uint32_t)cmd->value);
-        break;
-    case CONTROL_CMD_OTA_COMMIT: {
-        // 桌面端手动确认新固件健康：直接签到 mark_app_valid_cancel_rollback。
-        // 正常情况下 boot 时已无条件自动签到，此命令作为手动兜底。
-        ESP_LOGI(TAG, "ota_commit");
-        esp_err_t mark_err = esp_ota_mark_app_valid_cancel_rollback();
-        if (mark_err != ESP_OK && mark_err != ESP_ERR_NOT_SUPPORTED &&
-            mark_err != ESP_ERR_INVALID_STATE) {
-            ESP_LOGW(TAG, "ota_commit mark_valid failed: %s", esp_err_to_name(mark_err));
-        }
-        break;
-    }
-    case CONTROL_CMD_IMU_WAKE_SENSITIVITY: {
-        int32_t threshold = cmd->value;
-        if (threshold < BMI270_PICKUP_THRESHOLD_MIN_LSB) {
-            threshold = BMI270_PICKUP_THRESHOLD_MIN_LSB;
-        } else if (threshold > BMI270_PICKUP_THRESHOLD_MAX_LSB) {
-            threshold = BMI270_PICKUP_THRESHOLD_MAX_LSB;
-        }
-        bmi270_set_pickup_threshold((float)threshold);
-        app_settings_save_pickup_threshold(threshold);
-        ESP_LOGI(TAG, "imu_wake_sensitivity threshold=%" PRId32, threshold);
-        break;
-    }
-    case CONTROL_CMD_TAP_ENABLED:
-        g_app_settings.tap_enabled = cmd->enabled;
-        bmi270_set_tap_enabled(g_app_settings.tap_enabled);
-        set_tap_polling_enabled(g_app_settings.tap_enabled);
-        app_settings_save_tap((int32_t)-1);
-        ESP_LOGI(TAG, "tap_enabled %s", g_app_settings.tap_enabled ? "true" : "false");
-        break;
-    case CONTROL_CMD_ENCODER_LED_COLOR: {
-        uint32_t rgb = 0;
-        if (cmd->has_str1 && encoder_led_rgb_from_name(cmd->str1, &rgb)) {
-            g_app_settings.encoder_led_rgb = rgb;
-            app_settings_save_encoder();
-            ESP_LOGI(TAG, "encoder_led_color %s -> 0x%06" PRIX32,
-                     cmd->str1, g_app_settings.encoder_led_rgb);
-        } else {
-            ESP_LOGW(TAG, "unknown encoder_led_color ignored: %s",
-                     cmd->has_str1 ? cmd->str1 : "<missing>");
-        }
-        break;
-    }
-    case CONTROL_CMD_ENCODER_RECORDING_GATE:
-        g_app_settings.encoder_recording_gate = cmd->enabled;
-        app_settings_save_encoder();
-        ESP_LOGI(TAG, "encoder_recording_gate %s",
-                 g_app_settings.encoder_recording_gate ? "enabled" : "disabled");
-        break;
-    case CONTROL_CMD_TAP_SENSITIVITY: {
-        // 灵敏度 1..10（用户面向）：1=最不灵敏，10=最灵敏，默认 5。
-        // 兼容 legacy 字符串 low/medium/high -> 2/5/9。
-        // A13：缺字段/未知字符串 → 告警后**显式 break**（原实现静默按默认 5 落盘，
-        // 会把用户 NVS 里的既有设置覆盖掉）；数值一律夹取到协议契约 1..10 再下发+落盘。
-        if (!cmd->has_number && !cmd->has_str1) {
-            ESP_LOGW(TAG, "tap_sensitivity missing level field; keeping current value");
-            break;
-        }
-        int32_t sensitivity = 5;
-        if (cmd->has_number) {
-            sensitivity = cmd->value;
-        } else if (strcmp(cmd->str1, "low") == 0) {
-            sensitivity = 2;
-        } else if (strcmp(cmd->str1, "medium") == 0) {
-            sensitivity = 5;
-        } else if (strcmp(cmd->str1, "high") == 0) {
-            sensitivity = 9;
-        } else {
-            ESP_LOGW(TAG, "unknown tap_sensitivity %s; keeping current value", cmd->str1);
-            break;
-        }
-        if (sensitivity < 1) {
-            sensitivity = 1;
-        } else if (sensitivity > 10) {
-            sensitivity = 10;
-        }
-        bmi270_set_tap_sensitivity((int)sensitivity);
-        app_settings_save_tap(sensitivity);
-        ESP_LOGI(TAG, "tap_sensitivity=%" PRId32, sensitivity);
-        break;
-    }
-    case CONTROL_CMD_AIR_MOUSE_ENABLED:
-        // 体感鼠标开关：由桌面端状态机权威控制。开启时校准零偏并启动 20ms 轮询上报 motion。
-        set_air_mouse_enabled(cmd->enabled);
-        ESP_LOGI(TAG, "air_mouse_enabled %s", cmd->enabled ? "true" : "false");
-        break;
-    case CONTROL_CMD_TEST_PLAYBACK:
-        // 测试回放（L3 端到端测试）：设置预存 PCM 文件名，audio_task 从该文件读 PCM 替代采集。
-        // file 为空或缺失则关闭回放恢复 ES8311 采集。仅端到端测试用，正常使用不触发。
-        if (cmd->has_str1 && cmd->str1[0] != '\0') {
-            // 安全：test_playback 只服务 L3 回放，文件名必须是 SPIFFS 根下的裸名字。
-            // 拒绝路径分隔符与 ".."，避免已连接 peer 把它当作任意路径读取原语。
-            if (strchr(cmd->str1, '/') != NULL || strchr(cmd->str1, '\\') != NULL ||
-                strstr(cmd->str1, "..") != NULL) {
-                ESP_LOGW(TAG, "test_playback rejected: path separators/.. not allowed");
-            } else {
-                esp_err_t pb_err = audio_pipeline_set_playback_file(cmd->str1);
-                ESP_LOGI(TAG, "test_playback file=%s -> %s", cmd->str1,
-                         esp_err_to_name(pb_err));
-            }
-        } else {
-            audio_pipeline_set_playback_file(NULL);
-            ESP_LOGI(TAG, "test_playback cleared (restore capture)");
-        }
-        break;
-    case CONTROL_CMD_GATEWAY_KEYMAP_SET:
-        // P1 按键自定义：设置单键路由（key=协议键名，route=passthrough|software），
-        // 成功即持久化并回执全表。语音键不在可路由表内（返回 usage=0 静默忽略）。
-        if (cmd->has_str1 && cmd->has_str2) {
-            uint16_t usage = 0;
-            for (size_t i = 0; i < gateway_keymap_routable_key_count(); i++) {
-                uint16_t candidate = gateway_keymap_routable_usage_at(i);
-                const char *name = gateway_keymap_key_name(candidate);
-                if (name != NULL && strcmp(name, cmd->str1) == 0) {
-                    usage = candidate;
-                    break;
-                }
-            }
-            if (usage != 0) {
-                gateway_route_t route =
-                    strcmp(cmd->str2, "software") == 0
-                        ? GATEWAY_ROUTE_SOFTWARE : GATEWAY_ROUTE_PASSTHROUGH;
-                if (gateway_keymap_set_route(usage, route) == 0) {
-                    save_gateway_key_routes();
-                    ESP_LOGI(TAG, "gateway_keymap_set %s -> %s", cmd->str1,
-                             route == GATEWAY_ROUTE_SOFTWARE ? "software" : "passthrough");
-                    // 回执延迟到 app_event_task 发送（2026-10-12 串口实证修复）：
-                    // 本回调跑在 nimble host 任务（栈仅 4096B）的 ATT 写处理深处，
-                    // 内联发回执（分片拼装 routes/entry + json[512] + ble_att_mtu 加锁）
-                    // 把栈压穿、砸毁堆上 FreeRTOS 队列对象 → xQueueSemaphoreTake
-                    // (uxItemSize==0) assert → 设备 4-5s 崩溃重启循环。批量 13 键
-                    // 经标志合并为 app 任务一次全表回执。
-                    s_gw_keymap_report_pending = true;
-                    queue_app_event(APP_EVENT_GW_KEYMAP_REPORT);
-                }
-            } else {
-                ESP_LOGW(TAG, "gateway_keymap_set unknown key: %s", cmd->str1);
-            }
-        }
-        break;
-    case CONTROL_CMD_GATEWAY_KEYMAP_GET:
-        // 同 SET：回执移交 app 任务（host 任务栈上发回执会压穿，见 SET 处注释）。
-        s_gw_keymap_report_pending = true;
-        queue_app_event(APP_EVENT_GW_KEYMAP_REPORT);
-        break;
-    case CONTROL_CMD_WIFI_PROVISION:
-        if (cmd->invalid) {
-            ESP_LOGW(TAG, "wifi_provision invalid/oversize fields");
-            voice_net_report_error(cmd->has_str1 ? "payload_too_large" : "invalid_ssid");
-            break;
-        }
-        ESP_LOGI(TAG, "wifi_provision ssid=%s password=<redacted>", cmd->str1);
-        voice_net_apply_credentials(cmd->str1, cmd->has_str2 ? cmd->str2 : "");
-        break;
-    case CONTROL_CMD_WIFI_CLEAR:
-        ESP_LOGI(TAG, "wifi_clear");
-        voice_net_clear_credentials();
-        break;
-    case CONTROL_CMD_WIFI_STATUS_REQUEST:
-        ESP_LOGD(TAG, "wifi_status_request");
-        voice_net_publish_status();
-        break;
-    case CONTROL_CMD_WIFI_OTA:
-        if (cmd->invalid) {
-            ESP_LOGW(TAG, "wifi_ota invalid/oversize manifest_url");
-            voice_net_report_ota_error("payload_too_large");
-            break;
-        }
-        ESP_LOGI(TAG, "wifi_ota manifest_url=%s",
-                 cmd->has_str1 ? cmd->str1 : VOICE_NET_DEFAULT_MANIFEST_URL);
-        voice_net_start_ota(cmd->has_str1 ? cmd->str1 : NULL);
-        break;
-    case CONTROL_CMD_PROTO_NEGOTIATE:
-        // D9：桌面端协议版本上报——无论是否出界都回发 proto_info（对端据此对齐，
-        // 出界仅多一条 WARN）。双方版本从此可见，静默不兼容被消除。
-        if (cmd->has_number && cmd->value >= VOICE_BLE_PROTO_MIN_VERSION &&
-            cmd->value <= VOICE_BLE_PROTO_VERSION) {
-            ESP_LOGI(TAG, "desktop proto=%d within [%d,%d]",
-                     cmd->value, VOICE_BLE_PROTO_MIN_VERSION, VOICE_BLE_PROTO_VERSION);
-        } else {
-            ESP_LOGW(TAG, "desktop proto=%d OUT OF RANGE [%d,%d]; replying proto_info",
-                     cmd->value, VOICE_BLE_PROTO_MIN_VERSION, VOICE_BLE_PROTO_VERSION);
-        }
-        (void)voice_ble_send_proto_info();
-        break;
-    case CONTROL_CMD_HOME_ICON_BEGIN:
-        // 轻量路径（SPIRAM 分配 + 定时器），host 任务内联安全；size 缺失传 0
-        // 由 voice_ble 统一回 "size"。status 回执也在 voice_ble 内完成。
-        (void)voice_ble_home_icon_begin(cmd->has_number ? cmd->uvalue : 0);
-        break;
-    case CONTROL_CMD_HOME_ICON_END:
-        // CRC 校验后的 SPIFFS 写 + LVGL 换图是重活，移交 app 任务（host 栈
-        // 4096B 压穿教训，见 gateway_keymap_set 处注释）。
-        if (!cmd->has_number) {
-            ESP_LOGW(TAG, "home_icon_end missing crc32");
-            break;
-        }
-        s_home_icon_end_crc = cmd->uvalue;
-        s_home_icon_end_pending = true;
-        queue_app_event(APP_EVENT_HOME_ICON_APPLY);
-        break;
-    case CONTROL_CMD_HOME_ICON_RESET:
-        s_home_icon_reset_pending = true;
-        queue_app_event(APP_EVENT_HOME_ICON_APPLY);
-        break;
-    case CONTROL_CMD_POWER_LOG_DUMP:
-    case CONTROL_CMD_POWER_LOG_CLEAR:
-    case CONTROL_CMD_POWER_LOG_TIME_ANCHOR:
-    case CONTROL_CMD_POWER_LOG_UNKNOWN:
-        // power_log 命令族由 voice_ble 内部执行（control_access_cb 分流），
-        // main 侧保持原行为：静默忽略。
-        break;
-    case CONTROL_CMD_NONE:
-    default:
-        // 未知/不完整事件静默忽略（等价原 if-else 链 fallthrough）。
-        break;
-    }
-}
-
-static void ble_control_cb(const char *json)
-{
-    control_cmd_t cmd;
-    if (!control_cmd_parse(json, &cmd)) {
-        ESP_LOGW(TAG, "ignore invalid control json");
-        return;
-    }
-    execute_control_cmd(&cmd);
-}
-
 // ---- 运行时主页图标（Windows 托盘「更换设备图标」）----
 // voice_ble 校验 CRC 后在 app 任务内回调（APP_EVENT_HOME_ICON_APPLY 路径），
 // SPIFFS 写 + LVGL 换图/恢复都封装在 ui_status（组件内聚，main 只接线）。
@@ -1964,7 +1621,7 @@ static void apply_app_ui_state(const char *state, const char *text)
              s_recording);
 }
 
-static void apply_interaction_mode(interaction_mode_t mode)
+void apply_interaction_mode(interaction_mode_t mode)
 {
     s_interaction_mode = mode;
     const char *hint = "Hold to Talk";
@@ -2780,7 +2437,7 @@ static esp_err_t init_tap_poll_timer(void)
     return esp_timer_create(&timer_args, &s_tap_poll_timer);
 }
 
-static void set_tap_polling_enabled(bool enabled)
+void set_tap_polling_enabled(bool enabled)
 {
     if (!s_tap_poll_timer) {
         return;
@@ -2894,7 +2551,7 @@ static esp_err_t init_air_mouse_poll_timer(void)
     return esp_timer_create(&timer_args, &s_air_mouse_poll_timer);
 }
 
-static void set_air_mouse_enabled(bool enabled)
+void set_air_mouse_enabled(bool enabled)
 {
     s_air_mouse_enabled = enabled;
     if (!s_air_mouse_poll_timer) {

@@ -37,6 +37,12 @@ typedef enum {
 } primary_owner_t;
 
 typedef enum {
+    INTERACTION_MODE_HOLD_TO_TALK,
+    INTERACTION_MODE_HOLD_TO_TALK_INSTANT,  // wechat 模式：按下即录音，跳过 300ms hold 阈值
+    INTERACTION_MODE_CLICK_TO_TALK,
+} interaction_mode_t;
+
+typedef enum {
     APP_UI_STATE_READY,
     APP_UI_STATE_RECORDING,
     APP_UI_STATE_THINKING,
