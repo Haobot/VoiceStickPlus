@@ -33,3 +33,9 @@ esp_err_t home_icon_reset_cb(void);
 
 void apply_app_ui_state(const char *state, const char *text);
 extern interaction_mode_t s_interaction_mode;
+
+void front_button_down_cb(void *button_handle, void *usr_data);
+void front_button_up_cb(void *button_handle, void *usr_data);
+void side_button_down_cb(void *button_handle, void *usr_data);
+void side_button_up_cb(void *button_handle, void *usr_data);
+void ble_connection_cb(bool connected);

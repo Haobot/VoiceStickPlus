@@ -517,39 +517,6 @@ void queue_ui_state_event(const char *state, const char *text)
     }
 }
 
-static void front_button_down_cb(void *button_handle, void *usr_data)
-{
-    (void)button_handle;
-    (void)usr_data;
-    queue_primary_down_event(APP_INPUT_SOURCE_PHYSICAL, 0);
-}
-
-static void front_button_up_cb(void *button_handle, void *usr_data)
-{
-    (void)button_handle;
-    (void)usr_data;
-    queue_primary_up_event(APP_INPUT_SOURCE_PHYSICAL, 0);
-}
-
-static void side_button_down_cb(void *button_handle, void *usr_data)
-{
-    (void)button_handle;
-    (void)usr_data;
-    queue_app_event(APP_EVENT_SIDE_DOWN);
-}
-
-static void side_button_up_cb(void *button_handle, void *usr_data)
-{
-    (void)button_handle;
-    (void)usr_data;
-    queue_app_event(APP_EVENT_SIDE_UP);
-}
-
-static void ble_connection_cb(bool connected)
-{
-    queue_app_event(connected ? APP_EVENT_BLE_CONNECTED : APP_EVENT_BLE_DISCONNECTED);
-}
-
 // 颜色名 → 0xRRGGBB 预设表。未知名返回 false（调用方忽略并保持当前值）。
 
 // 解析/执行分层（0.1 固件端契约 reader，2026-10-08）：control_rx JSON 的结构化解析

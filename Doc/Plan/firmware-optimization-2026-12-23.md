@@ -208,6 +208,9 @@
   `s_interaction_mode` 改 extern，app_control 增 app_ota/app_power 依赖与 include。
   **main.c 1,951 → 1,879 行（−72；累计 4,204 → 1,879，−55.3%）**，bin 0x1cd420。
   build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第六批再补 13：front/side button + ble connection 的 5 个薄回调包装移入 app_control。
+  **main.c 1,879 → 1,846 行（−33；累计 4,204 → 1,846，−56.1%）**，bin 0x1cd3d0。
+  build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证

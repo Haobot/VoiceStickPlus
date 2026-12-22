@@ -436,3 +436,36 @@ void apply_interaction_mode(interaction_mode_t mode)
     }
     ESP_LOGI(TAG, "interaction mode %s", name);
 }
+
+void front_button_down_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    queue_primary_down_event(APP_INPUT_SOURCE_PHYSICAL, 0);
+}
+
+void front_button_up_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    queue_primary_up_event(APP_INPUT_SOURCE_PHYSICAL, 0);
+}
+
+void side_button_down_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    queue_app_event(APP_EVENT_SIDE_DOWN);
+}
+
+void side_button_up_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    queue_app_event(APP_EVENT_SIDE_UP);
+}
+
+void ble_connection_cb(bool connected)
+{
+    queue_app_event(connected ? APP_EVENT_BLE_CONNECTED : APP_EVENT_BLE_DISCONNECTED);
+}
