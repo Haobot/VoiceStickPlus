@@ -49,6 +49,8 @@ esp_err_t init_power_management(void);
 esp_err_t acquire_recording_pm_locks(void);
 esp_err_t acquire_ota_pm_locks(void);
 void release_ota_pm_locks(void);
+void stop_host_response_timer(void);
+void start_host_response_timer(void);
 bool poweroff_allowed_now(void);
 bool is_external_powered(void);
 void power_log_refresh_mode(void);

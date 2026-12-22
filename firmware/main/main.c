@@ -300,31 +300,6 @@ static bool primary_button_held_from_timer(void)
            s_xiaomi_voice_pressed;
 }
 
-static void stop_host_response_timer(void)
-{
-    if (s_host_response_timer) {
-        (void)esp_timer_stop(s_host_response_timer);
-    }
-}
-
-// A17：原 timer 只创建/只停止、全仓从不 start（死代码）——主机不回 ui_state 时
-// 设备永远停在 recording/thinking。进入非 ready 态即武装，超时由
-// host_response_timer_cb → APP_EVENT_HOST_RESPONSE_TIMEOUT 收尾。
-static void start_host_response_timer(void)
-{
-    if (!s_host_response_timer) {
-        return;
-    }
-    (void)esp_timer_stop(s_host_response_timer);
-    esp_err_t err = esp_timer_start_once(s_host_response_timer,
-                                         HOST_RESPONSE_TIMEOUT_MS * 1000);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "start host response timer failed: %s", esp_err_to_name(err));
-    }
-}
-
-// S3 关机。阶段 2 走路径 B（deep sleep），阶段 3 升级为路径 A（M5PM1 真关机 + IMU 唤醒）。
-// 允许 BLE 连接态关机（关机即断连）；USB 供电/录音/OTA 时跳过并重启计时器。
 static bool app_ui_allows_recording_start(void)
 {
     return s_app_ui_state != APP_UI_STATE_PENDING_CONFIRMATION;

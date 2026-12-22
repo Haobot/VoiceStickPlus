@@ -26,6 +26,7 @@ static const char *TAG = "voice_stick";
 #define USB_POWEROFF_TIMEOUT_MS (10 * 60 * 1000)
 #define DISPLAY_DIM_BRIGHTNESS 4
 #define DISPLAY_ACTIVE_BRIGHTNESS 20
+#define HOST_RESPONSE_TIMEOUT_MS (30 * 1000)
 #define PICKUP_POLL_INTERVAL_US (500 * 1000ULL)
 #define ENCODER_POLL_INTERVAL_US (10 * 1000ULL)
 #define ENCODER_POLL_S2_INTERVAL_US (50 * 1000ULL)
@@ -694,3 +695,29 @@ void release_ota_pm_locks(void)
     (void)esp_pm_lock_release(s_cpu_freq_lock);
     s_ota_pm_locked = false;
 }
+
+void stop_host_response_timer(void)
+{
+    if (s_host_response_timer) {
+        (void)esp_timer_stop(s_host_response_timer);
+    }
+}
+
+// A17：原 timer 只创建/只停止、全仓从不 start（死代码）——主机不回 ui_state 时
+// 设备永远停在 recording/thinking。进入非 ready 态即武装，超时由
+// host_response_timer_cb → APP_EVENT_HOST_RESPONSE_TIMEOUT 收尾。
+void start_host_response_timer(void)
+{
+    if (!s_host_response_timer) {
+        return;
+    }
+    (void)esp_timer_stop(s_host_response_timer);
+    esp_err_t err = esp_timer_start_once(s_host_response_timer,
+                                         HOST_RESPONSE_TIMEOUT_MS * 1000);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "start host response timer failed: %s", esp_err_to_name(err));
+    }
+}
+
+// S3 关机。阶段 2 走路径 B（deep sleep），阶段 3 升级为路径 A（M5PM1 真关机 + IMU 唤醒）。
+// 允许 BLE 连接态关机（关机即断连）；USB 供电/录音/OTA 时跳过并重启计时器。

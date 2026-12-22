@@ -184,6 +184,9 @@
   （cpu/no-light-sleep lock、recording/ota locked）移入 app_power。**main.c 2,299 → 2,215 行
   （−84；累计 4,204 → 2,215，−47.3%）**，bin 0x1cd630。build、9 host、size guard、
   release_guard 全过（本轮未烧真机）。
+- 第六批再补 6：`stop_host_response_timer` / `start_host_response_timer` 移入 app_power，
+  复制 `HOST_RESPONSE_TIMEOUT_MS`；**main.c 2,215 → 2,190 行（−25；累计 4,204 → 2,190，−47.9%）**，
+  bin 0x1cd6a0。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证
