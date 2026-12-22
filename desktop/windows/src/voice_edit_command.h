@@ -66,6 +66,12 @@ enum class VoiceWinCommand {
 // 避免吞掉正常口述里的「复制/粘贴」。
 std::optional<VoiceWinCommand> ParseWinCommand(std::string_view text);
 
+// ---- 回车命令（2026-12-22：「回车 / 换行」→ 前台输入一次 Return）----
+// 整句白名单（与 macOS VoiceEditParser.isEnterCommand 逐字对齐）：命中返回 true，
+// 调用方向前台应用注入一次 Return 键；语义由目标应用决定（多行文本换到下一行，
+// 聊天/提示词输入框触发发送执行）。必须整句命中，含这些词的正常口述照常上屏。
+bool IsEnterCommand(std::string_view text);
+
 enum class VoiceEditVerifyMode {
     kStrict,  // 读不到字段/光标一律拒绝
     kAuto,    // 可读→必须校验通过；不可读→仅 unverified 时间窗内执行

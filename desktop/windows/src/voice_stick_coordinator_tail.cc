@@ -643,6 +643,7 @@ void VoiceStickCoordinator::ScheduleFinalizingWatchdog() {
                     if (HandlePendingClarificationIfMatched(fallback_text)) return;
                     if (HandleVoiceEditIfMatched(fallback_text)) return;
                     if (HandleWinCommandIfMatched(fallback_text)) return;
+                    if (HandleEnterCommandIfMatched(fallback_text)) return;
                     if (HandleVoiceTargetedEditIfMatched(fallback_text)) return;
                     EnterPendingConfirmation(fallback_text, "finalizing_watchdog");
                 });
@@ -1280,6 +1281,63 @@ bool VoiceStickCoordinator::HandleWinCommandIfMatched(const std::string& text) {
     FinishRecognitionCycle();
     EnterReady("win_command");
     const std::string message = Tr(message_id, language);
+    const auto alive = alive_;
+    std::thread([this, alive, spec = *spec, message]() {
+        input_injector_->SendKeyCombo(spec);
+        RunOnUiThread([this, alive, message]() {
+            if (!alive->load()) return;
+            ui_->ShowTimedMessage(message, kVoiceEditToastMs);
+        });
+    }).detach();
+    return true;
+}
+
+// 回车命令（2026-12-22）：「回车 / 换行」整句白名单 → 向前台应用输入一次
+// Return。与 WIN命令同一道闸：只在 finalizing 内接受、只对 focused_app 输出、
+// 受 [voice_edit].enabled 开关控制；不读任何文本（无需 L1 校验）。语义交给目标
+// 应用：多行文本换到下一行，聊天/提示词输入框触发发送执行。前台提权（UIPI）
+// 时 SendInput 会被系统静默丢弃 → 明确提示提权而不是假装成功。
+bool VoiceStickCoordinator::HandleEnterCommandIfMatched(const std::string& text) {
+    if (is_shutdown_) return false;
+    if (session_state_ != SessionState::kFinalizing) return false;
+    const auto config = ConfigSnapshot();
+    if (!config->voice_edit.enabled) return false;
+    if (OutputProfileForDevice(active_device_id_).target != OutputTarget::kFocusedApp) {
+        return false;
+    }
+    if (!IsEnterCommand(text)) return false;
+
+    // === 命中指令：本轮由回车命令接管，绝不进入精修/翻译/粘贴 ===
+    pasted_final_text_ = true;
+    pending_clarification_.reset();
+    const UiLanguage language = EffectiveUiLanguage(config->ui_language);
+    const auto spec = ParseKeySpec("enter");
+    if (!spec.has_value()) {
+        // ParseKeySpec 恒支持 enter；防御性记录后放弃（不注入任何东西）。
+        LogCoordinatorLine("enter command: ParseKeySpec failed");
+        FinishRecognitionCycle();
+        EnterReady("enter_command_failed");
+        return true;
+    }
+    if (foreground_probe_ != nullptr) {
+        std::wstring elevated_process;
+        if (foreground_probe_->IsForegroundHigherIntegrity(elevated_process)) {
+            LogVoiceEditFailure("focused_element", "foreground_elevated");
+            FinishRecognitionCycle();
+            EnterReady("enter_command_rejected");
+            ui_->ShowTimedMessage(Tr(StringId::kPasteElevated, language),
+                                  kVoiceEditToastMs);
+            return true;
+        }
+    }
+    // 注入记录语义与 auto_enter 一致：这次 Return 在已注入文本后多了一个换行，
+    // 后续「删除最后 N 个字/句」把它与 auto_enter 换行同等对待（一并吃掉，
+    // 不留空行）。字段实际没有换行时定位器按既有裸回落处理，不影响安全。
+    if (last_injection_.has_value()) last_injection_->pressed_enter = true;
+    LogCoordinatorLine("enter command spec=" + spec->display_text);
+    FinishRecognitionCycle();
+    EnterReady("enter_command");
+    const std::string message = Tr(StringId::kVoiceEnterCommandSent, language);
     const auto alive = alive_;
     std::thread([this, alive, spec = *spec, message]() {
         input_injector_->SendKeyCombo(spec);

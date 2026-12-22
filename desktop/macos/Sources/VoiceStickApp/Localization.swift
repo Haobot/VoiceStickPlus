@@ -153,6 +153,8 @@ enum L10nKey: String, CaseIterable {
     case voiceEditDeletedSelection
     // WIN命令（2026-12-10 F13：语音「复制/粘贴/剪切」→ Cmd+C/V/X）。
     case voiceWinCommandCopy, voiceWinCommandPaste, voiceWinCommandCut
+    // 回车命令（2026-12-22：语音「回车/换行」→ 一次 Return）。
+    case voiceEnterCommandSent
     case voiceEditForegroundElevated, voiceEditAccessibilityDenied, voiceEditInjectFailed
     case voiceTargetedDeleted, voiceTargetedReplaced
     case voiceTargetedNotFound, voiceTargetedAmbiguous, voiceTargetedInvalid
@@ -551,6 +553,7 @@ enum Localization {
         .voiceWinCommandCopy: "Copy shortcut sent",
         .voiceWinCommandPaste: "Paste shortcut sent",
         .voiceWinCommandCut: "Cut shortcut sent",
+        .voiceEnterCommandSent: "Enter key sent",
         .voiceEditForegroundElevated: "Cannot delete in an elevated window",
         .voiceEditAccessibilityDenied: "Accessibility permission is not granted",
         .voiceEditInjectFailed: "Deletion may not have been applied; check the text field",
@@ -900,6 +903,7 @@ enum Localization {
         .voiceWinCommandCopy: "已发送复制",
         .voiceWinCommandPaste: "已发送粘贴",
         .voiceWinCommandCut: "已发送剪切",
+        .voiceEnterCommandSent: "已发送回车",
         .voiceEditForegroundElevated: "目标窗口权限较高，无法删除",
         .voiceEditAccessibilityDenied: "辅助功能权限未授予",
         .voiceEditInjectFailed: "删除可能未生效，请检查输入框",

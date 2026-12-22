@@ -860,6 +860,33 @@ void TestWinCommandParser() {
     expect("。。", std::nullopt);
 }
 
+// 回车命令（2026-12-22）：「回车 / 换行」→ 一次 Return。整句白名单与 macOS
+// VoiceEditParser.isEnterCommand 同向量（归一化：空白/尾标点/礼貌前缀/语气尾）。
+void TestEnterCommandParser() {
+    const char* positives[] = {
+        "回车", "换行", "请回车", "帮我换行", "请帮我换行。", "回车。", "换行！",
+        "回车吧", "  换行  ", "回车一下", "换行一下", "按回车", "按一下回车",
+        "按换行", "换行键", "回车键", "换一行", "换个行", "回车换行", "敲回车",
+        "回 车",
+    };
+    for (const char* text : positives) {
+        if (!IsEnterCommand(text)) {
+            std::printf("FAIL enter command (unexpected false): '%s'\n", text);
+            assert(false && "enter command mismatch");
+        }
+    }
+    const char* negatives[] = {
+        "请把回车键改成红色", "按回车键发送消息", "换行符", "换一行试试",
+        "回车键在哪", "回", "", "。。", "回车键和换行键", "回车吧回车",
+    };
+    for (const char* text : negatives) {
+        if (IsEnterCommand(text)) {
+            std::printf("FAIL enter command (unexpected true): '%s'\n", text);
+            assert(false && "enter command mismatch");
+        }
+    }
+}
+
 // 选区删除资格与 auto 盲删窗判定（双端同判定，macOS 同名用例钉同一组向量）。
 void TestVoiceEditSelectionDeleteAndWindow() {
     // 选区删除资格 = 字段可读 + 选区非空 + 非密码框 + 非只读控件。
@@ -1333,6 +1360,50 @@ void TestWinCommandCoordinatorInjectsShortcut() {
     assert(harness.PasteText("请复制这段话", 145));
     assert(harness.input().pasted_text == "请复制这段话");
     assert(harness.input().sent_key_combos.size() == 3);
+}
+
+// 回车命令（2026-12-22）：「回车/换行」→ 注入一次 Enter；命令轮不粘贴正文；
+// 含关键词的普通句子照常上屏；回车后注入记录按 auto_enter 口径记入换行。
+void TestEnterCommandCoordinatorInjectsReturn() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceEditHarness harness(config);
+    harness.focus().state = VerifiedField("");
+    assert(harness.PasteText("开始回车", 151));  // 普通文本含「回车」不被吞
+    assert(harness.input().pasted_text == "开始回车");
+    assert(harness.input().sent_key_combos.empty());
+
+    assert(harness.RunCommand("回车", 152));
+    assert(harness.input().sent_key_combos.size() == 1);
+    assert(harness.input().sent_key_combos.back() == "Enter");
+    assert(harness.input().pasted_text == "开始回车");  // 命令轮不写正文
+    assert(harness.ui().timed_messages.back() ==
+           WithToastDuration(Tr(StringId::kVoiceEnterCommandSent, harness.language())));
+    assert(harness.ui().statuses.back() == "Ready");
+
+    assert(harness.RunCommand("换行", 153));
+    assert(harness.input().sent_key_combos.size() == 2);
+    assert(harness.input().sent_key_combos.back() == "Enter");
+
+    // 含关键词但非整句 → 不吞轮，照常粘贴。
+    assert(harness.PasteText("请把回车键改成红色", 154));
+    assert(harness.input().pasted_text == "请把回车键改成红色");
+    assert(harness.input().sent_key_combos.size() == 2);
+
+    // 回车后注入记录按 auto_enter 口径记换行：后续「删除最后两个字」
+    // 连同换行一并删（2 字 + 换行 = 3 次退格）。
+    VoiceEditHarness h2(config);
+    h2.focus().state = VerifiedField("你好世界");
+    assert(h2.PasteText("你好世界", 155));
+    assert(h2.RunCommand("回车", 156));
+    assert(h2.input().sent_key_combos.back() == "Enter");
+    h2.focus().state = VerifiedField("你好世界\n");
+    assert(h2.RunCommand("删除最后两个字", 157));
+    assert(h2.input().sent_key_combos.size() == 4);
+    for (std::size_t i = 1; i < 4; ++i) {
+        assert(h2.input().sent_key_combos[i] == "Backspace");
+    }
 }
 
 // verify_mode=strict 且 UIA 不可读：一律拒绝（无任何注入）。
@@ -3167,6 +3238,7 @@ void RunVoiceEditTests() {
     TestVoiceEditPlannerUnverified();
     TestVoiceEditVerifyModeNames();
     TestWinCommandParser();
+    TestEnterCommandParser();
     TestVoiceEditSelectionDeleteAndWindow();
     TestVoiceEditAnchorLocator();
     TestVoiceEditAnchorPlanner();
@@ -3193,6 +3265,7 @@ void RunVoiceEditTests() {
     TestVoiceEditCoordinatorSelectionDeleteRecordLifecycle();
     TestVoiceEditCoordinatorUnreadableRejectsByDefault();
     TestWinCommandCoordinatorInjectsShortcut();
+    TestEnterCommandCoordinatorInjectsReturn();
     TestVoiceEditCoordinatorStrictRejectsUnreadable();
     TestVoiceEditCoordinatorDisabledPastesNormally();
     TestVoiceEditCoordinatorElevatedForegroundSkipsPaste();

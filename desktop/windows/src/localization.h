@@ -678,6 +678,8 @@ enum class StringId {
     kFeedbackEmpty,
     kFeedbackSuccess,
     kFeedbackFailed,
+    // 回车命令（2026-12-22：「回车 / 换行」→ 一次 Return）；只能在末尾追加。
+    kVoiceEnterCommandSent,
 };
 
 // 返回 UTF-8 本地化文本

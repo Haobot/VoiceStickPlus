@@ -10,7 +10,7 @@ namespace voicestick {
 namespace {
 
 constexpr std::size_t kStringCount =
-    static_cast<std::size_t>(StringId::kFeedbackFailed) + 1;
+    static_cast<std::size_t>(StringId::kVoiceEnterCommandSent) + 1;
 
 using StringTable = std::array<std::string_view, kStringCount>;
 
@@ -724,6 +724,7 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kFeedbackEmpty)] = "Please enter your feedback first.";
     table[Index(StringId::kFeedbackSuccess)] = "Feedback submitted. Thank you!";
     table[Index(StringId::kFeedbackFailed)] = "Could not submit feedback. Please try again later.";
+    table[Index(StringId::kVoiceEnterCommandSent)] = "Enter key sent";
     return table;
 }
 
@@ -1379,6 +1380,7 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kFeedbackEmpty)] = "请先输入反馈内容。";
     table[Index(StringId::kFeedbackSuccess)] = "反馈已提交，感谢您的反馈！";
     table[Index(StringId::kFeedbackFailed)] = "反馈提交失败，请稍后重试。";
+    table[Index(StringId::kVoiceEnterCommandSent)] = "已发送回车";
     return table;
 }
 

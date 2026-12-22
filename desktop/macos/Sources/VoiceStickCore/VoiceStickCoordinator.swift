@@ -2187,6 +2187,8 @@ public final class VoiceStickCoordinator {
         if handleVoiceEditCommandIfMatched(text) { return }
         // WIN命令（2026-12-10 F13）：「复制/粘贴/剪切」→ 前台应用 Cmd+C/V/X。
         if handleWinCommandIfMatched(text) { return }
+        // 回车/换行命令（2026-12-22）：整句「回车/换行」→ 前台输入一次 Return。
+        if handleEnterCommandIfMatched(text) { return }
         // targeted 编辑（删除/替换最近一次输入中的指定词）：旧解析器优先、targeted
         // 其次（互不重叠）；同样命中即整轮接管并 return。
         if handleVoiceTargetedEditIfMatched(text, allowAlign: allowTargetedAlign) { return }
@@ -3259,6 +3261,53 @@ public final class VoiceStickCoordinator {
                 guard let self else { return }
                 self.statusController.showTimedMessage(
                     self.voiceEditText(key), duration: 2.0,
+                    deviceID: self.activeDeviceID)
+            }
+        }
+        return true
+    }
+
+    /// 回车/换行命令（2026-12-22）：「回车」「换行」等整句白名单命中 → 向前台
+    /// 应用输入一次 Return 键（多行文本换到下一行；聊天/提示词输入触发发送执行）。
+    /// 与 WIN命令同一道闸（focused_app + voice_edit.enabled）；不读任何文本（无需
+    /// L1 校验）；无辅助功能权限时明确提示（CGEvent 注入会被静默丢弃）。
+    private func handleEnterCommandIfMatched(_ text: String) -> Bool {
+        let settings = config.voiceEdit
+        guard settings.enabled else { return false }
+        guard outputProfile(for: activeDeviceID).target == .focusedApp else { return false }
+        guard VoiceEditParser.isEnterCommand(text) else { return false }
+
+        // === 命中指令：本轮由回车命令接管，绝不进入精修/翻译/粘贴 ===
+        pastedFinalText = true
+        pendingClarification = nil
+        finishEditTracking(status: EditTrackingStatus.skipped, editedSpan: nil)
+        cancelStreamingRefinement()
+
+        guard isProcessTrusted?() ?? false else {
+            finishVoiceEditCommandRound()
+            NSLog("enter_command spec=enter result=failure code=accessibility_denied")
+            showVoiceEditFailureToast(.accessibilityDenied)
+            return true
+        }
+        guard let spec = KeySpec.parse("enter") else {
+            // KeySpec 白名单恒支持 enter；防御性收尾后放弃（不注入任何东西）。
+            finishVoiceEditCommandRound()
+            NSLog("enter_command spec=enter parse_failed")
+            return true
+        }
+        // 注入记录语义与 auto_enter 一致：这次 Return 在已注入文本后多了一个换行，
+        // 后续「删除最后 N 个字/句」把它与 auto_enter 换行同等对待（一并吃掉，
+        // 不留空行）。字段实际没有换行时定位器按既有裸回落处理，不影响安全。
+        lastInjection?.pressedEnter = true
+        finishVoiceEditCommandRound()
+        NSLog("enter_command spec=%@ sent", spec.displayText)
+        voiceEditInjectionQueue.async { [weak self] in
+            guard let self else { return }
+            self.inputInjector.sendKeyCombo(spec)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.statusController.showTimedMessage(
+                    self.voiceEditText("voiceEnterCommandSent"), duration: 2.0,
                     deviceID: self.activeDeviceID)
             }
         }

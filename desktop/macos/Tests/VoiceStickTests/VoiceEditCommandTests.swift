@@ -659,6 +659,21 @@ private func runWinCommandParserTests() {
     check(VoiceEditParser.parseWinCommand("。。") == nil, "winCommand: 纯标点")
 }
 
+// ---- 回车命令（2026-12-22）：「回车 / 换行」整句白名单（与 Windows IsEnterCommand 同向量）----
+private func runEnterCommandParserTests() {
+    for text in ["回车", "换行", "请回车", "帮我换行", "请帮我换行。", "回车。", "换行！",
+                 "回车吧", "  换行  ", "回车一下", "换行一下", "按回车", "按一下回车",
+                 "按换行", "换行键", "回车键", "换一行", "换个行", "回车换行", "敲回车",
+                 "回 车"] {
+        check(VoiceEditParser.isEnterCommand(text), "enterCommand: 命中 \"\(text)\"")
+    }
+    // 非整句/含关键词的正常口述一律不命中（按普通文本上屏）。
+    for text in ["请把回车键改成红色", "按回车键发送消息", "换行符", "换一行试试",
+                 "回车键在哪", "回", "", "。。", "回车键和换行键", "回车吧回车"] {
+        check(!VoiceEditParser.isEnterCommand(text), "enterCommand: 不命中 \"\(text)\"")
+    }
+}
+
 func runVoiceEditCommandTests() {
     runVoiceEditParserPositiveTests()
     runVoiceEditParserNegativeTests()
@@ -667,4 +682,5 @@ func runVoiceEditCommandTests() {
     runVoiceEditCaretFallbackTests()
     runVoiceEditSelectionDeleteTests()
     runWinCommandParserTests()
+    runEnterCommandParserTests()
 }

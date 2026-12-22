@@ -494,6 +494,43 @@ std::optional<VoiceWinCommand> ParseWinCommand(std::string_view text) {
     return std::nullopt;
 }
 
+// ============================ 公开 API：回车命令 ============================
+// （2026-12-22：语音「回车 / 换行」→ 前台应用一次 Return；归一化与礼貌前缀/
+//   语气尾剥离口径同 ParseWinCommand，白名单与 macOS isEnterCommand 逐字对齐。）
+
+bool IsEnterCommand(std::string_view text) {
+    std::string command = NormalizeCommandText(text);
+    if (command.empty() || GraphemeCount(command) > kMaxCommandGraphemes) {
+        return false;
+    }
+    for (const auto prefix : kPolitePrefixes) {
+        if (StartsWith(command, prefix)) {
+            command.erase(0, prefix.size());
+            break;
+        }
+    }
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto particle : kTrailingParticles) {
+            if (StripSuffix(&command, particle)) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    // 白名单刻意收窄且必须整句命中：正常口述里带「回车/换行」的句子照常上屏。
+    constexpr std::string_view kEnterForms[] = {
+        "回车", "回车键", "回车一下", "按回车", "按一下回车", "敲回车",
+        "换行", "换行键", "换行一下", "按换行", "换一行", "换个行",
+        "回车换行",
+    };
+    for (const auto form : kEnterForms) {
+        if (command == form) return true;
+    }
+    return false;
+}
+
 // ============================ 公开 API：校验模式 ============================
 
 VoiceEditVerifyMode VoiceEditVerifyModeFromName(std::string_view name,

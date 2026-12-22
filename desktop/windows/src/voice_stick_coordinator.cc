@@ -2524,6 +2524,8 @@ void VoiceStickCoordinator::FinishWithFinalText(const std::string& text) {
     if (HandleVoiceEditIfMatched(text)) return;
     // WIN命令（2026-12-10 F13）：「复制/粘贴/剪切」→ 前台应用 Ctrl+C/V/X。
     if (HandleWinCommandIfMatched(text)) return;
+    // 回车/换行命令（2026-12-22）：整句「回车/换行」→ 前台输入一次 Return。
+    if (HandleEnterCommandIfMatched(text)) return;
     // targeted 编辑（删除/替换最近一次输入中的指定词）：旧解析器优先、targeted 其次。
     if (HandleVoiceTargetedEditIfMatched(text)) return;
     // 保存 ASR 原文作为 finalizing watchdog 的回退文本：后续 translate/refine 任一环节

@@ -1061,3 +1061,25 @@ completePendingPaste 注入「。」）与 C 交叉——注入文本恰为「�
 **实现落点（双端同构）**：macOS `VoiceTargetedDomain.swift`（域+序数+光标平移）/`VoiceEditOrdinalReply.swift`（应答）+ `VoiceTargetedEdit.swift`（位置/选择器/失败码）+ `VoiceEditCommand.swift`（尾删降级+isUndoPhrase）+ 协调器（pending/undo 状态机、TakeOver/域执行/记录维护/光标平移接线）；Windows `voice_targeted_domain.{h,cc}`（域+序数应答+光标平移+映射，**单文件**承载——与 macOS 双文件的落点差异）+ `voice_targeted_edit`/`voice_edit_command`/`voice_edit_anchor` 同构 + 协调器 tail.cc（`TakeOverTargetedCommand` 接管主体、`HandlePendingClarificationIfMatched`/`ExecuteClarifiedReply`、`TryHandleVoiceEditUndo`/`Execute`/`FinalizeVoiceEditUndo`、`ComputeTailUndoIngredients`/`RecordTail*`、`ApplyTargetedRecordMaintenance`）+ `focus_text_reader`（`ReadFocusedFieldFullText` 全文 ≤200k + `SelectAndReadBackAbsolute`/`MoveCaretToAbsolute` + `VoiceEditFieldState` 增 full_text/full_truncated/caret_abs_utf16）+ `app_config` field_scope + localization 7 新文案。
 
 **测试（双端同向量）**：macOS 新增 `VoiceTargetedDomainTests`（域规则表/光标平移/序数应答全形态）+ 位置/越界计划向量 + 尾删降级向量 10 组 + 撤销短语 9 组 + 协调器级三套件（追问 11 组、整框+记录维护+超长+光标 8 组、撤销 5 组）+ 既有用例按有意变化更新（手工改动 notFound、真不符后整框 notFound、锚定歧义退整框追问、未落地重试 select(2,0)、对齐回退多一次门控读、T5b/T15 field_scope=false 回归）；`swift run VoiceStickTests` PASSED 2116/2116（批次 1 基线 1850）。Windows 纯逻辑同向量（位置/域/光标/应答/撤销短语/降级七组，本机 clang++ 链接临时 main 全绿，src 四纯逻辑文件 -Wall 零警告）；协调器级（`_WIN32` Fake 补全文读取/绝对选区）与平台 UIA 路径 **待 Windows 机 MSVC 编译+CTest 验证**（TODO(win) 标注：focus_text_reader 全文/绝对选区、coordinator tail 域解析与 undo 接线、localization/settings/CMake、core_tests WIN32 段）。
+
+
+---
+
+## 18. 2026-12-22 增补：语音「回车 / 换行」命令
+
+**需求**：说「回车」或「换行」→ 向当前输入环境输入一次回车；多行文本场景光标换到下一行，提示词/聊天输入场景触发发送执行；不得被当作普通文本上屏。
+
+**决策（原文待确认点的落地）**：不区分「换行」与「发送」两个口令——两者都是**一次不带修饰键的 Return**，由目标应用决定语义（多行编辑框 = 换行；聊天/提示词输入框 = 发送/执行），与原文「输入一次回车」一致；不做 Shift+Enter 等特殊分支。仅 `focused_app` 输出 + `[voice_edit].enabled` 打开（与 WIN 命令同一道闸，不新增配置项）；字幕/微信输入法模式按原链路处理；`voice_edit.enabled=false` 时「回车/换行」按普通文本粘贴（与其它语音编辑指令一致）。
+
+**解析**：`VoiceEditParser.isEnterCommand` / `IsEnterCommand`（纯逻辑，双端逐字对齐）——整句白名单：
+`回车、回车键、回车一下、按回车、按一下回车、敲回车、换行、换行键、换行一下、按换行、换一行、换个行、回车换行`；归一化口径同 WIN 命令（去空白/尾标点，剥一层礼貌前缀「请/帮我/麻烦」与语气尾「吧/啊/呀/哦/嘛」）。必须整句命中：含这些词的长句照常上屏。刻意不收「发送/确认」等同义口令（误触发面大，需求未要求）。
+
+**接线**：macOS `finishWithFinalText` 在 WIN 命令之后调 `handleEnterCommandIfMatched`；Windows `FinishWithFinalText` 与 finalizing watchdog 两处同样在 WIN 命令后调 `HandleEnterCommandIfMatched`。命中即 `pastedFinalText=true` / 清 pending / 结束编辑追踪 / 取消流式精修（不进精修、翻译、粘贴、会话历史），`finishVoiceEditCommandRound` → ready。权限/前台提权检查与 WIN 命令同：无辅助功能权限 → `accessibility_denied` toast；Windows 高完整性前台 → 提权提示；零注入。
+
+**注入**：`KeySpec.parse("enter")` / `ParseKeySpec("enter")` → 一次 Return（macOS CGKeyCode 36；Windows VK_RETURN + scan code），经既有 `sendKeyCombo`。Toast：`voiceEnterCommandSent`（「已发送回车」/「Enter key sent」）。
+
+**注入记录维护**：命中后 `lastInjection.pressedEnter = true`（= auto_enter 的换行语义）：后续「删除最后 N 个字/句」会把这个换行与 auto_enter 换行同等计入/一并吃掉，不留空行；字段实际无换行时定位器按既有裸回落处理（安全不变）。
+
+**文件**：macOS `VoiceEditCommand.swift`（isEnterCommand + 白名单）、`VoiceStickCoordinator.swift`（handleEnterCommandIfMatched + final 入口接线）、`Localization.swift`（voiceEnterCommandSent）；Windows `voice_edit_command.{h,cc}`（IsEnterCommand）、`voice_stick_coordinator.{h,cc}` / `voice_stick_coordinator_tail.cc`（HandleEnterCommandIfMatched + 两处入口）、`localization.{h,cc}`（kVoiceEnterCommandSent）。测试：macOS `VoiceEditCommandTests`（31 组向量）+ `CoordinatorFsmTests.runVoiceEnterCommandCoordinatorTests`（20 条断言）；Windows `TestEnterCommandParser` 同向量 + `_WIN32` 协调器用例 `TestEnterCommandCoordinatorInjectsReturn`。
+
+**验证（2026-12-22）**：`swift build` 通过；`swift run VoiceStickTests` PASSED 2611/2611（基线 2560，+51）。Windows 纯逻辑本机 `clang++ -std=c++20` 链接 `core_tests_voice_edit.cc` 运行通过（含 TestEnterCommandParser），`voice_edit_command.cc` `-Wall -Wextra -Werror -fsyntax-only` 通过；**Windows MSVC 构建/CTest 与双端真机验收待补**（本轮在 macOS 上执行，无 Windows 主机）。

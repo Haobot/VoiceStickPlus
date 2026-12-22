@@ -684,6 +684,90 @@ func runVoiceEditCoordinatorTests() {
                "voiceEdit: 无权限 toast key")
 }
 
+// ---- 回车命令（2026-12-22）：「回车 / 换行」→ 前台输入一次 Return ----
+
+func runVoiceEnterCommandCoordinatorTests() {
+    // 「回车」→ 注入一次 Enter（无修饰键）；命令轮不粘贴正文、回 ready、toast。
+    var h = makeVoiceEditHarness()
+    h.asr.onFinal?("回车")
+    pumpMainRunLoop(0.3)
+    checkEqual(h.input.pastedTexts.count, 0, "enterCommand: 命令轮不粘贴")
+    checkEqual(h.input.sentKeyCombos.count, 1, "enterCommand: 回车注入 1 个按键")
+    checkEqual(h.input.sentKeyCombos.last?.displayText, "Enter", "enterCommand: 注入 Enter")
+    checkEqual(h.input.sentKeyCombos.last?.keyCode, KeySpec.parse("enter")?.keyCode,
+               "enterCommand: Enter 键码与 KeySpec 一致")
+    checkEqual(h.input.sentKeyCombos.last, KeySpec.parse("enter"),
+               "enterCommand: 不带修饰键（整 spec 与 KeySpec.parse(enter) 一致）")
+    checkEqual(h.sink.timedMessages.last, "voiceEnterCommandSent", "enterCommand: toast key")
+    check(h.coordinator.fsmSnapshot.contains("main=ready"), "enterCommand: 命令后回 ready")
+
+    // 「换行」走同一按键（目标应用决定：多行文本换到下一行，聊天输入触发发送）。
+    h.input.sentKeyCombos.removeAll()
+    h.asr.onFinal?("换行")
+    pumpMainRunLoop(0.3)
+    checkEqual(h.input.sentKeyCombos.last?.displayText, "Enter",
+               "enterCommand: 换行同样注入 Enter")
+    checkEqual(h.input.sentKeyCombos.count, 1, "enterCommand: 换行只注入一次")
+    checkEqual(h.input.pastedTexts.count, 0, "enterCommand: 换行命令不粘贴")
+
+    // 含关键词的长句不吞轮，照常上屏。
+    h.input.sentKeyCombos.removeAll()
+    h.asr.onFinal?("请把回车键改成红色")
+    pumpMainRunLoop(0.2)
+    checkEqual(h.input.pastedTexts.last, "请把回车键改成红色",
+               "enterCommand: 含关键词长句照常上屏")
+    checkEqual(h.input.sentKeyCombos.count, 0, "enterCommand: 长句零按键注入")
+
+    // 字幕模式不拦截（仅 focused_app 生效），命令文本按普通文本走字幕链路。
+    h = makeVoiceEditHarness()
+    var subtitleConfig = AppConfig.defaults
+    subtitleConfig.defaultOutputProfile.target = .subtitle
+    h.coordinator.updateConfig(subtitleConfig)
+    h.asr.onFinal?("回车")
+    pumpMainRunLoop(0.2)
+    checkEqual(h.input.sentKeyCombos.count, 0, "enterCommand: 字幕模式零按键注入")
+    checkEqual(h.input.pastedTexts.count, 0, "enterCommand: 字幕模式不粘贴")
+
+    // 功能关闭：命令文本按普通文本正常上屏（完全回到现状）。
+    h = makeVoiceEditHarness()
+    var disabledConfig = AppConfig.defaults
+    disabledConfig.voiceEdit.enabled = false
+    h.coordinator.updateConfig(disabledConfig)
+    h.asr.onFinal?("回车")
+    pumpMainRunLoop(0.2)
+    checkEqual(h.input.pastedTexts.last, "回车", "enterCommand: 关闭后命令文本正常上屏")
+    checkEqual(h.input.sentKeyCombos.count, 0, "enterCommand: 关闭后零按键注入")
+
+    // 辅助功能权限缺失 → accessibility_denied，零注入。
+    h = makeVoiceEditHarness()
+    h.coordinator.isProcessTrusted = { false }
+    h.asr.onFinal?("回车")
+    pumpMainRunLoop(0.2)
+    checkEqual(h.input.sentKeyCombos.count, 0, "enterCommand: 无辅助功能权限零注入")
+    checkEqual(h.sink.timedMessages.last, "voiceEditAccessibilityDenied",
+               "enterCommand: 无权限 toast key")
+
+    // 回车后注入记录按 auto_enter 口径记入换行：后续「删除最后两个字」
+    // 连换行一并删（2 字 + 换行 = 3 次退格），不留空行。
+    h = makeVoiceEditHarness()
+    var noEnterConfig = AppConfig.defaults
+    noEnterConfig.autoEnter = false
+    h.coordinator.updateConfig(noEnterConfig)
+    h.asr.onFinal?("你好世界")
+    pumpMainRunLoop(0.1)
+    h.field.state = FocusedFieldState(text: "你好世界", caretUTF16: 4, selectionLength: 0)
+    h.input.sentKeyCombos.removeAll()
+    h.asr.onFinal?("回车")
+    pumpMainRunLoop(0.3)
+    checkEqual(h.input.sentKeyCombos.last?.displayText, "Enter", "enterCommand: 注入记录的 Enter")
+    h.field.state = FocusedFieldState(text: "你好世界\n", caretUTF16: 5, selectionLength: 0)
+    h.input.sentKeyCombos.removeAll()
+    h.asr.onFinal?("删除最后两个字")
+    pumpMainRunLoop(0.5)
+    checkEqual(h.input.sentKeyCombos, voiceEditBackspaces(3),
+               "enterCommand: 回车换行随尾删一并吃掉")
+}
+
 // ---- 语音编辑批次 2 交付 D：尾删定位失败降级为删光标前 N 字/句 ----
 
 func runVoiceEditCaretFallbackCoordinatorTests() {

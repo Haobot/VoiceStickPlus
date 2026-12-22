@@ -763,6 +763,9 @@ private:
     // 与语音编辑同一道闸（finalizing + focused_app + voice_edit.enabled）；不读文本，
     // 前台提权时提示提权而非假装成功。命中接管本轮，非指令返回 false。
     bool HandleWinCommandIfMatched(const std::string& text);
+    // 回车命令（2026-12-22）：整句「回车/换行」→ 前台应用一次 Return（多行文本
+    // 换到下一行；聊天/提示词输入触发发送执行）。与 WIN命令同一道闸；不读文本。
+    bool HandleEnterCommandIfMatched(const std::string& text);
     // targeted 编辑（删除/替换最近一次输入中的指定词；旧解析器优先、targeted 其次）。
     // 同样只在 finalizing 内接受；命中（含结构非法）即吞掉本轮并接管。
     bool HandleVoiceTargetedEditIfMatched(const std::string& text);

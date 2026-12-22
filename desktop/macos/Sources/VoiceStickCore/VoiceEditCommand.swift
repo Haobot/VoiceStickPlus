@@ -243,6 +243,33 @@ public enum VoiceEditParser {
         }
     }
 
+    /// 回车/换行命令整句白名单（2026-12-22；与 Windows IsEnterCommand 逐字对齐）：
+    /// 命中 → 向当前输入环境注入一次 Return 键。语义由目标应用决定（多行文本
+    /// 换到下一行；聊天/提示词输入框触发发送执行）。必须**整句**命中，含这些词
+    /// 的正常口述照常上屏。
+    private static let enterCommandForms: Set<String> = [
+        "回车", "回车键", "回车一下", "按回车", "按一下回车", "敲回车",
+        "换行", "换行键", "换行一下", "按换行", "换一行", "换个行",
+        "回车换行"
+    ]
+
+    /// 回车/换行命令（「回车」「换行」）：整句白名单命中返回 true（调用方按指令
+    /// 处理并吞轮），否则 false（按普通文本走原链路）。归一化口径与
+    /// parseWinCommand 一致：去空白/尾标点、剥一层礼貌前缀与语气尾。
+    public static func isEnterCommand(_ text: String) -> Bool {
+        var normalized = normalize(text)
+        guard !normalized.isEmpty, normalized.count <= kVoiceEditMaxCommandChars else {
+            return false
+        }
+        if let prefix = politePrefixes.first(where: { hasPrefix(Array(normalized), $0) }) {
+            normalized.removeFirst(prefix.count)
+        }
+        while let last = normalized.last, trailingParticles.contains(last) {
+            normalized.removeLast()
+        }
+        return enterCommandForms.contains(normalized)
+    }
+
     /// 整句解析：命中返回指令，否则 nil（调用方按原链路当普通文本处理）。
     /// - Parameters:
     ///   - text: ASR final 原文（可含尾部标点/首尾空白/全角数字）。
