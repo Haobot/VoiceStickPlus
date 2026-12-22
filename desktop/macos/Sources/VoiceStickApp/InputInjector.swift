@@ -7,6 +7,8 @@ final class InputInjector {
     /// 注意：独立 .app 的 TCC 身份与终端不同——从终端跑裸二进制会寄生终端的授权，
     /// 掩盖权限缺失，验收注入类功能必须用最终 .app 形态。
     var onAccessibilityPermissionMissing: (() -> Void)?
+    /// 每次 paste 自增；延迟发键前校验，防止上一次的定时器打进新一轮剪贴板内容。
+    private var pasteGeneration = 0
 
     func paste(text: String, pressEnter: Bool) {
         guard !text.isEmpty else { return }
@@ -18,17 +20,39 @@ final class InputInjector {
         pasteboard.prepareForNewContents(with: .currentHostOnly)
         pasteboard.setString(text, forType: .string)
         let temporaryChangeCount = pasteboard.changeCount
-        sendCommandV()
+        // 远控窗口（ToDesk 等）的剪贴板经网络异步同步到被控端：立即 Cmd+V 会
+        // 粘到上一份旧剪贴板（2026-12-23 ToDesk 实测：0s 延迟粘旧 URL，0.2s 起
+        // 粘到本次文本）。先等 settle 再发 Cmd+V，并延后还原剪贴板覆盖这个窗口。
+        // 非远控窗口 settle=0、restore=0.2s，与既有行为逐毫秒一致。
+        let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let settleDelay = RemoteDesktopClipboard.settleDelay(for: bundleID)
+        let restoreDelay = RemoteDesktopClipboard.restoreDelay(for: bundleID)
+        pasteGeneration += 1
+        let generation = pasteGeneration
 
-        if pressEnter {
-            NSLog("InputInjector auto_enter")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                self.releaseCommandKey()
-                self.sendReturn()
+        let sendPaste = { [weak self] in
+            guard let self, generation == self.pasteGeneration else { return }
+            self.sendCommandV()
+            if pressEnter {
+                NSLog("InputInjector auto_enter")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                    guard let self, generation == self.pasteGeneration else { return }
+                    self.releaseCommandKey()
+                    self.sendReturn()
+                }
             }
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+        if settleDelay > 0 {
+            NSLog("InputInjector paste remote_desktop bundle=%@ settle_ms=%d restore_ms=%d",
+                  bundleID ?? "nil", Int(settleDelay * 1000), Int(restoreDelay * 1000))
+            DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay, execute: sendPaste)
+        } else {
+            sendPaste()
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay + restoreDelay) { [weak self] in
+            guard let self, self.pasteGeneration == generation else { return }
             guard pasteboard.changeCount == temporaryChangeCount else { return }
 
             pasteboard.prepareForNewContents(with: .currentHostOnly)

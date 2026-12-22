@@ -3094,7 +3094,10 @@ public final class VoiceStickCoordinator {
         if !shouldPressEnter, SpokenPunctuation.isPairSymbol(text),
            isProcessTrusted?() ?? false {
             let generation = voiceEditGeneration
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            // 远控窗口的 Cmd+V 被 InputInjector 延后 settleDelay 才发出；
+            // 回移 Left 必须排在它之后，否则光标会先左移、文字随后才落进对端。
+            let caretDelay = RemoteDesktopClipboard.pairSymbolCaretDelay(for: lastInjection?.appID)
+            DispatchQueue.main.asyncAfter(deadline: .now() + caretDelay) { [weak self] in
                 guard let self, self.voiceEditGeneration == generation else { return }
                 NSLog("pair caret: move left after injection len=%d", text.utf8.count)
                 self.inputInjector.sendKeyCombo(
