@@ -1,0 +1,49 @@
+# 固件性能基线（2026-12-23）
+
+> 用途：后续优化/重构的对照基准。**下表多为已有真机文档值，不是本轮重测**；标注「待补」的才是缺口。
+> 相关：`Doc/Plan/firmware-optimization-2026-12-23.md`。
+
+## 1. 已实测基线（引用既有真机证据）
+
+| 指标 | 基线 | 来源 |
+|---|---|---|
+| 松键→浮窗 | **18–62 ms** | `Doc/Expe/voice-input-latency-root-cause-chain-2026-10-12.md:57` |
+| 松键→粘贴 | **0.44–0.48 s**（含 0.4 s 确认倒计时） | 同上:59 |
+| 音频送达速率 | **26 fps 实时**（span≈说话时长） | 同上:56 |
+| boot 内部堆 | **94.5 KB**（NimBLE host 堆搬 PSRAM 后；原 46.6 KB） | `Doc/Plan/wifi-provisioning-cos-ota.md:183` |
+| OTA 吞吐 | 19–30 kB/s（42–66 s 波动）；最终实测 55.8 s / 22 kB/s @ 1,304,016 B | 同上:176/212 |
+| boot→广播 | ~1 s（主机日志反推） | `Doc/Expe/claude-memory-distilled.md:280` |
+| app bin | 1,890,247 B（app 分区 3 MB，约 40% 余量） | `idf.py size` / `firmware/size-budget.json` |
+| flash_code / flash_rodata | 1,316,720 / 412,304 B | 同上 |
+| used_diram | 177,455 B（51.92%） | 同上 |
+| host 单测 | 9 个目标全过，`app_logic` 为 2026-12-23 新增 | `firmware/components/gateway/test/run_tests.py` |
+
+## 2. 可重复采集的设备端/主机端日志点
+
+| 指标 | 日志特征（举例） | 代码 |
+|---|---|---|
+| 首帧就绪 | `latency: first frame enqueued <us> after pipeline start` | `audio_pipeline.c:807` |
+| 会话初始化分项 | `latency: init_i2s <us>` / `init_codec <us>` / `init_opus <us>` | `audio_pipeline.c:1033/1041/1061` |
+| 松键→会话停止 | `stop_recording session=<n> down_age_ms=<ms>` | `main.c:937` |
+| boot 堆水位 | `heap after ui_status_init: free=… largest=…` / `heap after voice_net_init: …` / `Voice Stick booted …` | `main.c:3166/3177/3264` |
+| OTA | `ota download done: bytes=… time=… ms throughput=… kB/s` | `voice_net_ota.c:473` |
+| BLE 连接参数背景 | `conn updated: status=… interval=… latency=… timeout=…` | `voice_ble.c:1328` |
+| 桌面端音频 | `Audio stream summary frames=N span=Xs recording=Ys`、`Button up duration_ms` | macOS `AppFileLog` / Windows 日志 |
+
+采集方式：设备侧 `idf.py -p PORT monitor`（或 `python3 scripts/idf_cli.py -s`），主机侧读 `VoiceStickApp.log` / Windows 日志；
+同一次会话要同时保留两端的锚点（`first frame enqueued` + `Audio stream summary` + `stop_recording`）。
+
+## 3. 建议阈值（暂定回归红线，尚非 CI 硬门禁）
+
+- 松键→浮窗 **P95 ≤ 200 ms**（基线 18–62 ms）。
+- 松键→粘贴 **P95 ≤ 0.6 s**（0.4 s 产品确认倒计时 + 0.2 s 余量）。
+- 音频送达 **≥ 25 fps**，`span ≤ 1.05 × recording`。
+- boot 内部堆 **≥ 80 KB**，OTA start 内部堆 **≥ 70 KB**（当前 94.5 KB / 84.9 KB）。
+- 体积门禁：以 `firmware/size-budget.json` 为准（total 2.2 MB / flash_code 1.6 MB / rodata 0.5 MB / DIRAM ratio 0.60）。
+
+## 4. 待补（尚无数据，不可写成已验证）
+
+- 上述延迟的 **P50/P95 分布**（现有为区间值）；
+- **CPU 占用**（`vTaskGetRunTimeStats` 等）；
+- **boot→广播** 重复 5 次样本（现有仅 ~1 s 的反推值）；
+- **-O2 vs -Og** 的真机 A/B（当前只有静态 size 数据）。

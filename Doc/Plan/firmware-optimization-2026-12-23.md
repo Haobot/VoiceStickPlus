@@ -98,6 +98,5 @@
 
 1. **继续拆 main.c**：剩 `app_event_loop` / 按键手势 / 电源定时器 / control 命令（NVS 设置、gateway 桥已拆）；
    每步新增 host 向量并保持协议契约 fixture 全绿。目标 main.c 只留 `app_main` 装配。
-2. **延迟基线/预算**：消费现有 `latency: first frame enqueued`、`stop_recording`、audio stream summary、
-   OTA 吞吐日志；记录 P50/P95 与 heap 高水位（下一步）。
+2. **延迟基线/预算**：已建立 `Doc/Plan/firmware-latency-baseline-2026-12-23.md`（引用既有真机值 + 日志特征 + 暂定阈值）；P50/P95 与 heap 高水位分布仍待真机采集。
 3. **真机 A/B**：-O2 vs -Og 的 CPU/延迟/功耗对比；本次未测，结论只能写「静态体积变化」。
