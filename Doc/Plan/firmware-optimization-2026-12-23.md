@@ -123,6 +123,8 @@
 - 已加可重复采集工具 `scripts/e2e_test/firmware_latency_bench.py`（`--self-test` 过）；用它复测 app_ota 构建
   N=10：boot→广播 p50 998 / p95 1006 ms，init_codec p50 28908 / p95 29702 µs，
   first_frame p50 68447 / p95 69265 µs。结果与采集方法见 latency-baseline 文档。
+- 同日给 `firmware_latency_bench.py` 加 host 端 `remote_button_down` → 首个 audio_tx 通知延迟（10 条）：
+  首条冷 309.2ms，其余 85.8–117.8ms（p50 94.5ms）——首次包含冷启动，不应把 p95 309.2 当稳态。
 
 
 ### 2.10 第五批：OTA 回调域 → `app_ota` 组件

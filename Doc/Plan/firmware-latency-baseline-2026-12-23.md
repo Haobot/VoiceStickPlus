@@ -30,10 +30,13 @@
 | init_codec (µs) | 29106.9 | 28908 | 29702 | 28797–29702 |
 | init_opus (µs) | 926.3 | 843 | 1760 | 755–1760 |
 | first frame enqueued (µs) | 67438 | 68447 | 69265 | 63038–69265 |
+| host remote_down→first audio_tx (ms) | 117.6 | 94.5 | 309.2 | 85.8–309.2（首条冷 309.2；其余 85.8–117.8） |
 
 采集方法：脚本通过 pyserial 开串口复位读设备 `advertising as VS-…` 毫秒戳 10 次；再用 bleak 订阅 state_tx/audio_tx，
 做 10 次 `remote_button_down` 1s→up 的 remote 录音，从串口解析 `latency:` 行（脚本 `--self-test` 覆盖解析/百分位）。
 N=10 只够初版 P50/P95，仍不是长期分布；采集前需退出 VoiceStick.app（避免它占用 state_tx 订阅）。
+host 端 `remote_button_down` → 首个 audio_tx 通知的 10 条样本：首条冷 309.2ms，其余 85.8–117.8ms；
+所以不能只看 p95=309.2 当稳态（应看暖机后或标注首条）。
 
 ## 2. 可重复采集的设备端/主机端日志点
 

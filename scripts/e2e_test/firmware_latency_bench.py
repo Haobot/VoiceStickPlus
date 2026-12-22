@@ -107,6 +107,12 @@ async def collect_audio(port, device_id, sessions, hold_ms=1000):
     s.rts = False
     buf = bytearray()
     done = threading.Event()
+    host_first_ms = []
+    first_audio_ts = [None]
+
+    def on_audio(*_args):
+        if first_audio_ts[0] is None:
+            first_audio_ts[0] = time.monotonic()
 
     def rd():
         while not done.is_set():
@@ -125,10 +131,12 @@ async def collect_audio(port, device_id, sessions, hold_ms=1000):
         p = wi.WifiProgress()
         async with BleakClient(dev, timeout=20) as c:
             await c.start_notify(wi.STATE_TX_UUID, lambda h, d: p.feed(wi.parse_state_frame(bytes(d)) or {}))
-            await c.start_notify(AUDIO_TX_UUID, lambda *a: None)
+            await c.start_notify(AUDIO_TX_UUID, on_audio)
             await asyncio.sleep(.8)
             for i in range(sessions):
                 req = 8000 + i
+                first_audio_ts[0] = None
+                t0 = time.monotonic()
                 await c.write_gatt_char(wi.CONTROL_RX_UUID, json.dumps(
                     {'event': 'remote_button_down', 'button': 'primary', 'request_id': req}).encode(),
                     response=False)
@@ -137,12 +145,15 @@ async def collect_audio(port, device_id, sessions, hold_ms=1000):
                     {'event': 'remote_button_up', 'button': 'primary', 'request_id': req}).encode(),
                     response=False)
                 await asyncio.sleep(.8)
-                print('audio session %d/%d done' % (i + 1, sessions), flush=True)
+                if first_audio_ts[0] is not None:
+                    host_first_ms.append(round((first_audio_ts[0] - t0) * 1000.0, 1))
+                print('audio session %d/%d done%s' % (i + 1, sessions,
+                      ' host_first=%.1fms' % host_first_ms[-1] if host_first_ms else ''), flush=True)
     finally:
         done.set()
         time.sleep(.2)
         s.close()
-    return bytes(buf).decode(errors='replace').replace('\r', '')
+    return bytes(buf).decode(errors='replace').replace('\r', ''), host_first_ms
 
 
 def self_test():
@@ -171,9 +182,10 @@ def main():
     if a.self_test:
         return self_test()
     boot = collect_boot_samples(a.port, a.boot_samples) if a.boot_samples else []
-    text = asyncio.run(collect_audio(a.port, a.device_id, a.sessions, a.hold_ms))
-    if text is None:
+    got = asyncio.run(collect_audio(a.port, a.device_id, a.sessions, a.hold_ms))
+    if got is None:
         return 1
+    text, host_first = got
     m = parse_metrics(text)
     report = {
         'created': time.strftime('%Y-%m-%d %H:%M:%S'),
@@ -182,6 +194,8 @@ def main():
         'boot_samples': boot,
         'audio': {k: summary(v) for k, v in m.items()},
         'audio_samples': m,
+        'host_remote_down_to_first_audio_ms': summary(host_first),
+        'host_remote_down_to_first_audio_samples': host_first,
     }
     Path(a.out).write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(json.dumps(report, ensure_ascii=False, indent=2))
