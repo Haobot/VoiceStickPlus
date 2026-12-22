@@ -53,3 +53,13 @@ extern esp_timer_handle_t s_side_double_click_timer;
 extern uint32_t s_side_pending_duration_ms;
 
 esp_err_t init_gpio_button(gpio_num_t gpio_num, button_handle_t *button);
+
+#define ORIENTATION_THRESHOLD_G      0.5f
+#define ORIENTATION_CONFIRM_COUNT    2
+typedef enum {
+    DISPLAY_ORIENTATION_NORMAL = 0,
+    DISPLAY_ORIENTATION_UPSIDE_DOWN = 1,
+} display_orientation_t;
+extern display_orientation_t s_display_orientation;
+extern int s_orientation_confirm_count;
+void update_display_orientation(float x_g);

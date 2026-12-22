@@ -112,8 +112,6 @@ static const char *TAG = "voice_stick";
 
 // 基于 IMU X 轴的显示方向自动旋转。
 // 当前握持方向 X 为正时画面不变；旋转 180° 后 X 为负，画面也旋转 180°。
-#define ORIENTATION_THRESHOLD_G      0.5f
-#define ORIENTATION_CONFIRM_COUNT    2
 
 bool s_recording;
 bool s_ota_updating;
@@ -197,14 +195,6 @@ esp_timer_handle_t s_side_double_click_timer;
 // 对同一模式重复落日志。POWER_MODE_COUNT 表示尚未上报，首次刷新必产生一条记录。
 power_mode_t s_power_screen_mode = POWER_MODE_S0_ACTIVE;
 power_mode_t s_power_reported_mode = POWER_MODE_COUNT;
-
-typedef enum {
-    DISPLAY_ORIENTATION_NORMAL = 0,
-    DISPLAY_ORIENTATION_UPSIDE_DOWN = 1,
-} display_orientation_t;
-
-static display_orientation_t s_display_orientation = DISPLAY_ORIENTATION_NORMAL;
-static int s_orientation_confirm_count = 0;
 
 void apply_app_ui_state(const char *state, const char *text);
 
@@ -1527,33 +1517,6 @@ void set_air_mouse_enabled(bool enabled)
         if (!s_recording) {
             (void)voice_ble_request_slow_interval();
         }
-    }
-}
-
-static void update_display_orientation(float x_g)
-{
-    display_orientation_t desired = s_display_orientation;
-
-    if (s_display_orientation == DISPLAY_ORIENTATION_NORMAL) {
-        if (x_g < -ORIENTATION_THRESHOLD_G) {
-            desired = DISPLAY_ORIENTATION_UPSIDE_DOWN;
-        }
-    } else {
-        if (x_g > ORIENTATION_THRESHOLD_G) {
-            desired = DISPLAY_ORIENTATION_NORMAL;
-        }
-    }
-
-    if (desired == s_display_orientation) {
-        s_orientation_confirm_count = 0;
-        return;
-    }
-
-    s_orientation_confirm_count++;
-    if (s_orientation_confirm_count >= ORIENTATION_CONFIRM_COUNT) {
-        s_display_orientation = desired;
-        s_orientation_confirm_count = 0;
-        ui_status_set_orientation(s_display_orientation == DISPLAY_ORIENTATION_UPSIDE_DOWN);
     }
 }
 

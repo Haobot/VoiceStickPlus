@@ -548,3 +548,33 @@ esp_err_t init_gpio_button(gpio_num_t gpio_num, button_handle_t *button)
 
     return iot_button_new_gpio_device(&button_config, &gpio_config, button);
 }
+
+display_orientation_t s_display_orientation = DISPLAY_ORIENTATION_NORMAL;
+int s_orientation_confirm_count = 0;
+
+void update_display_orientation(float x_g)
+{
+    display_orientation_t desired = s_display_orientation;
+
+    if (s_display_orientation == DISPLAY_ORIENTATION_NORMAL) {
+        if (x_g < -ORIENTATION_THRESHOLD_G) {
+            desired = DISPLAY_ORIENTATION_UPSIDE_DOWN;
+        }
+    } else {
+        if (x_g > ORIENTATION_THRESHOLD_G) {
+            desired = DISPLAY_ORIENTATION_NORMAL;
+        }
+    }
+
+    if (desired == s_display_orientation) {
+        s_orientation_confirm_count = 0;
+        return;
+    }
+
+    s_orientation_confirm_count++;
+    if (s_orientation_confirm_count >= ORIENTATION_CONFIRM_COUNT) {
+        s_display_orientation = desired;
+        s_orientation_confirm_count = 0;
+        ui_status_set_orientation(s_display_orientation == DISPLAY_ORIENTATION_UPSIDE_DOWN);
+    }
+}

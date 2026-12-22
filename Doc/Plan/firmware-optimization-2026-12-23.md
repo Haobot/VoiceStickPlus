@@ -217,6 +217,9 @@
 - 第六批再补 15：`init_gpio_button` 移入 app_control；app_control 补 button_gpio.h / iot_button.h /
   button REQUIRES。**main.c 1,783 → 1,771 行（−12；累计 4,204 → 1,771，−57.9%）**，
   bin 0x1cd400。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第六批再补 16：`update_display_orientation` + orientation enum/宏/2 个状态移入 app_control。
+  **main.c 1,771 → 1,734 行（−37；累计 4,204 → 1,734，−58.7%）**，bin 0x1cd400。
+  build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证
