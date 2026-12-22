@@ -17,7 +17,7 @@
  - `components/app_logic/`：从 `main.c` 抽出的纯决策函数（UI 状态名、关键事件判定、输入源→owner、编码器色名）；无 ESP-IDF 依赖，`run_tests.py` 有 host 单测。
 - `components/app_gateway/`：原 main.c 的网关接线域（按键路由持久化、ATVV/HID 回调、侧键切换器、模式应用），2026-12-23 拆出。
 - `components/app_control/`：原 main.c 的 control_rx 命令执行域（execute_control_cmd / ble_control_cb），2026-12-23 拆出。
-- `components/app_ota/`：原 main.c 的 OTA 回调桥接域（BLE/Wi-Fi OTA 事件→app_event、wifi_ota park gate、state_tx 订阅补推），2026-12-23 第五批拆出。
+- `components/app_ota/`：原 main.c 的 OTA 回调桥接域（BLE/Wi-Fi OTA 事件→app_event、wifi_ota park gate、state_tx 订阅补推）及 A6 rollback 签到定时器，2026-12-23 第五批拆出。
 - `components/app_settings/`：`g_app_settings` 单一设置状态 + NVS 读写（`voicestick` 命名空间，key 不变）；纯数值收敛在 app_logic。
 
 ## 板级硬件映射

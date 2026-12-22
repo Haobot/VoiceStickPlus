@@ -19,3 +19,6 @@ void app_ota_ble_callback(voice_ble_ota_event_t event, uint32_t written, uint32_
 void app_ota_wifi_callback(voice_net_ota_event_t event, uint32_t written, uint32_t size);
 bool wifi_ota_park_query(void);
 void on_ble_state_subscribed(void);
+
+// A6: 延后 15s rollback 签到（启动后稳定运行窗口；失败回退立即 mark）。
+void app_ota_schedule_rollback_signoff(void);

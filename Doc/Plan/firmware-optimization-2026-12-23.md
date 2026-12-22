@@ -136,6 +136,10 @@
 - 真机 WiFi COS OTA smoke（app_ota 拆分后）：1,304,016B → 70.4s/18kB/s → `success` →
   重启 `Loaded app from partition at offset 0x310000` / App 2.6.0（`app_ota_wifi_callback`→app_event 链路通）。
   之后已 USB 回刷 app_ota 版并 `wifi_clear` 清测试凭据。
+- 第五批补：A6 rollback 签到也归 `app_ota`（`app_ota_schedule_rollback_signoff()`；移出
+  `ROLLBACK_SIGNOFF_DELAY_MS` / timer cb / 创建启动块）。**main.c 2,918 → 2,870 行（−48；累计
+  4,204 → 2,870，−1,334 / 31.7%）**，bin 0x1cd710。真机烧入后日志：`rollback signoff scheduled
+  in 15000 ms`（1677ms）→ `rollback signoff after 15000 ms stable uptime (A6)`（16678ms）。
 
 
 ## 3. 验证
