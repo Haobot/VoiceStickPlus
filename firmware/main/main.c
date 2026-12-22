@@ -123,7 +123,7 @@ bool s_recording_pm_locked;
 bool s_ota_pm_locked;
 bool s_battery_charging;
 bool s_usb_powered;
-static int s_battery_level = 0;
+int s_battery_level = 0;
 // 设置状态（tap / usb_auto_off / encoder）在 app_settings 组件：g_app_settings。
 // 按键事件后的敲击检测抑制截止时间戳（us）。在此之前 tap_poll_timer_cb 直接 return。
 // 仅在 handle_primary_down/up（app_event 任务）与 tap_poll_timer_cb（timer 任务）读写，
@@ -140,7 +140,7 @@ esp_timer_handle_t s_disc_poweroff_timer; // BLE 断连→S3
 esp_timer_handle_t s_battery_refresh_timer;
 esp_timer_handle_t s_host_response_timer;
 // A19：PMIC IRQ ISR 队列满时置位，由周期电池刷新（清源后）补臂中断线。
-static volatile bool s_pmic_irq_dropped;
+volatile bool s_pmic_irq_dropped;
 esp_timer_handle_t s_pickup_poll_timer;
 esp_timer_handle_t s_imu_poll_timer;
 static esp_timer_handle_t s_tap_poll_timer;
@@ -233,8 +233,8 @@ typedef struct {
     char text[96];
 } app_event_t;
 
-static void update_battery_status(void);
-static void send_current_battery_status(void);
+void update_battery_status(void);
+void send_current_battery_status(void);
 void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t size);
 static void queue_encoder_rotate_event(int32_t delta);
 static void handle_primary_down(app_input_source_t source, uint32_t request_id);
@@ -505,7 +505,7 @@ void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t 
 
 // A19：返回是否成功入队——调用方（PMIC IRQ ISR）据此补臂中断线；原 void 返回把
 // xQueueSendFromISR 的失败静默丢掉，是「中断线永久失效」的根因之一。
-static bool queue_app_event_from_isr(app_event_type_t type, BaseType_t *high_task_woken)
+bool queue_app_event_from_isr(app_event_type_t type, BaseType_t *high_task_woken)
 {
     if (s_app_event_queue) {
         app_event_t event = {
@@ -1898,113 +1898,6 @@ static esp_err_t init_imu_poll_timer(void)
         .skip_unhandled_events = true,
     };
     return esp_timer_create(&timer_args, &s_imu_poll_timer);
-}
-
-static void IRAM_ATTR pmic_irq_isr(void *arg)
-{
-    (void)arg;
-    gpio_intr_disable(STICK_S3_PIN_PMIC_IRQ);
-
-    BaseType_t high_task_woken = pdFALSE;
-    if (!queue_app_event_from_isr(APP_EVENT_POWER_IRQ, &high_task_woken)) {
-        // A19：队列满 → 事件丢失且线已 disable，原实现无补救 → 中断线永久失效
-        //（只剩 10s 电池兜底）。置位交给周期电池刷新：**先清源再 enable**。
-        // 刻意不在 ISR 内直接 enable：源未清时 line 仍为低电平会无限自激。
-        s_pmic_irq_dropped = true;
-    }
-    if (high_task_woken) {
-        portYIELD_FROM_ISR();
-    }
-}
-
-static esp_err_t init_pmic_irq(void)
-{
-    gpio_config_t irq_config = {
-        .pin_bit_mask = 1ULL << STICK_S3_PIN_PMIC_IRQ,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    esp_err_t err = gpio_config(&irq_config);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    err = gpio_wakeup_enable(STICK_S3_PIN_PMIC_IRQ, GPIO_INTR_LOW_LEVEL);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    err = gpio_install_isr_service(0);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        return err;
-    }
-
-    err = gpio_isr_handler_add(STICK_S3_PIN_PMIC_IRQ, pmic_irq_isr, NULL);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    err = gpio_set_intr_type(STICK_S3_PIN_PMIC_IRQ, GPIO_INTR_LOW_LEVEL);
-    if (err != ESP_OK) {
-        return err;
-    }
-    err = gpio_intr_enable(STICK_S3_PIN_PMIC_IRQ);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    return ESP_OK;
-}
-
-static void update_battery_status(void)
-{
-    uint8_t sys_status = 0;
-    esp_err_t irq_err = stick_s3_board_clear_power_irqs(&sys_status);
-    if (irq_err == ESP_OK && sys_status) {
-        ESP_LOGI(TAG, "PMIC sys irq=0x%02x", sys_status);
-    }
-
-    int level = 0;
-    bool charging = false;
-    bool usb_powered = false;
-    esp_err_t err = stick_s3_board_battery_level(&level);
-    if (err == ESP_OK) {
-        err = stick_s3_board_battery_charging(&charging);
-    }
-    if (err == ESP_OK) {
-        err = stick_s3_board_usb_powered(&usb_powered);
-    }
-    if (err == ESP_OK) {
-        const bool external_power_changed = (charging != s_battery_charging) ||
-                                            (usb_powered != s_usb_powered);
-        const bool level_changed = (level != s_battery_level);
-        s_battery_charging = charging;
-        s_usb_powered = usb_powered;
-        s_battery_level = level;
-        ui_status_set_battery(level, charging, usb_powered);
-        if (voice_ble_is_connected() && (external_power_changed || level_changed)) {
-            voice_ble_send_battery_status(level, charging, usb_powered);
-        }
-        if (external_power_changed) {
-            ESP_LOGI(TAG, "power source changed charging=%d usb=%d",
-                     charging, usb_powered);
-            // 插电瞬间若已 dim/screen-off 立即恢复常亮；拔电瞬间回到电池空闲策略
-            // （note_activity 按新供电状态重启三级空闲计时器并覆盖关机计时）。
-            note_activity();
-        }
-    } else {
-        ESP_LOGW(TAG, "battery read failed: %s", esp_err_to_name(err));
-    }
-}
-
-static void send_current_battery_status(void)
-{
-    if (!voice_ble_is_connected()) {
-        return;
-    }
-    voice_ble_send_battery_status(s_battery_level, s_battery_charging, s_usb_powered);
 }
 
 void app_main(void)

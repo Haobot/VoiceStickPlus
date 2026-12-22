@@ -747,3 +747,110 @@ bool primary_button_held_from_timer(void)
     return gpio_get_level(STICK_S3_PIN_BUTTON_FRONT) == 0 || s_encoder_button_pressed ||
            s_xiaomi_voice_pressed;
 }
+
+static void IRAM_ATTR pmic_irq_isr(void *arg)
+{
+    (void)arg;
+    gpio_intr_disable(STICK_S3_PIN_PMIC_IRQ);
+
+    BaseType_t high_task_woken = pdFALSE;
+    if (!queue_app_event_from_isr(APP_EVENT_POWER_IRQ, &high_task_woken)) {
+        // A19：队列满 → 事件丢失且线已 disable，原实现无补救 → 中断线永久失效
+        //（只剩 10s 电池兜底）。置位交给周期电池刷新：**先清源再 enable**。
+        // 刻意不在 ISR 内直接 enable：源未清时 line 仍为低电平会无限自激。
+        s_pmic_irq_dropped = true;
+    }
+    if (high_task_woken) {
+        portYIELD_FROM_ISR();
+    }
+}
+
+esp_err_t init_pmic_irq(void)
+{
+    gpio_config_t irq_config = {
+        .pin_bit_mask = 1ULL << STICK_S3_PIN_PMIC_IRQ,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    esp_err_t err = gpio_config(&irq_config);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = gpio_wakeup_enable(STICK_S3_PIN_PMIC_IRQ, GPIO_INTR_LOW_LEVEL);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = gpio_install_isr_service(0);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        return err;
+    }
+
+    err = gpio_isr_handler_add(STICK_S3_PIN_PMIC_IRQ, pmic_irq_isr, NULL);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = gpio_set_intr_type(STICK_S3_PIN_PMIC_IRQ, GPIO_INTR_LOW_LEVEL);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = gpio_intr_enable(STICK_S3_PIN_PMIC_IRQ);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    return ESP_OK;
+}
+
+void update_battery_status(void)
+{
+    uint8_t sys_status = 0;
+    esp_err_t irq_err = stick_s3_board_clear_power_irqs(&sys_status);
+    if (irq_err == ESP_OK && sys_status) {
+        ESP_LOGI(TAG, "PMIC sys irq=0x%02x", sys_status);
+    }
+
+    int level = 0;
+    bool charging = false;
+    bool usb_powered = false;
+    esp_err_t err = stick_s3_board_battery_level(&level);
+    if (err == ESP_OK) {
+        err = stick_s3_board_battery_charging(&charging);
+    }
+    if (err == ESP_OK) {
+        err = stick_s3_board_usb_powered(&usb_powered);
+    }
+    if (err == ESP_OK) {
+        const bool external_power_changed = (charging != s_battery_charging) ||
+                                            (usb_powered != s_usb_powered);
+        const bool level_changed = (level != s_battery_level);
+        s_battery_charging = charging;
+        s_usb_powered = usb_powered;
+        s_battery_level = level;
+        ui_status_set_battery(level, charging, usb_powered);
+        if (voice_ble_is_connected() && (external_power_changed || level_changed)) {
+            voice_ble_send_battery_status(level, charging, usb_powered);
+        }
+        if (external_power_changed) {
+            ESP_LOGI(TAG, "power source changed charging=%d usb=%d",
+                     charging, usb_powered);
+            // 插电瞬间若已 dim/screen-off 立即恢复常亮；拔电瞬间回到电池空闲策略
+            // （note_activity 按新供电状态重启三级空闲计时器并覆盖关机计时）。
+            note_activity();
+        }
+    } else {
+        ESP_LOGW(TAG, "battery read failed: %s", esp_err_to_name(err));
+    }
+}
+
+void send_current_battery_status(void)
+{
+    if (!voice_ble_is_connected()) {
+        return;
+    }
+    voice_ble_send_battery_status(s_battery_level, s_battery_charging, s_usb_powered);
+}

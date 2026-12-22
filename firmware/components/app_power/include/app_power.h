@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "esp_timer.h"
 #include "power_log.h"
+#include "app_logic.h"
 
 extern bool s_display_dimmed;
 extern bool s_screen_off;
@@ -35,6 +36,8 @@ extern esp_pm_lock_handle_t s_no_light_sleep_lock;
 extern bool s_recording_pm_locked;
 extern bool s_ota_pm_locked;
 extern bool s_battery_charging;
+extern int s_battery_level;
+extern volatile bool s_pmic_irq_dropped;
 extern bool s_usb_powered;
 extern portMUX_TYPE s_sensor_poll_mux;
 extern power_mode_t s_power_note_ring[4];
@@ -51,6 +54,10 @@ esp_err_t init_power_management(void);
 esp_err_t acquire_recording_pm_locks(void);
 esp_err_t acquire_ota_pm_locks(void);
 void release_ota_pm_locks(void);
+esp_err_t init_pmic_irq(void);
+void update_battery_status(void);
+void send_current_battery_status(void);
+bool queue_app_event_from_isr(app_event_type_t type, BaseType_t *high_task_woken);
 void stop_host_response_timer(void);
 void start_host_response_timer(void);
 bool poweroff_allowed_now(void);
