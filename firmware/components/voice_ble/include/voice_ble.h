@@ -111,6 +111,18 @@ esp_err_t voice_ble_send_battery_status(int level_percent, bool charging, bool u
 // BLE 连接建立与开关变更时发送，供桌面端电池监测窗口的勾选框同步。
 esp_err_t voice_ble_send_power_mgmt_status(bool usb_auto_off);
 
+// Wi-Fi 配网 / COS OTA（voice_net 组件）：状态 JSON 由 voice_net 构建，走 state_tx。
+// 可传 wifi_status 或 wifi_ota_status 事件帧（完整 JSON 文本，≤240B）。
+esp_err_t voice_ble_send_wifi_status_json(const char *json);
+// OTA start gate：返回 true 时拒绝 BLE OTA begin（如 Wi-Fi OTA 正忙），回 error code
+// "busy"。两侧 OTA 共用下一个 OTA 槽，必须互斥。
+typedef bool (*voice_ble_ota_guard_cb_t)(void);
+void voice_ble_set_ota_guard_callback(voice_ble_ota_guard_cb_t callback);
+// state_tx 订阅成功且初始突发发完后回调一次；main 用它让 voice_net 补推 wifi_status，
+// 避免桌面端刚订阅就错过（连接回调那一刻 state_sub 还没置位）。
+typedef void (*voice_ble_state_subscribed_cb_t)(void);
+void voice_ble_set_state_subscribed_callback(voice_ble_state_subscribed_cb_t callback);
+
 // ---- 运行时主页图标替换（Windows 托盘「更换设备图标」，2026-11-14）----
 // 数据面：home_icon_begin 控制事件开账后，桌面端把 blob（VSI1 头 + 112×112 ARGB8888）
 // 以裸二进制分块直接写 ota_rx 特征；icon 会话激活期间 voice_ble 把这些写整包路由进

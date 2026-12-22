@@ -56,6 +56,19 @@ public struct StateEvent: Decodable {
     /// negotiation」）；非该事件为 nil。
     public let proto: Int?
     public let minProto: Int?
+    /// Wi-Fi 配网 / COS OTA（protocol.md「Wi-Fi Provisioning & COS OTA」）：
+    /// wifi_status 与 wifi_ota_status 两个独立小帧的字段。非对应事件为 nil。
+    public let wifiState: String?
+    public let wifiSsid: String?
+    public let wifiIp: String?
+    public let wifiRssi: Int?
+    public let wifiLastError: String?
+    public let wifiRadioOn: Bool?
+    public let wifiPending: Bool?
+    public let wifiOtaState: String?
+    public let wifiOtaPct: Int?
+    public let wifiOtaVersion: String?
+    public let wifiOtaError: String?
 
     public init(event: String, button: String?, sessionID: UInt32?, durationMs: UInt32?,
                 hardware: String?, firmwareVersion: String?, buttons: [String]?, uiStates: [String]?,
@@ -65,7 +78,13 @@ public struct StateEvent: Decodable {
                 gatewayKey: String? = nil, gatewayPressed: Bool? = nil,
                 gatewayMode: String? = nil, keymapRoutes: [GatewayKeymapRoute]? = nil,
                 keymapSeq: Int? = nil, keymapMore: Bool? = nil,
-                proto: Int? = nil, minProto: Int? = nil) {
+                proto: Int? = nil, minProto: Int? = nil,
+                wifiState: String? = nil, wifiSsid: String? = nil,
+                wifiIp: String? = nil, wifiRssi: Int? = nil,
+                wifiLastError: String? = nil, wifiRadioOn: Bool? = nil,
+                wifiPending: Bool? = nil, wifiOtaState: String? = nil,
+                wifiOtaPct: Int? = nil, wifiOtaVersion: String? = nil,
+                wifiOtaError: String? = nil) {
         self.event = event
         self.button = button
         self.sessionID = sessionID
@@ -89,6 +108,17 @@ public struct StateEvent: Decodable {
         self.keymapMore = keymapMore
         self.proto = proto
         self.minProto = minProto
+        self.wifiState = wifiState
+        self.wifiSsid = wifiSsid
+        self.wifiIp = wifiIp
+        self.wifiRssi = wifiRssi
+        self.wifiLastError = wifiLastError
+        self.wifiRadioOn = wifiRadioOn
+        self.wifiPending = wifiPending
+        self.wifiOtaState = wifiOtaState
+        self.wifiOtaPct = wifiOtaPct
+        self.wifiOtaVersion = wifiOtaVersion
+        self.wifiOtaError = wifiOtaError
     }
 
     enum CodingKeys: String, CodingKey {
@@ -115,6 +145,17 @@ public struct StateEvent: Decodable {
         case keymapMore = "more"
         case proto = "proto"
         case minProto = "min_proto"
+        case wifiState = "state"
+        case wifiSsid = "ssid"
+        case wifiIp = "ip"
+        case wifiRssi = "rssi"
+        case wifiLastError = "last_error"
+        case wifiRadioOn = "radio_on"
+        case wifiPending = "pending"
+        case wifiOtaState = "ota_state"
+        case wifiOtaPct = "pct"
+        case wifiOtaVersion = "version"
+        case wifiOtaError = "error"
     }
 
     /// A15：gateway_keymap 分片累计（protocol.md）——seq==0 重启未完成的累计；
@@ -484,6 +525,45 @@ public enum BleProtocol {
     /// `{"event":"battery_status_request"}`。
     public static func batteryStatusRequestPayload() -> Data {
         let payload = ["event": "battery_status_request"]
+        return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
+    }
+
+    /// 默认 COS 固件清单（README「Wi-Fi Provisioning & COS OTA」）：设备按此拉清单，
+    /// 取 ota_url / ota_sha256 / ota_size 后直接从 COS 下载。
+    public static let defaultWifiManifestURL =
+        "https://dl.davenger.cloud/firmware/latest/manifest.json"
+
+    /// 蓝牙下发 Wi-Fi 凭据（对齐 Windows BleProtocol::WifiProvisionPayload）：
+    /// `{"event":"wifi_provision","ssid":"...","password":"..."}`。固件写 NVS 后
+    /// 通过 state_tx 的 wifi_status / wifi_ota_status 事件回报进度。
+    public static func wifiProvisionPayload(ssid: String, password: String) -> Data {
+        let payload: [String: Any] = [
+            "event": "wifi_provision",
+            "ssid": ssid,
+            "password": password
+        ]
+        return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
+    }
+
+    /// 擦除固件 NVS 里的 Wi-Fi 凭据并关闭射频。
+    public static func wifiClearPayload() -> Data {
+        let payload = ["event": "wifi_clear"]
+        return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
+    }
+
+    /// 请求固件立即回一份 wifi_status 快照。
+    public static func wifiStatusRequestPayload() -> Data {
+        let payload = ["event": "wifi_status_request"]
+        return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
+    }
+
+    /// 触发固件从 COS 清单拉固件做 Wi-Fi OTA（对齐 Windows BleProtocol::WifiOtaPayload）：
+    /// `{"event":"wifi_ota","manifest_url":"https://..."}`。清单 URL 必须是 HTTPS。
+    public static func wifiOtaPayload(manifestURL: String = defaultWifiManifestURL) -> Data {
+        let payload: [String: Any] = [
+            "event": "wifi_ota",
+            "manifest_url": manifestURL
+        ]
         return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
     }
 

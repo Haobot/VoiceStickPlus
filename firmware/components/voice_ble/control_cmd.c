@@ -219,7 +219,50 @@ bool control_cmd_parse(const char *json, control_cmd_t *out)
                strcmp(event->valuestring, "gateway_keymap_get") == 0) {
         out->kind = CONTROL_CMD_GATEWAY_KEYMAP_GET;
     } else if (cJSON_IsString(event) &&
+               strcmp(event->valuestring, "wifi_provision") == 0) {
+        // {"event":"wifi_provision","ssid":"...","password":"..."}——密码可缺省
+        //（开放网络）；字段超长/类型非法置 invalid，由执行侧回 last_error。
+        out->kind = CONTROL_CMD_WIFI_PROVISION;
+        const cJSON *wifi_ssid = cJSON_GetObjectItemCaseSensitive(root, "ssid");
+        const cJSON *wifi_pass = cJSON_GetObjectItemCaseSensitive(root, "password");
+        if (cJSON_IsString(wifi_ssid) && strlen(wifi_ssid->valuestring) <= 32 &&
+            wifi_ssid->valuestring[0] != '\0') {
+            copy_str(out->str1, sizeof(out->str1), wifi_ssid);
+            out->has_str1 = true;
+        } else {
+            out->invalid = true;
+        }
+        if (wifi_pass == NULL || cJSON_IsNull(wifi_pass)) {
+            out->str2[0] = '\0';
+        } else if (cJSON_IsString(wifi_pass) && strlen(wifi_pass->valuestring) <= 63) {
+            copy_str(out->str2, sizeof(out->str2), wifi_pass);
+            out->has_str2 = true;
+        } else {
+            out->invalid = true;
+        }
+    } else if (cJSON_IsString(event) &&
+               strcmp(event->valuestring, "wifi_clear") == 0) {
+        out->kind = CONTROL_CMD_WIFI_CLEAR;
+    } else if (cJSON_IsString(event) &&
+               strcmp(event->valuestring, "wifi_status_request") == 0) {
+        out->kind = CONTROL_CMD_WIFI_STATUS_REQUEST;
+    } else if (cJSON_IsString(event) &&
+               strcmp(event->valuestring, "wifi_ota") == 0) {
+        // {"event":"wifi_ota","manifest_url":"https://..."}（manifest_url 缺失 =
+        // 默认 COS latest 清单；空串同理）。
+        out->kind = CONTROL_CMD_WIFI_OTA;
+        const cJSON *manifest = cJSON_GetObjectItemCaseSensitive(root, "manifest_url");
+        if (manifest != NULL && !cJSON_IsNull(manifest)) {
+            if (cJSON_IsString(manifest) && strlen(manifest->valuestring) <= 256) {
+                copy_str(out->str1, sizeof(out->str1), manifest);
+                out->has_str1 = true;
+            } else {
+                out->invalid = true;
+            }
+        }
+    } else if (cJSON_IsString(event) &&
                strcmp(event->valuestring, "proto_negotiate") == 0) {
+
         // D9：{"event":"proto_negotiate","proto":N}——桌面端协议版本上报。
         out->kind = CONTROL_CMD_PROTO_NEGOTIATE;
         const cJSON *proto_item = cJSON_GetObjectItemCaseSensitive(root, "proto");

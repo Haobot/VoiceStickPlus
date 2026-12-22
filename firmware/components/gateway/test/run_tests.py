@@ -24,6 +24,8 @@ GATEWAY_SRC = os.path.join(HERE, "..", "src")
 GATEWAY_INC = os.path.join(HERE, "..", "include")
 VOICE_BLE = os.path.abspath(os.path.join(HERE, "..", "..", "voice_ble"))
 VOICE_BLE_INC = os.path.join(VOICE_BLE, "include")
+VOICE_NET = os.path.abspath(os.path.join(HERE, "..", "..", "voice_net"))
+VOICE_NET_INC = os.path.join(VOICE_NET, "include")
 CJSON_INC = os.path.join(VOICE_BLE, "test", "third_party", "cjson")
 # repo root = gateway/test -> gateway -> components -> firmware -> <root>
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
@@ -82,6 +84,12 @@ TARGETS = [
       os.path.join(VOICE_BLE, "control_cmd.c"),
       os.path.join(CJSON_INC, "cJSON.c")],
      [VOICE_BLE_INC, CJSON_INC]),
+    # Wi-Fi 配网 / COS OTA：manifest 解析、URL 策略、SHA 比对、JSON 转义（纯逻辑）。
+    ("voice_net_ota_policy",
+     [os.path.join(VOICE_NET, "test", "voice_net_ota_policy_test.c"),
+      os.path.join(VOICE_NET, "voice_net_ota_policy.c"),
+      os.path.join(CJSON_INC, "cJSON.c")],
+     [VOICE_NET_INC, CJSON_INC]),
 ]
 
 

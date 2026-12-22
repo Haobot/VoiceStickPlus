@@ -765,6 +765,29 @@ public final class VoiceStickCoordinator {
         refreshFirmwareAvailability()
     }
 
+    // MARK: - Wi-Fi provisioning + COS OTA (protocol.md "Wi-Fi Provisioning & COS OTA")
+    // 控制帧经既有 control_rx 写出；密码只在内存里拼一次 JSON，不进日志。
+    public func provisionWifi(ssid: String, password: String, for deviceID: String) {
+        let payload = BleProtocol.wifiProvisionPayload(ssid: ssid, password: password)
+        ble.sendStickControlPayload(payload, label: "wifi_provision", deviceID: deviceID)
+    }
+
+    public func updateFirmwareViaWifi(for deviceID: String,
+                                      manifestURL: String = BleProtocol.defaultWifiManifestURL) {
+        let payload = BleProtocol.wifiOtaPayload(manifestURL: manifestURL)
+        ble.sendStickControlPayload(payload, label: "wifi_ota", deviceID: deviceID)
+    }
+
+    public func requestWifiStatus(for deviceID: String) {
+        ble.sendStickControlPayload(BleProtocol.wifiStatusRequestPayload(),
+                                    label: "wifi_status_request", deviceID: deviceID)
+    }
+
+    public func clearWifiCredentials(for deviceID: String) {
+        ble.sendStickControlPayload(BleProtocol.wifiClearPayload(),
+                                    label: "wifi_clear", deviceID: deviceID)
+    }
+
     public func updateFirmwareFromLatest(for deviceID: String,
                                   progress: @escaping (FirmwareUpdateProgress) -> Void,
                                   completion: @escaping (Result<Void, Error>) -> Void) {
@@ -863,6 +886,18 @@ public final class VoiceStickCoordinator {
                 NSLog("gateway keymap report (\(keymapReportPending.count) keys): " + routes)
                 keymapReportPending.removeAll()
             }
+        case "wifi_status":
+            // Wi-Fi 配网状态（protocol.md「Wi-Fi Provisioning & COS OTA」）。
+            // 当前 macOS UI 尚无 Wi-Fi 面板；先把状态落到统一日志供验收/排障。
+            NSLog("wifi status dev=\(deviceID(for: peripheralID) ?? "unknown") " +
+                  "state=\(event.wifiState ?? "unknown") ssid=\(event.wifiSsid ?? "") " +
+                  "ip=\(event.wifiIp ?? "") rssi=\(event.wifiRssi.map(String.init) ?? "-") " +
+                  "last_error=\(event.wifiLastError ?? "") radio_on=\(event.wifiRadioOn.map(String.init) ?? "-") " +
+                  "pending=\(event.wifiPending.map(String.init) ?? "-")")
+        case "wifi_ota_status":
+            NSLog("wifi ota status dev=\(deviceID(for: peripheralID) ?? "unknown") " +
+                  "state=\(event.wifiOtaState ?? "unknown") pct=\(event.wifiOtaPct ?? -1) " +
+                  "version=\(event.wifiOtaVersion ?? "") error=\(event.wifiOtaError ?? "")")
         default:
             break
         }

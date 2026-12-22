@@ -65,6 +65,10 @@ static control_cmd_kind_t kind_from_contract(const cJSON *expect)
     if (strcmp(ev, "home_icon_begin") == 0) return CONTROL_CMD_HOME_ICON_BEGIN;
     if (strcmp(ev, "home_icon_end") == 0) return CONTROL_CMD_HOME_ICON_END;
     if (strcmp(ev, "home_icon_reset") == 0) return CONTROL_CMD_HOME_ICON_RESET;
+    if (strcmp(ev, "wifi_provision") == 0) return CONTROL_CMD_WIFI_PROVISION;
+    if (strcmp(ev, "wifi_clear") == 0) return CONTROL_CMD_WIFI_CLEAR;
+    if (strcmp(ev, "wifi_status_request") == 0) return CONTROL_CMD_WIFI_STATUS_REQUEST;
+    if (strcmp(ev, "wifi_ota") == 0) return CONTROL_CMD_WIFI_OTA;
     return CONTROL_CMD_NONE;
 }
 
@@ -151,6 +155,16 @@ static void check_one_control(const char *name, const cJSON *expect)
         const cJSON *mx = plog ? cJSON_GetObjectItemCaseSensitive(plog, "max") : NULL;
         CHECK(cJSON_IsNumber(off) && cmd.value == (int32_t)off->valuedouble, "offset mismatch");
         CHECK(cJSON_IsNumber(mx) && cmd.uvalue == (uint32_t)mx->valuedouble, "max mismatch");
+    } else if (want_kind == CONTROL_CMD_WIFI_PROVISION) {
+        const char *ssid = expect_str(expect, "ssid");
+        const char *password = expect_str(expect, "password");
+        CHECK(ssid != NULL && cmd.has_str1 && strcmp(cmd.str1, ssid) == 0, "ssid mismatch");
+        CHECK(password != NULL && cmd.has_str2 && strcmp(cmd.str2, password) == 0,
+              "password mismatch");
+    } else if (want_kind == CONTROL_CMD_WIFI_OTA) {
+        const char *url = expect_str(expect, "manifest_url");
+        CHECK(url != NULL && cmd.has_str1 && strcmp(cmd.str1, url) == 0,
+              "manifest_url mismatch");
     }
     // 无字段事件（battery_status_request/power_log_clear 等）：kind 断言已覆盖。
     free(printed);

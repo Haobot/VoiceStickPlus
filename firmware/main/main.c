@@ -17,6 +17,7 @@
 #include "esp_system.h"
 #include "driver/rtc_io.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 #include "hal/gpio_types.h"
 #include "iot_button.h"
 
@@ -34,6 +35,7 @@
 #include "stick_s3_board.h"
 #include "ui_status.h"
 #include "voice_ble.h"
+#include "voice_net.h"
 #include "nvs.h"
 #include "esp_ota_ops.h"  // OTA rollback 签到：esp_ota_mark_app_valid_cancel_rollback
 
@@ -427,7 +429,7 @@ static bool display_keep_awake(void)
 static void power_log_refresh_mode(void)
 {
     power_mode_t mode;
-    if (s_ota_updating || voice_ble_ota_is_active()) {
+    if (s_ota_updating || voice_ble_ota_is_active() || voice_net_ota_is_active()) {
         mode = POWER_MODE_OTA;
     } else if (s_recording) {
         mode = POWER_MODE_RECORDING;
@@ -462,7 +464,8 @@ static void power_log_refresh_mode(void)
 // 阶段 2 走 deep sleep 路径 B，阶段 3 升级为 M5PM1 真关机（路径 A）。
 static bool poweroff_allowed_now(void)
 {
-    if (s_recording || s_ota_updating || voice_ble_ota_is_active()) {
+    if (s_recording || s_ota_updating || voice_ble_ota_is_active() ||
+        voice_net_ota_is_active()) {
         return false;
     }
     if (is_external_powered()) {
@@ -637,7 +640,7 @@ static void set_poll_timer_period(esp_timer_handle_t timer, uint64_t normal_us,
 static void enter_s2_pm_save(void)
 {
     if (s_pm_save_active || !s_screen_off || s_recording || s_ota_updating ||
-        voice_ble_ota_is_active() || is_external_powered()) {
+        voice_ble_ota_is_active() || voice_net_ota_is_active() || is_external_powered()) {
         return;
     }
     apply_pm_config_save();
@@ -714,7 +717,8 @@ static void restart_poweroff_timer(void)
         }
     } else if (is_external_powered()) {
         ESP_LOGD(TAG, "poweroff timer paused while external power is present");
-    } else if (s_recording || s_ota_updating || voice_ble_ota_is_active()) {
+    } else if (s_recording || s_ota_updating || voice_ble_ota_is_active() ||
+               voice_net_ota_is_active()) {
         ESP_LOGD(TAG, "poweroff timer paused while recording or OTA is active");
     }
 }
@@ -782,7 +786,8 @@ static void start_host_response_timer(void)
 // 允许 BLE 连接态关机（关机即断连）；USB 供电/录音/OTA 时跳过并重启计时器。
 static void enter_power_off(void)
 {
-    if (s_recording || s_ota_updating || voice_ble_ota_is_active()) {
+    if (s_recording || s_ota_updating || voice_ble_ota_is_active() ||
+        voice_net_ota_is_active()) {
         restart_poweroff_timer();
         return;
     }
@@ -976,7 +981,7 @@ static void cancel_idle_slow_interval(void)
 static uint32_t start_recording(void)
 {
     const bool ble_ready = voice_ble_is_ready();
-    const bool ota_active = voice_ble_ota_is_active();
+    const bool ota_active = voice_ble_ota_is_active() || voice_net_ota_is_active();
     const bool icon_active = voice_ble_home_icon_is_active();
     const bool ui_allows_start = app_ui_allows_recording_start();
     if (s_recording || s_ota_updating || ota_active || icon_active || !ble_ready ||
@@ -1022,6 +1027,8 @@ static uint32_t start_recording(void)
     }
 
     s_recording = true;
+    // 录音开始即关 Wi-Fi 射频（省电 + 规避 2.4GHz 干扰 BLE 音频）；OTA 进行中则保留。
+    voice_net_on_recording_started();
     // 录音为最高优先级叠加态；停止时由 refresh 按 s_power_screen_mode 恢复屏幕态。
     power_log_refresh_mode();
     // 录音期间编码器 LED 亮灯（颜色 NVS 可配，0=off 不亮）；LED 写失败静默忽略。
@@ -1540,6 +1547,33 @@ static void execute_control_cmd(const control_cmd_t *cmd)
         // 同 SET：回执移交 app 任务（host 任务栈上发回执会压穿，见 SET 处注释）。
         s_gw_keymap_report_pending = true;
         queue_app_event(APP_EVENT_GW_KEYMAP_REPORT);
+        break;
+    case CONTROL_CMD_WIFI_PROVISION:
+        if (cmd->invalid) {
+            ESP_LOGW(TAG, "wifi_provision invalid/oversize fields");
+            voice_net_report_error(cmd->has_str1 ? "payload_too_large" : "invalid_ssid");
+            break;
+        }
+        ESP_LOGI(TAG, "wifi_provision ssid=%s password=<redacted>", cmd->str1);
+        voice_net_apply_credentials(cmd->str1, cmd->has_str2 ? cmd->str2 : "");
+        break;
+    case CONTROL_CMD_WIFI_CLEAR:
+        ESP_LOGI(TAG, "wifi_clear");
+        voice_net_clear_credentials();
+        break;
+    case CONTROL_CMD_WIFI_STATUS_REQUEST:
+        ESP_LOGD(TAG, "wifi_status_request");
+        voice_net_publish_status();
+        break;
+    case CONTROL_CMD_WIFI_OTA:
+        if (cmd->invalid) {
+            ESP_LOGW(TAG, "wifi_ota invalid/oversize manifest_url");
+            voice_net_report_ota_error("payload_too_large");
+            break;
+        }
+        ESP_LOGI(TAG, "wifi_ota manifest_url=%s",
+                 cmd->has_str1 ? cmd->str1 : VOICE_NET_DEFAULT_MANIFEST_URL);
+        voice_net_start_ota(cmd->has_str1 ? cmd->str1 : NULL);
         break;
     case CONTROL_CMD_PROTO_NEGOTIATE:
         // D9：桌面端协议版本上报——无论是否出界都回发 proto_info（对端据此对齐，
@@ -2158,6 +2192,41 @@ static void ble_ota_cb(voice_ble_ota_event_t event, uint32_t written, uint32_t s
     }
 }
 
+// Wi-Fi OTA（voice_net）复用同一套 OTA UI/电源锁 app_event，桌面端看到的屏显一致。
+static void wifi_ota_cb(voice_net_ota_event_t event, uint32_t written, uint32_t size)
+{
+    switch (event) {
+    case VOICE_NET_OTA_EVENT_BEGIN:
+        queue_app_event_with_ota(APP_EVENT_OTA_BEGIN, written, size);
+        break;
+    case VOICE_NET_OTA_EVENT_PROGRESS:
+        queue_app_event_with_ota(APP_EVENT_OTA_PROGRESS, written, size);
+        break;
+    case VOICE_NET_OTA_EVENT_DONE:
+        queue_app_event_with_ota(APP_EVENT_OTA_DONE, written, size);
+        break;
+    case VOICE_NET_OTA_EVENT_FAILED:
+        queue_app_event(APP_EVENT_OTA_END);
+        break;
+    }
+}
+
+// Park gate：录音 / BLE OTA / 主页图标传输期间拒绝启动 Wi-Fi OTA。
+// 注意不能把 voice_net_ota_is_active() 放进来——它在 wifi_ota 被接受后就为 true，
+// 自查会把本轮 OTA 自己挡掉。
+static bool wifi_ota_park_query(void)
+{
+    return !s_recording && !s_ota_updating && !voice_ble_ota_is_active() &&
+           !voice_ble_home_icon_is_active();
+}
+
+// state_tx 订阅成功且初始突发发完后由 voice_ble 回调：让 voice_net 补推 wifi_status
+// （连接那一刻 state_sub 还没置位，BleConnected 事件里发会因未订阅而丢）。
+static void on_ble_state_subscribed(void)
+{
+    voice_net_publish_status();
+}
+
 static void app_event_task(void *arg)
 {
     (void)arg;
@@ -2217,10 +2286,16 @@ static void app_event_task(void *arg)
             send_current_battery_status();
             // 连接即上报供电态关机开关状态（与 battery_status 同批，供监测窗口初始化勾选框）。
             (void)voice_ble_send_power_mgmt_status(s_usb_auto_off);
+            // Wi-Fi：有持久化凭据时恢复连接（射频按需启动，空闲自动关）；状态快照在
+            // state_tx 订阅后的 on_ble_state_subscribed 里补推。
+            voice_net_resume_if_configured();
             break;
-        case APP_EVENT_BLE_DISCONNECTED:
+        case APP_EVENT_BLE_DISCONNECTED: {
+            // Wi-Fi OTA 不依赖 BLE 会话：断链时若它正在进行，必须保留 OTA UI/电源锁
+            // （s_ota_updating / OTA PM locks），下载继续，成功或失败由 wifi_ota_cb 收尾。
+            const bool wifi_ota_active = voice_net_ota_is_active();
             s_recording = false;
-            s_ota_updating = false;
+            s_ota_updating = wifi_ota_active;
             s_app_ui_state = APP_UI_STATE_READY;
             s_primary_owner = PRIMARY_OWNER_NONE;
             s_primary_down_us = 0;
@@ -2239,15 +2314,18 @@ static void app_event_task(void *arg)
                 (void)mini_encoder_c_set_led(0, 0, 0);
             }
             release_recording_pm_locks();
-            release_ota_pm_locks();
-            ui_status_set_pairing(voice_ble_device_name());
-            // 断连后改用 T_disc 倒计时关机（替代连接态 T_pwr）；重连则取消。
-            (void)esp_timer_stop(s_poweroff_timer);
-            restart_display_dim_timer();
-            start_disc_poweroff_timer();
-            // 断连进入广播态（录音/OTA 已在上方清除）；重连时由 note_activity 恢复屏幕态。
+            if (!wifi_ota_active) {
+                release_ota_pm_locks();
+                ui_status_set_pairing(voice_ble_device_name());
+                // 断连后改用 T_disc 倒计时关机（替代连接态 T_pwr）；重连则取消。
+                (void)esp_timer_stop(s_poweroff_timer);
+                restart_display_dim_timer();
+                start_disc_poweroff_timer();
+            }
+            // 断连进入广播态（录音已停；Wi-Fi OTA 进行中时保留 OTA 屏显与计时器）。
             power_log_refresh_mode();
             break;
+        }
         case APP_EVENT_POWER_IRQ:
             // A19：**先清源再 enable**——原顺序 enable 在前，此时 PMIC 源未清、
             // 线仍为低电平（GPIO_INTR_LOW_LEVEL），ISR 立即重入（disable→队列→
@@ -2306,7 +2384,14 @@ static void app_event_task(void *arg)
             release_ota_pm_locks();
             s_app_ui_state = APP_UI_STATE_READY;
             stop_host_response_timer();
-            ui_status_set_idle();
+            if (voice_ble_is_connected()) {
+                ui_status_set_idle();
+            } else {
+                // Wi-Fi OTA 失败可能发生在 BLE 已断开之后：回广播配对屏而不是假装
+                // 已连接；补上断连关机计时器（断连分支因 OTA 进行中跳过了它）。
+                ui_status_set_pairing(voice_ble_device_name());
+                start_disc_poweroff_timer();
+            }
             note_activity();
             break;
         // A9：double_click_timer_cb 派发的重活在 app_event_task 上下文执行
@@ -3956,6 +4041,10 @@ void app_main(void)
     voice_ble_set_control_callback(ble_control_cb);
     voice_ble_set_ota_callback(ble_ota_cb);
     voice_ble_set_icon_callbacks(home_icon_apply_cb, home_icon_reset_cb);
+    voice_ble_set_state_subscribed_callback(on_ble_state_subscribed);
+    voice_ble_set_ota_guard_callback(voice_net_ota_is_active);
+    voice_net_set_park_query(wifi_ota_park_query);
+    voice_net_set_ota_callback(wifi_ota_cb);
     // 网关：模式初始化与 HOGP 服务注入都必须在 voice_ble_init（NimBLE 注册窗口）之前。
     // 设备恒定工作在网关模式（向下兼容普通模式行为），历史上「冷启动按住主键翻转
     // 模式」的入口已随 gateway_mode_toggle 一并移除。
@@ -3964,6 +4053,20 @@ void app_main(void)
 
     esp_err_t err = voice_ble_init();
     ESP_ERROR_CHECK(ui_status_init());
+    ESP_LOGI(TAG, "heap after ui_status_init: free=%u largest=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    // Wi-Fi STA 侧路：放在 ui_status_init 之后（LVGL draw buffer 先占位，否则 Wi-Fi
+    // 初始化会把内部 RAM 吃到 LVGL 分配失败 → abort 重启循环——2026-12-22 真机实证）。
+    // 还不能放在 app_main 最末尾：此时内部堆只剩 ~21KB/最大块 8.7KB，esp_wifi_init
+    // 会返回 ESP_ERR_NO_MEM；ui 初始化后立即初始化还留有余量。
+    esp_err_t net_err = voice_net_init(voice_ble_send_wifi_status_json);
+    if (net_err != ESP_OK) {
+        ESP_LOGE(TAG, "voice_net init failed: %s", esp_err_to_name(net_err));
+    }
+    ESP_LOGI(TAG, "heap after voice_net_init: free=%u largest=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
     ESP_ERROR_CHECK(init_display_dim_timer());
     ESP_ERROR_CHECK(init_display_off_timer());
     ESP_ERROR_CHECK(init_poweroff_timer());
@@ -4043,7 +4146,12 @@ void app_main(void)
     if (err == ESP_OK) {
         ui_status_set_pairing(voice_ble_device_name());
     }
-    ESP_LOGI(TAG, "Voice Stick booted");
+    if (net_err == ESP_OK && voice_ble_is_connected()) {
+        // 极少数情况下 BLE 在本轮初始化期间已连上：补恢复/补推状态。
+        voice_net_resume_if_configured();
+        voice_net_publish_status();
+    }
+    ESP_LOGI(TAG, "Voice Stick booted (internal heap free=%u largest=%u)", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
     // A6：rollback 签到**延后**——原 boot 无条件 mark 让「能启动但不健康」的
     // 新固件立即被背书，坏固件永不回滚（评审 A6）。改为一次性定时器：稳定运行

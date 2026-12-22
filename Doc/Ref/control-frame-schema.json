@@ -216,6 +216,40 @@
       "properties": {},
       "required": [],
       "additionalProperties": false
+    },
+    "wifi_provision": {
+      "type": "object",
+      "properties": {
+        "ssid": "string",
+        "password": "string"
+      },
+      "required": [
+        "ssid",
+        "password"
+      ],
+      "additionalProperties": false
+    },
+    "wifi_clear": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "wifi_status_request": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "wifi_ota": {
+      "type": "object",
+      "properties": {
+        "manifest_url": "string"
+      },
+      "required": [
+        "manifest_url"
+      ],
+      "additionalProperties": false
     }
   }
 }

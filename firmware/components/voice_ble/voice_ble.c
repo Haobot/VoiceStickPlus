@@ -65,6 +65,8 @@ static char s_device_name[8] = VOICE_BLE_DEVICE_NAME_PREFIX "-0000";
 static voice_ble_connection_cb_t s_connection_cb;
 static voice_ble_peer_cb_t s_peer_cb;
 static voice_ble_control_cb_t s_control_cb;
+static voice_ble_state_subscribed_cb_t s_state_subscribed_cb;
+static voice_ble_ota_guard_cb_t s_ota_guard_cb;
 static voice_ble_ota_cb_t s_ota_cb;
 static uint32_t s_adv_started_ms;
 static uint32_t s_connected_ms;   // 连接建立时间戳，断连时算连接时长（辅助判 supervision timeout）
@@ -383,7 +385,7 @@ esp_err_t voice_ble_home_icon_begin(uint32_t size)
         home_icon_send_status("size");
         return ESP_ERR_INVALID_SIZE;
     }
-    if (s_ota.active || s_icon.active) {
+    if (s_ota.active || s_icon.active || (s_ota_guard_cb && s_ota_guard_cb())) {
         home_icon_send_status("busy");
         return ESP_ERR_INVALID_STATE;
     }
@@ -490,6 +492,11 @@ static int ota_begin(uint32_t transfer_id, uint32_t image_size)
     if (s_icon.active) {
         // icon 会话独占 ota_rx 数据面，此时拒绝 OTA 开账（互斥语义与 protocol.md 一致）
         ESP_LOGW(TAG, "OTA begin rejected: home_icon transfer active");
+        ota_send_error("busy", ESP_ERR_INVALID_STATE);
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+    if (s_ota_guard_cb && s_ota_guard_cb()) {
+        ESP_LOGW(TAG, "OTA begin rejected: another OTA is active");
         ota_send_error("busy", ESP_ERR_INVALID_STATE);
         return BLE_ATT_ERR_UNLIKELY;
     }
@@ -1509,6 +1516,11 @@ static void send_state_burst(void)
     if (rc != ESP_OK) {
         ESP_LOGW(TAG, "gateway_status send failed err=0x%x", rc);
     }
+    // 订阅就绪回调：main 在这里让 voice_net 补推 wifi_status（若已配置 Wi-Fi），
+    // 桌面端首次订阅即可看到网络状态，不必单独发 wifi_status_request。
+    if (s_state_subscribed_cb) {
+        s_state_subscribed_cb();
+    }
 }
 
 // 兜底：对端不接受 MTU 交换（事件不来）时，仍按旧行为在短延迟后推送（会被截断，但不至于静默）。
@@ -1719,6 +1731,22 @@ void voice_ble_set_peer_callback(voice_ble_peer_cb_t callback)
 void voice_ble_set_control_callback(voice_ble_control_cb_t callback)
 {
     s_control_cb = callback;
+}
+
+void voice_ble_set_state_subscribed_callback(voice_ble_state_subscribed_cb_t callback)
+{
+    s_state_subscribed_cb = callback;
+}
+
+void voice_ble_set_ota_guard_callback(voice_ble_ota_guard_cb_t callback)
+{
+    s_ota_guard_cb = callback;
+}
+
+esp_err_t voice_ble_send_wifi_status_json(const char *json)
+{
+    if (json == NULL) return ESP_ERR_INVALID_ARG;
+    return send_state_json(json);
 }
 
 void voice_ble_set_ota_callback(voice_ble_ota_cb_t callback)

@@ -71,6 +71,30 @@ private func checkStateExpect(_ name: String, _ expect: [String: Any], _ ev: Sta
         case "pressed":
             check(ev.gatewayPressed != nil && ev.gatewayPressed == num(value)?.boolValue,
                   "\(name).pressed")
+        case "state":
+            check(ev.wifiState == (value as? String), "\(name).state")
+        case "ssid":
+            check(ev.wifiSsid == (value as? String), "\(name).ssid")
+        case "ip":
+            check(ev.wifiIp == (value as? String), "\(name).ip")
+        case "rssi":
+            check(ev.wifiRssi != nil && ev.wifiRssi == num(value)?.intValue, "\(name).rssi")
+        case "last_error":
+            check(ev.wifiLastError == (value as? String), "\(name).last_error")
+        case "radio_on":
+            check(ev.wifiRadioOn != nil && ev.wifiRadioOn == num(value)?.boolValue,
+                  "\(name).radio_on")
+        case "pending":
+            check(ev.wifiPending != nil && ev.wifiPending == num(value)?.boolValue,
+                  "\(name).pending")
+        case "ota_state":
+            check(ev.wifiOtaState == (value as? String), "\(name).ota_state")
+        case "pct":
+            check(ev.wifiOtaPct != nil && ev.wifiOtaPct == num(value)?.intValue, "\(name).pct")
+        case "version":
+            check(ev.wifiOtaVersion == (value as? String), "\(name).version")
+        case "error":
+            check(ev.wifiOtaError == (value as? String), "\(name).error")
         default:
             check(false, "\(name): 未映射的 expect 键 \(key)")
         }
@@ -119,6 +143,14 @@ private func buildControlPayload(_ kind: String, _ args: [String: Any]) -> Data?
                                                max: UInt32(truncating: num(args["max"])!))
     case "power_log_clear":
         return BleProtocol.powerLogClearPayload()
+    case "wifi_provision":
+        return BleProtocol.wifiProvisionPayload(ssid: s("ssid"), password: s("password"))
+    case "wifi_clear":
+        return BleProtocol.wifiClearPayload()
+    case "wifi_status_request":
+        return BleProtocol.wifiStatusRequestPayload()
+    case "wifi_ota":
+        return BleProtocol.wifiOtaPayload(manifestURL: s("manifest_url"))
     default:
         return nil
     }

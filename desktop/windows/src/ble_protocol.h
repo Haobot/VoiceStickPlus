@@ -143,6 +143,19 @@ struct StateEvent {
     // 运行时主页图标替换回执（home_icon_status，result 短码 ok/crc/size/io/
     // timeout/busy；Windows 托盘换图标，见 Doc/Ref/protocol.md）。非该事件为空。
     std::optional<std::string> home_icon_result;
+    // Wi-Fi 配网 / COS OTA（protocol.md「Wi-Fi Provisioning & COS OTA」）：
+    // wifi_status 与 wifi_ota_status 两个独立小帧的字段；非对应事件为空。
+    std::string wifi_state;
+    std::string wifi_ssid;
+    std::string wifi_ip;
+    std::optional<int> wifi_rssi;
+    std::string wifi_last_error;
+    std::optional<bool> wifi_radio_on;
+    std::optional<bool> wifi_pending;
+    std::string wifi_ota_state;
+    std::optional<int> wifi_ota_pct;
+    std::string wifi_ota_version;
+    std::string wifi_ota_error;
 };
 
 struct FirmwareOtaStateEvent {
@@ -197,8 +210,17 @@ public:
     // protocol.md「Protocol version & negotiation」。
     static constexpr int kProtocolVersion = 1;
     static constexpr int kProtocolMinVersion = 1;
+    // 默认 COS 固件清单地址（protocol.md「Wi-Fi Provisioning & COS OTA」）。
+    static constexpr std::string_view kDefaultWifiManifestUrl =
+        "https://dl.davenger.cloud/firmware/latest/manifest.json";
     // D9：桌面端版本上报帧 {"event":"proto_negotiate","proto":N}。
     static ByteVector ProtoNegotiatePayload();
+    // Wi-Fi 配网与 COS OTA（control_rx，protocol.md「Wi-Fi Provisioning & COS OTA」）。
+    static ByteVector WifiProvisionPayload(std::string_view ssid, std::string_view password);
+    static ByteVector WifiClearPayload();
+    static ByteVector WifiStatusRequestPayload();
+    static ByteVector WifiOtaPayload(
+        std::string_view manifest_url = kDefaultWifiManifestUrl);
     static std::optional<MotionEvent> ParseMotionFrame(std::span<const std::uint8_t> data);
     // power_log 分片帧（type==0x10，payload 含 "power_log" 键；ParseStateEvent 对
     // 其返回 nullopt，因无 "event" 字段）。

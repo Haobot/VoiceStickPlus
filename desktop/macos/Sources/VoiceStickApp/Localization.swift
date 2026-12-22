@@ -29,6 +29,10 @@ enum L10nKey: String, CaseIterable {
     case menuTranslation, textOriginal, menuTranslateTo
     case menuInteractionSettings, menuEncoderSettings, menuRemoteSettings, menuButtonMapping, menuBatteryMonitor, menuAirMouse
     case menuUpdateFirmwareFromFile, menuForgetDevice
+    case menuWifiProvision, menuWifiOta
+    case wifiProvisionTitle, wifiProvisionMessage, wifiSsidLabel, wifiPasswordLabel
+    case wifiProvisionEmptySsid, wifiProvisionInvalid
+    case wifiOtaConfirmTitle, wifiOtaConfirmMessage
     case firmwareMacSpeedLimited
     case firmwareCheckingUpdates, firmwareUpdateCheckFailed, firmwareUpdateTo, menuFirmwareUpToDate
 
@@ -279,6 +283,16 @@ enum Localization {
         .menuButtonMapping: "Button Mapping...",
         .menuBatteryMonitor: "Battery voltage monitor...",
         .menuUpdateFirmwareFromFile: "Update Firmware from File...",
+        .menuWifiProvision: "Provision Wi-Fi...",
+        .menuWifiOta: "Update Firmware via Wi-Fi...",
+        .wifiProvisionTitle: "Provision Wi-Fi",
+        .wifiProvisionMessage: "Enter the SSID and password for the Stick S3. The credentials are sent over BLE and stored on the device; they are never written to the app log.",
+        .wifiSsidLabel: "SSID",
+        .wifiPasswordLabel: "Password",
+        .wifiProvisionEmptySsid: "SSID cannot be empty.",
+        .wifiProvisionInvalid: "SSID must be 1–32 bytes and the password at most 63 bytes.",
+        .wifiOtaConfirmTitle: "Update Firmware via Wi-Fi",
+        .wifiOtaConfirmMessage: "The Stick S3 will fetch the latest COS firmware manifest over Wi-Fi, download and verify the image, install it, then reboot. Keep the device powered during the update.",
         .menuForgetDevice: "Forget This Device",
         .firmwareCheckingUpdates: "Checking for Updates",
         .firmwareMacSpeedLimited: "macOS Bluetooth is rate-limited (system HID scheduling); use a USB cable for serial flashing (~10 s) instead",
@@ -627,6 +641,16 @@ enum Localization {
         .menuButtonMapping: "按键映射…",
         .menuBatteryMonitor: "电池电压监测…",
         .menuUpdateFirmwareFromFile: "从本地文件更新固件...",
+        .menuWifiProvision: "Wi-Fi 配网...",
+        .menuWifiOta: "通过 Wi-Fi 更新固件...",
+        .wifiProvisionTitle: "Wi-Fi 配网",
+        .wifiProvisionMessage: "输入 Stick S3 要连接的 Wi-Fi 名称和密码。凭据经 BLE 下发并保存在设备上，不会写入应用日志。",
+        .wifiSsidLabel: "Wi-Fi 名称",
+        .wifiPasswordLabel: "密码",
+        .wifiProvisionEmptySsid: "Wi-Fi 名称不能为空。",
+        .wifiProvisionInvalid: "Wi-Fi 名称必须为 1–32 字节，密码最多 63 字节。",
+        .wifiOtaConfirmTitle: "通过 Wi-Fi 更新固件",
+        .wifiOtaConfirmMessage: "Stick S3 将经 Wi-Fi 获取 COS 最新固件清单，下载并校验固件、写入后重启。升级期间请保持供电。",
         .menuForgetDevice: "忘记设备",
         .firmwareCheckingUpdates: "正在检查固件更新...",
         // N9：此条原误置于 english 字典（与英文条目相邻），chinese 表实缺 →

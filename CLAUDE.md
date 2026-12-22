@@ -40,7 +40,7 @@ macOS 桌面端另含 vendored `COpus` C target（xiph/opus v1.5.2，与 `deskto
 
 | 模块 | 最小验证 | 测试 |
 |---|---|---|
-| 固件 | `cd firmware && idf.py build`（Windows 可用 `python scripts/idf_cli.py -c`） | host 单测：`python3 firmware/components/gateway/test/run_tests.py`（gateway+voice_ble 纯逻辑 5 目标，CI `host-tests` job）；整机=编译通过 + 真机验证 |
+| 固件 | `cd firmware && idf.py build`（Windows 可用 `python scripts/idf_cli.py -c`） | host 单测：`python3 firmware/components/gateway/test/run_tests.py`（gateway+voice_ble+voice_net 纯逻辑 8 目标，CI `host-tests` job）；整机=编译通过 + 真机验证 |
 | macOS | `cd desktop/macos && swift build` | `swift run VoiceStickTests`（executable 测试 runner，非 XCTest——本机 CLT-only 无 Xcode）+ 手动测试 |
 | Windows | 根目录 `build_win.bat` | `ctest --test-dir desktop\windows\build-x64 --output-on-failure` |
 | 网站 | `cd website && npm run build` | 无自动化测试 |
@@ -52,7 +52,7 @@ macOS 桌面端另含 vendored `COpus` C target（xiph/opus v1.5.2，与 `deskto
 - **交互状态机在桌面端，不在固件中**。改交互流程优先改桌面协调器（macOS `VoiceStickCoordinator` / Windows `voice_stick_coordinator.cc`）；固件只管硬件 I/O、音频编码、BLE、电源管理和渲染主机下发的 `ui_state`。例外：双击时序检测在固件端（小米遥控器语音键则在桌面端适配层），桌面端统一响应 `button_double_click`。
 - **修改协议字段、状态枚举、配置项或发布产物格式时**，同步检查 `Doc/Ref/protocol.md`、固件 C、macOS Swift、Windows C++、网站和发布脚本。
 - **小米遥控器固件完全不改**：ATVV 会话/ADPCM 解码/Opus 归一化全部在桌面端完成。
-- BLE GATT service UUID `8f2f0b84-6e6f-4b23-88f7-3a3ceafc5100`（`audio_tx`/`state_tx`/`control_rx`/`ota_rx`/`ota_tx` 五特征）；v1.8.0 起固件升级只走 BLE OTA。特征表与帧格式见 `Doc/Ref/protocol.md`；小米遥控器走 Google ATVV profile（`AB5E0001-…`），同文 ATVV 设备档案章节。
+- BLE GATT service UUID `8f2f0b84-6e6f-4b23-88f7-3a3ceafc5100`（`audio_tx`/`state_tx`/`control_rx`/`ota_rx`/`ota_tx` 五特征）。固件升级有两条互斥路径：BLE OTA（v1.8.0 起既有）与「BLE `wifi_provision` 配网 → Wi-Fi 从 COS 清单 HTTPS 拉取 → `wifi_ota`」（2026-12-22 新增，共用两个 OTA 槽；`Doc/Ref/protocol.md`「Wi-Fi Provisioning & COS OTA」/ `Doc/Plan/wifi-provisioning-cos-ota.md`）。特征表与帧格式见 `Doc/Ref/protocol.md`；小米遥控器走 Google ATVV profile（`AB5E0001-…`），同文 ATVV 设备档案章节。
 - 固件组件与板级引脚映射见 `Doc/Agent/firmware-architecture.md`；桌面端模块划分见 `Doc/Agent/desktop-architecture.md`；交互状态表与按键语义见 `Doc/Agent/interaction-model.md`。
 
 ## 配置

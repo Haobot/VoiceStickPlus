@@ -1551,6 +1551,18 @@ inline static std::optional<ByteVector> ContractBuildControl(const std::string& 
     if (kind == "power_log_clear") {
         return BleProtocol::PowerLogClearPayload();
     }
+    if (kind == "wifi_provision") {
+        return BleProtocol::WifiProvisionPayload(s("ssid"), s("password"));
+    }
+    if (kind == "wifi_clear") {
+        return BleProtocol::WifiClearPayload();
+    }
+    if (kind == "wifi_status_request") {
+        return BleProtocol::WifiStatusRequestPayload();
+    }
+    if (kind == "wifi_ota") {
+        return BleProtocol::WifiOtaPayload(s("manifest_url"));
+    }
     // 运行时主页图标替换（见 protocol.md home_icon_* 控制帧）。
     if (kind == "home_icon_begin") {
         return BleProtocol::HomeIconBeginPayload(ContractJsonU32(

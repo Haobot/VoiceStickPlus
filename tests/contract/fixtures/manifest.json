@@ -124,6 +124,31 @@
         "event": "gateway_status",
         "mode": "gateway"
       }
+    },
+    {
+      "name": "wifi_status",
+      "hex": "01108e007b226576656e74223a22776966695f737461747573222c227374617465223a22636f6e6e6563746564222c2273736964223a224d79486f6d6557694669222c226970223a223139322e3136382e312e3432222c2272737369223a2d35342c226c6173745f6572726f72223a22222c22726164696f5f6f6e223a747275652c2270656e64696e67223a66616c73657d",
+      "expect": {
+        "event": "wifi_status",
+        "state": "connected",
+        "ssid": "MyHomeWiFi",
+        "ip": "192.168.1.42",
+        "rssi": -54,
+        "last_error": "",
+        "radio_on": true,
+        "pending": false
+      }
+    },
+    {
+      "name": "wifi_ota_status",
+      "hex": "01105b007b226576656e74223a22776966695f6f74615f737461747573222c226f74615f7374617465223a22646f776e6c6f6164696e67222c22706374223a34322c2276657273696f6e223a22322e362e30222c226572726f72223a22227d",
+      "expect": {
+        "event": "wifi_ota_status",
+        "ota_state": "downloading",
+        "pct": 42,
+        "version": "2.6.0",
+        "error": ""
+      }
     }
   ],
   "power_mgmt_frames": [
@@ -456,6 +481,46 @@
         "power_log": {
           "cmd": "clear"
         }
+      }
+    },
+    {
+      "name": "wifi_provision",
+      "kind": "wifi_provision",
+      "args": {
+        "ssid": "MyHomeWiFi",
+        "password": "p@ssw0rd"
+      },
+      "expect": {
+        "event": "wifi_provision",
+        "ssid": "MyHomeWiFi",
+        "password": "p@ssw0rd"
+      }
+    },
+    {
+      "name": "wifi_clear",
+      "kind": "wifi_clear",
+      "args": {},
+      "expect": {
+        "event": "wifi_clear"
+      }
+    },
+    {
+      "name": "wifi_status_request",
+      "kind": "wifi_status_request",
+      "args": {},
+      "expect": {
+        "event": "wifi_status_request"
+      }
+    },
+    {
+      "name": "wifi_ota",
+      "kind": "wifi_ota",
+      "args": {
+        "manifest_url": "https://dl.davenger.cloud/firmware/latest/manifest.json"
+      },
+      "expect": {
+        "event": "wifi_ota",
+        "manifest_url": "https://dl.davenger.cloud/firmware/latest/manifest.json"
       }
     }
   ],

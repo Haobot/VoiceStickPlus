@@ -13,15 +13,15 @@ tests/contract/
 └── README.md                   # 本文件
 ```
 
-manifest.json 六组样本（共 48 条，规格出处 `Doc/Ref/protocol.md`）：
+manifest.json 六组样本（共 54 条，规格出处 `Doc/Ref/protocol.md`）：
 
 | 组 | 内容 | 比对方式 |
 |---|---|---|
-| `state_frames` | 14 个 state_tx JSON 事件（device_info/按键/编码器/电量/网关…） | 整帧字节解析 → 期望字段（键=线上字段名） |
+| `state_frames` | 16 个 state_tx JSON 事件（device_info/按键/编码器/电量/网关/wifi_status/wifi_ota_status…） | 整帧字节解析 → 期望字段（键=线上字段名） |
 | `power_mgmt_frames` | 供电态开关事件（走独立解析器） | 同上 |
 | `ota_state_frames` | OTA ready/progress/done/error/aborted 五态 | 同上 |
 | `binary_frames` | audio start/data/end 帧头 + motion（含 ±8000 边界） | 解析 → 期望字段 / payload 字节 |
-| `control_payloads` | 18 个 desktop→firmware 控制帧构建 | 各端构建 → **对象语义**（字段集合+值，键序无关） |
+| `control_payloads` | 22 个 desktop→firmware 控制帧构建（含 wifi_provision/wifi_clear/wifi_status_request/wifi_ota） | 各端构建 → **对象语义**（字段集合+值，键序无关） |
 | `ota_control_frames` | OTA begin/data/end/abort 二进制控制帧 | 构建 → **整帧字节相等** |
 
 ## 读者（三端）
@@ -30,7 +30,7 @@ manifest.json 六组样本（共 48 条，规格出处 `Doc/Ref/protocol.md`）�
 |---|---|---|
 | Windows | `desktop/windows/tests/core_tests.cc::TestContractFixtures` | ✅ 随 CI ctest 运行 |
 | macOS | `desktop/macos/Tests/VoiceStickTests/ContractFixtureTests.swift` | ✅ 随 CI swift run 运行 |
-| 固件 | `firmware/components/voice_ble/test/control_cmd_contract_test.c`（经 run_tests.py 目标 `firmware_control_cmd` 注入 REPO_ROOT 消费同一 manifest） | ✅ control_rx 18 样本 + 反向门用例，随 CI host-tests 运行 |
+| 固件 | `firmware/components/voice_ble/test/control_cmd_contract_test.c`（经 run_tests.py 目标 `firmware_control_cmd` 注入 REPO_ROOT 消费同一 manifest） | ✅ control_rx 22 样本 + 反向门用例，随 CI host-tests 运行 |
 
 ## 键序与字段集约定
 

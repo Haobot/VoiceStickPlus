@@ -228,6 +228,21 @@ std::optional<StateEvent> BleProtocol::ParseStateEvent(std::span<const std::uint
     if (event.event == "home_icon_status") {
         event.home_icon_result = JsonStringValue(json, "result");
     }
+    if (event.event == "wifi_status") {
+        event.wifi_state = JsonStringValue(json, "state");
+        event.wifi_ssid = JsonStringValue(json, "ssid");
+        event.wifi_ip = JsonStringValue(json, "ip");
+        event.wifi_rssi = JsonIntValue(json, "rssi");
+        event.wifi_last_error = JsonStringValue(json, "last_error");
+        event.wifi_radio_on = JsonBoolValue(json, "radio_on");
+        event.wifi_pending = JsonBoolValue(json, "pending");
+    }
+    if (event.event == "wifi_ota_status") {
+        event.wifi_ota_state = JsonStringValue(json, "ota_state");
+        event.wifi_ota_pct = JsonIntValue(json, "pct");
+        event.wifi_ota_version = JsonStringValue(json, "version");
+        event.wifi_ota_error = JsonStringValue(json, "error");
+    }
     if (event.event == "gateway_keymap") {
         // A15：分片字段（缺省 = 旧式完整单帧）。固件格式为 "seq":N、"more":true/false。
         if (const auto seq = JsonU32Value(json, "seq")) {
@@ -456,6 +471,30 @@ ByteVector BleProtocol::GatewaySelectTargetPayload(bool self) {
 
 ByteVector BleProtocol::GatewayKeymapGetPayload() {
     const std::string json = "{\"event\":\"gateway_keymap_get\"}";
+    return ByteVector(json.begin(), json.end());
+}
+
+ByteVector BleProtocol::WifiProvisionPayload(std::string_view ssid,
+                                             std::string_view password) {
+    const auto json = std::string("{\"event\":\"wifi_provision\",\"ssid\":\"") +
+                      JsonEscape(ssid) + "\",\"password\":\"" +
+                      JsonEscape(password) + "\"}";
+    return ByteVector(json.begin(), json.end());
+}
+
+ByteVector BleProtocol::WifiClearPayload() {
+    const std::string json = "{\"event\":\"wifi_clear\"}";
+    return ByteVector(json.begin(), json.end());
+}
+
+ByteVector BleProtocol::WifiStatusRequestPayload() {
+    const std::string json = "{\"event\":\"wifi_status_request\"}";
+    return ByteVector(json.begin(), json.end());
+}
+
+ByteVector BleProtocol::WifiOtaPayload(std::string_view manifest_url) {
+    const auto json = std::string("{\"event\":\"wifi_ota\",\"manifest_url\":\"") +
+                      JsonEscape(manifest_url) + "\"}";
     return ByteVector(json.begin(), json.end());
 }
 

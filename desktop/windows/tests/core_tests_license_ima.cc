@@ -5419,6 +5419,31 @@ void TestContractFixtures() {
                 // gateway_status.mode 线上值 "gateway"/"normal" → 本端 bool。
                 ok = event->gateway_mode.has_value() &&
                      *event->gateway_mode == (ContractJsonStr(field) == "gateway");
+            } else if (key == "state") {
+                ok = event->wifi_state == ContractJsonStr(field);
+            } else if (key == "ssid") {
+                ok = event->wifi_ssid == ContractJsonStr(field);
+            } else if (key == "ip") {
+                ok = event->wifi_ip == ContractJsonStr(field);
+            } else if (key == "rssi") {
+                ok = event->wifi_rssi.has_value() && *event->wifi_rssi == field->valueint;
+            } else if (key == "last_error") {
+                ok = event->wifi_last_error == ContractJsonStr(field);
+            } else if (key == "radio_on") {
+                ok = event->wifi_radio_on.has_value() &&
+                     *event->wifi_radio_on == cJSON_IsTrue(field);
+            } else if (key == "pending") {
+                ok = event->wifi_pending.has_value() &&
+                     *event->wifi_pending == cJSON_IsTrue(field);
+            } else if (key == "ota_state") {
+                ok = event->wifi_ota_state == ContractJsonStr(field);
+            } else if (key == "pct") {
+                ok = event->wifi_ota_pct.has_value() &&
+                     *event->wifi_ota_pct == field->valueint;
+            } else if (key == "version") {
+                ok = event->wifi_ota_version == ContractJsonStr(field);
+            } else if (key == "error") {
+                ok = event->wifi_ota_error == ContractJsonStr(field);
             } else {
                 known = false;
             }
@@ -5699,4 +5724,3 @@ void RunLicenseImaAtvvBatchTests() {
     TestSaveStaleCopyKeepsLicense();
     TestContractFixtures();
 }
-

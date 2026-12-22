@@ -110,6 +110,8 @@ Currently emitted state events:
 {"event":"gateway_keymap","routes":[{"key":"back","route":"software"}]}
 {"event":"gateway_status","mode":"gateway"}
 {"event":"home_icon_status","result":"ok"}
+{"event":"wifi_status","state":"connected","ssid":"MyHomeWiFi","ip":"192.168.1.42","rssi":-54,"last_error":"","radio_on":true,"pending":false}
+{"event":"wifi_ota_status","ota_state":"downloading","pct":42,"version":"2.6.0","error":""}
 ```
 
 `encoder_status` (added after v2.2.0) reports whether the firmware detected
@@ -164,6 +166,24 @@ CoreBluetooth disconnect callbacks remain the coarse fallback.
 `io` (SPIFFS write failed), `timeout` (transfer stalled), `busy` (OTA active
 or another transfer in progress). Sent only in reply to a transfer or reset —
 no periodic pushes. macOS never sends `home_icon_*` and may ignore this event.
+
+`wifi_status` is the StickS3 Wi-Fi STA snapshot (protocol section "Wi-Fi
+Provisioning & COS OTA"). `state` is one of `disabled` (no stored credentials),
+`configured` (credentials stored, radio off), `connecting`, `connected`,
+`disconnected` (link lost after being connected) or `error`; `ssid` and `ip`
+are JSON-escaped strings (the password is never emitted), `rssi` is present only
+while associated, `last_error` is a short protocol code (empty = none),
+`radio_on` tells whether the STA radio is currently up, and `pending` mirrors
+the running partition's rollback `PENDING_VERIFY` state. The frame is kept
+inside the 240-byte MTU 247 budget by omitting the partition label. It is
+pushed on every state change, after state subscription, on
+`wifi_status_request`, and at every 5% OTA progress step.
+
+`wifi_ota_status` is a separate small frame carrying the Wi-Fi OTA state
+(`ota_state`: `idle` | `manifest` | `downloading` | `verifying` | `success` |
+`failed`), integer `pct`, the manifest target `version` and an `error` code
+(empty = none). Field names are intentionally distinct from `wifi_status` so a
+generic state-event decoder can store both without ambiguity.
 
 Buttons are named by role instead of physical placement. On StickS3, the front
 button maps to `primary` and the side button maps to `secondary`. `session_id` is
@@ -361,6 +381,10 @@ Current desktop events:
 {"event":"home_icon_begin","size":50192}
 {"event":"home_icon_end","crc32":3048217063}
 {"event":"home_icon_reset"}
+{"event":"wifi_provision","ssid":"MyHomeWiFi","password":"p@ssw0rd"}
+{"event":"wifi_clear"}
+{"event":"wifi_status_request"}
+{"event":"wifi_ota","manifest_url":"https://dl.davenger.cloud/firmware/latest/manifest.json"}
 ```
 
 | Event | Field | Direction | Meaning |
@@ -387,6 +411,10 @@ Current desktop events:
 | `home_icon_begin` | `size`: integer | Windows -> StickS3 | Starts a runtime home-icon transfer: `size` is the exact byte length of the blob that follows (112×112 ARGB8888 + `VSI1` header = 50192 in current clients). The firmware allocates a SPIRAM buffer and routes subsequent raw `ota_rx` writes into it until `home_icon_end`. Rejected with `home_icon_status result:"busy"` while an OTA update or another transfer is active, `result:"size"` for sizes outside `[header+1, 64KB]`. Recording is denied during the transfer. Windows-only (macOS does not implement icon replacement). |
 | `home_icon_end` | `crc32`: integer (uint32) | Windows -> StickS3 | Finishes the transfer: the firmware verifies the accumulated CRC32 (poly 0xEDB88320, little-endian value as sent by the desktop), persists the blob to `/spiffs/home_icon.bin` (tmp+rename) and applies it immediately as the home-screen icon and background color. Replies `home_icon_status result:"ok"` or `crc`/`io`. |
 | `home_icon_reset` | — | Windows -> StickS3 | Deletes the persisted icon file and restores the build-time default icon and background. Replies `home_icon_status result:"ok"`. |
+| `wifi_provision` | `ssid`: string (1..32 bytes), `password`: string (0..63 bytes, may be omitted for an open network) | Desktop -> StickS3 | Validates the credentials, persists them in the firmware NVS `voicestick` namespace (`sta_ssid` / `sta_pass` / `sta_en`) and starts the Wi-Fi STA radio to connect. The password is never logged or echoed. Replies with `wifi_status` snapshots (`connecting` → `connected` or `error` with `last_error`). Invalid/oversize fields reply `last_error:"payload_too_large"` / `"invalid_ssid"`; a provision command while a Wi-Fi OTA is active is rejected with `"ota_active"` and leaves the credentials untouched. |
+| `wifi_clear` | — | Desktop -> StickS3 | Erases the stored Wi-Fi credentials and stops the radio (ignored while an OTA is active). |
+| `wifi_status_request` | — | Desktop -> StickS3 | Asks the firmware to push a `wifi_status` snapshot immediately. |
+| `wifi_ota` | `manifest_url`: string (HTTPS, ≤256 bytes) | Desktop -> StickS3 | Starts the Wi-Fi OTA flow. The firmware fetches the manifest (normally the COS `.../firmware/latest/manifest.json`), validates it, downloads its `ota_url` over HTTPS, verifies `ota_size` and `ota_sha256`, writes the next OTA slot and reboots. If the device is not connected it first tries to reconnect (up to 30 s). Progress/errors are reported by `wifi_ota_status`. Rejected with `ota_park_required` while recording/BLE OTA/home-icon transfer is active; only one OTA (BLE or Wi-Fi) may run at a time. |
 
 For `ui_state`, the desktop helper always includes a `text` field; older firmware
 can ignore it. Firmware may immediately render local physical feedback, such as
@@ -603,6 +631,126 @@ On the device display, OTA switches the normal idle/recording UI into an update 
 
 While OTA is active, the device ignores push-to-talk input and pauses display dimming/deep sleep timers. After a successful transfer, the firmware waits about 500 ms after sending the `done` event and then calls `esp_restart()`.
 The desktop updater can cancel an in-progress transfer by sending `OtaAbortFrame`; the device aborts the OTA handle and keeps booting the current firmware.
+
+## Wi-Fi Provisioning & COS OTA
+
+Additive side path (2026-12-22; design record `Doc/Plan/wifi-provisioning-cos-ota.md`).
+BLE stays the control/audio channel. The desktop sends Wi-Fi credentials over
+`control_rx`; the StickS3 joins the AP and can then download a firmware image
+from the COS distribution path via HTTPS, verify it, and reboot into the new
+slot. The legacy BLE OTA path is unchanged; the two OTA paths share the same two
+3 MB OTA slots and are mutually exclusive.
+
+### Flow
+
+1. Desktop sends `wifi_provision` (`ssid` + `password`) on `control_rx`.
+   The firmware validates lengths (SSID 1..32, password 0..63 bytes), saves the
+   credentials to the NVS namespace `voicestick` (`sta_ssid`, `sta_pass`,
+   `sta_en`), starts the Wi-Fi STA radio on demand and connects. Snapshots are
+   reported with the `wifi_status` state event.
+2. When connected (or after a reconnect of up to 30 s) the desktop sends
+   `wifi_ota` with `manifest_url`. The default COS manifest is
+   `https://dl.davenger.cloud/firmware/latest/manifest.json`; the manifest is
+   the same file desktop clients and the browser flasher already consume
+   (`hardware` / `version` / `ota_url` / `ota_sha256` / `ota_size`, optional
+   `ota_url_fallback`). The firmware validates `hardware == "stick_s3"`, an
+   HTTPS `ota_url`, a 64-hex SHA-256 and a non-zero `ota_size` that fits the
+   target slot.
+3. The firmware fetches time with SNTP (`ntp.aliyun.com`) and then downloads
+   `ota_url` with `esp_http_client` using the IDF certificate bundle (TLS
+   verification is on; HTTP is not accepted). The image is streamed into
+   `esp_ota_get_next_update_partition()` while SHA-256 is accumulated.
+   Byte count must equal `ota_size` and the digest must equal `ota_sha256`.
+4. After `esp_ota_end()` and a successful `esp_ota_set_boot_partition()` the
+   firmware emits `wifi_ota_status` `ota_state:"success"`, waits ~2 s so the
+   state frame can leave the radio, then calls `esp_restart()`. The bootloader
+   boot the new slot as `PENDING_VERIFY`; the existing 15 s health sign-off in
+   `main.c` confirms it (or the user can send `ota_commit`).
+5. If the primary `ota_url` fails, the optional `ota_url_fallback` is tried
+   before giving up. Failures never clear the Wi-Fi credentials and never
+   switch the boot partition; the next `wifi_ota` retries from the manifest.
+
+### Wi-Fi states and power behaviour
+
+`wifi_status.state` values:
+
+| State | Meaning |
+| --- | --- |
+| `disabled` | No stored credentials (radio off). |
+| `configured` | Credentials stored, radio off. |
+| `connecting` | An association/DHCP attempt is in progress. |
+| `connected` | Got an IPv4 lease; `ip` and (when available) `rssi` are set. |
+| `disconnected` | The link was lost after being connected; credentials are kept. |
+| `error` | Last attempt failed; see `last_error`. Credentials are kept. |
+
+The radio is on demand: boot does not start Wi-Fi. It starts on
+`wifi_provision`, `wifi_ota`, or BLE connection when credentials exist. After a
+successful connection it is left up for 60 s for verification; with no further
+command the idle timer stops the radio and returns to `configured`. A failed
+attempt stops after a 15 s idle window; after an OTA failure the window is
+30 s. Starting a recording immediately stops the radio unless a Wi-Fi OTA is in
+progress (range and record paths exclude each other). A new `wifi_ota` (or
+`wifi_provision`) re-enables the radio and reconnects. Three association
+attempts are made per connect request; terminal reasons (`no_ssid`,
+`auth_failed`) fail immediately, others retry for up to the 30 s timeout.
+
+`wifi_status` error codes: `payload_too_large`, `invalid_ssid`, `ota_active`,
+`nvs_failed`, `wifi_start_failed`, `wifi_config_failed`,
+`wifi_connect_failed`, `no_ssid`, `auth_failed`, `timeout`, `link_lost`.
+
+The firmware emits `wifi_status` on state changes, right after the BLE
+`state_tx` subscription burst, in reply to `wifi_status_request`, and on OTA
+progress steps. Bad frames are never silently oversized: the builder keeps the
+JSON ≤240 bytes (ATT MTU 247 − 4 B frame header − 3 B ATT header).
+
+### `wifi_ota_status`
+
+```json
+{"event":"wifi_ota_status","ota_state":"manifest","pct":0,"version":"","error":""}
+{"event":"wifi_ota_status","ota_state":"downloading","pct":42,"version":"2.6.0","error":""}
+{"event":"wifi_ota_status","ota_state":"failed","pct":37,"version":"2.6.0","error":"ota_sha256_mismatch"}
+```
+
+| `ota_state` | Meaning |
+| --- | --- |
+| `idle` | No OTA attempted yet in this boot. |
+| `manifest` | `wifi_ota` accepted; waiting for connection / fetching and parsing the manifest. |
+| `downloading` | Image transfer in progress (`pct` 0..100). |
+| `verifying` | Transfer complete; checking size/SHA-256/image. |
+| `success` | Boot partition switched; reboot follows in ~2 s. |
+| `failed` | This attempt failed; the old firmware keeps running. |
+
+`error` is empty on success and non-empty on `failed`. Codes:
+`invalid_manifest_url`, `ota_park_required`, `wifi_not_provisioned`,
+`wifi_connect_failed`, `wifi_reconfigured`, `time_sync_failed`,
+`manifest_http_failed`, `manifest_too_large`, `manifest_invalid`,
+`ota_partition_too_small`, `ota_http_failed`, `ota_size_mismatch`,
+`ota_sha256_mismatch`, `ota_validate_failed`, `ota_timeout`, `ota_no_mem`,
+`queue_full`.
+
+### Failure and recovery behaviour
+
+- **Provisioning failure** (bad credentials / no AP / timeout): the stored
+  credentials are not erased; the device reports `wifi_status.state:"error"`
+  with `last_error`, then powers the radio down to `configured`. Sending
+  `wifi_provision` again (or `wifi_ota` / a BLE reconnect) retries. BLE
+  control, BLE OTA and USB flashing stay available because they never depend on
+  Wi-Fi.
+- **Download failure** (HTTP error, timeout, size mismatch, SHA-256 mismatch,
+  image validation failure): the OTA handle is aborted and
+  `esp_ota_set_boot_partition` is never called; the currently running slot
+  remains the boot slot. The error is reported in `wifi_ota_status.error` and
+  a new `wifi_ota` retries the manifest from the start (the optional fallback
+  URL is tried within the same attempt).
+- A Wi-Fi OTA keeps running if the BLE link drops (it is autonomous over
+  Wi-Fi); OTA state/UI and power locks stay active. Recording, deep sleep,
+  power-off, BLE OTA begin and home-icon transfers are blocked while it runs.
+  In return `wifi_ota` is rejected with `ota_park_required` while recording,
+  BLE OTA or a home-icon transfer is active; BLE OTA begin is rejected with
+  OTA state error code `busy` while a Wi-Fi OTA is live.
+- Rollback: the bootloader's `PENDING_VERIFY`/rollback behaviour is unchanged
+  and exposed in `wifi_status.pending`. A crash-looping new firmware rolls
+  back to the previous slot.
 
 ## Xiaomi Bluetooth Remote 2 Pro (ATVV Device Profile)
 

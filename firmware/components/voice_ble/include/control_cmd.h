@@ -51,6 +51,13 @@ typedef enum {
     CONTROL_CMD_HOME_ICON_BEGIN,
     CONTROL_CMD_HOME_ICON_END,
     CONTROL_CMD_HOME_ICON_RESET,
+    // Wi-Fi 配网 + 从 COS 清单做 HTTPS OTA（voice_net 组件，2026-12-22）。
+    // wifi_provision: str1=ssid, str2=password(可缺省=开放网络)；
+    // wifi_ota: str1=manifest_url(缺失=默认 COS latest 清单)。
+    CONTROL_CMD_WIFI_PROVISION,
+    CONTROL_CMD_WIFI_CLEAR,
+    CONTROL_CMD_WIFI_STATUS_REQUEST,
+    CONTROL_CMD_WIFI_OTA,
     // power_log 族由 voice_ble 内部执行（main 侧收到仅忽略，保持原行为）
     CONTROL_CMD_POWER_LOG_DUMP,
     CONTROL_CMD_POWER_LOG_CLEAR,
@@ -70,6 +77,7 @@ typedef struct {
     bool has_number; // 数字字段（level/threshold/index/request_id/epoch）是否出现
     bool has_str1;   // str1 是否来自存在的 JSON 字符串（缺失 vs 空串语义有别）
     bool has_str2;   // 同上（gateway_keymap_set.route）
+    bool invalid;    // wifi_provision / wifi_ota 字段超长或类型非法 → 执行侧报 payload_too_large
     int32_t value;   // threshold / level / index / request_id / offset / epoch
     uint32_t uvalue; // power_log dump.max
 } control_cmd_t;

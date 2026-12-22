@@ -267,6 +267,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusController.onUpdateFirmwareFromFile = { [weak self] deviceID in
             self?.updateFirmwareFromFile(for: deviceID)
         }
+        statusController.onWifiProvision = { [weak self] deviceID in
+            self?.provisionWifi(for: deviceID)
+        }
+        statusController.onWifiOta = { [weak self] deviceID in
+            self?.updateFirmwareViaWifi(for: deviceID)
+        }
         statusController.onOpenInteractionSettings = { [weak self] deviceID in
             self?.showInteractionSettings(for: deviceID)
         }
@@ -942,6 +948,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.firmwareUpdateWindowController?.finish(result: result)
             }
         })
+    }
+
+    // MARK: - Wi-Fi provisioning + COS OTA（protocol.md「Wi-Fi Provisioning & COS OTA」）
+    private func provisionWifi(for deviceID: String) {
+        let alert = NSAlert()
+        alert.messageText = tr(.wifiProvisionTitle)
+        alert.informativeText = tr(.wifiProvisionMessage)
+        alert.addButton(withTitle: tr(.ok))
+        alert.addButton(withTitle: tr(.cancel))
+        let ssidField = NSTextField()
+        ssidField.placeholderString = "MyHomeWiFi"
+        let passwordField = NSSecureTextField()
+        passwordField.placeholderString = "password"
+        ssidField.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        passwordField.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        let grid = NSGridView(views: [
+            [NSTextField(labelWithString: tr(.wifiSsidLabel)), ssidField],
+            [NSTextField(labelWithString: tr(.wifiPasswordLabel)), passwordField],
+        ])
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowSpacing = 6
+        grid.columnSpacing = 8
+        alert.accessoryView = grid
+        alert.window.initialFirstResponder = ssidField
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let ssid = ssidField.stringValue
+        let password = passwordField.stringValue
+        if ssid.isEmpty {
+            let warn = NSAlert()
+            warn.alertStyle = .warning
+            warn.messageText = tr(.wifiProvisionEmptySsid)
+            warn.runModal()
+            return
+        }
+        if ssid.utf8.count > 32 || password.utf8.count > 63 {
+            let warn = NSAlert()
+            warn.alertStyle = .warning
+            warn.messageText = tr(.wifiProvisionInvalid)
+            warn.runModal()
+            return
+        }
+        coordinator?.provisionWifi(ssid: ssid, password: password, for: deviceID)
+        statusController?.setStatus("Wi-Fi provisioning sent")
+    }
+
+    private func updateFirmwareViaWifi(for deviceID: String) {
+        let alert = NSAlert()
+        alert.messageText = tr(.wifiOtaConfirmTitle)
+        alert.informativeText = tr(.wifiOtaConfirmMessage)
+        alert.addButton(withTitle: tr(.ok))
+        alert.addButton(withTitle: tr(.cancel))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        coordinator?.updateFirmwareViaWifi(for: deviceID)
+        statusController?.setStatus("Wi-Fi OTA started")
     }
 
     private func showFirmwareUpdatePrompt(deviceID: String,

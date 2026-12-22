@@ -116,6 +116,18 @@ STATE = [
      {"event": "gateway_keymap"}),
     ("gateway_status", '{"event":"gateway_status","mode":"gateway"}',
      {"event": "gateway_status", "mode": "gateway"}),
+    # Wi-Fi 配网 / COS OTA（protocol.md「Wi-Fi Provisioning & COS OTA」）。
+    ("wifi_status",
+     '{"event":"wifi_status","state":"connected","ssid":"MyHomeWiFi",'
+     '"ip":"192.168.1.42","rssi":-54,"last_error":"","radio_on":true,"pending":false}',
+     {"event": "wifi_status", "state": "connected", "ssid": "MyHomeWiFi",
+      "ip": "192.168.1.42", "rssi": -54, "last_error": "", "radio_on": True,
+      "pending": False}),
+    ("wifi_ota_status",
+     '{"event":"wifi_ota_status","ota_state":"downloading","pct":42,'
+     '"version":"2.6.0","error":""}',
+     {"event": "wifi_ota_status", "ota_state": "downloading", "pct": 42,
+      "version": "2.6.0", "error": ""}),
 ]
 
 POWER_MGMT = [
@@ -197,6 +209,16 @@ CONTROL = [
      {"power_log": {"cmd": "dump", "offset": 0, "max": 65536}}),
     ("power_log_clear", "power_log_clear", {},
      {"power_log": {"cmd": "clear"}}),
+    ("wifi_provision", "wifi_provision",
+     {"ssid": "MyHomeWiFi", "password": "p@ssw0rd"},
+     {"event": "wifi_provision", "ssid": "MyHomeWiFi", "password": "p@ssw0rd"}),
+    ("wifi_clear", "wifi_clear", {}, {"event": "wifi_clear"}),
+    ("wifi_status_request", "wifi_status_request", {},
+     {"event": "wifi_status_request"}),
+    ("wifi_ota", "wifi_ota",
+     {"manifest_url": "https://dl.davenger.cloud/firmware/latest/manifest.json"},
+     {"event": "wifi_ota",
+      "manifest_url": "https://dl.davenger.cloud/firmware/latest/manifest.json"}),
     # home_icon_begin/end/reset 仅 Windows 有构建器（macOS 不实现图标替换，
     # release_guard protocol-events 豁免表已声明 macOS 豁免）→ 按 README「仅单端
     # 有构建器的样本不入公共 control_payloads」惯例排除；固件侧解析由

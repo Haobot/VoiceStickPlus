@@ -100,6 +100,8 @@ final class StatusController {
     /// 按平台习惯放进设备子菜单，勾选=进入体感态）。
     var onToggleAirMouse: ((String) -> Void)?
     var onUpdateFirmwareFromFile: ((String) -> Void)?
+    var onWifiProvision: ((String) -> Void)?
+    var onWifiOta: ((String) -> Void)?
     var onSetDeviceThemeColor: ((String, OverlayThemeColor) -> Void)?
     var onSetDeviceOverlayPosition: ((String, OverlayPosition) -> Void)?
     var onSetDeviceThemeSize: ((String, OverlayThemeSize) -> Void)?
@@ -583,6 +585,21 @@ final class StatusController {
                     )
                     fromFileItem.representedObject = deviceID
                     submenu.addItem(fromFileItem)
+                    // BLE 配网 + Wi-Fi 从 COS 拉取 OTA（protocol.md「Wi-Fi Provisioning & COS OTA」）。
+                    let wifiProvisionItem = makeMenuItem(
+                        title: tr(.menuWifiProvision),
+                        symbolName: "wifi",
+                        action: #selector(provisionWifi)
+                    )
+                    wifiProvisionItem.representedObject = deviceID
+                    submenu.addItem(wifiProvisionItem)
+                    let wifiOtaItem = makeMenuItem(
+                        title: tr(.menuWifiOta),
+                        symbolName: "arrow.down.circle",
+                        action: #selector(updateFirmwareViaWifi)
+                    )
+                    wifiOtaItem.representedObject = deviceID
+                    submenu.addItem(wifiOtaItem)
                 }
             }
 
@@ -1050,6 +1067,16 @@ final class StatusController {
     @objc private func updateFirmwareFromFile(_ sender: NSMenuItem) {
         guard let deviceID = sender.representedObject as? String else { return }
         onUpdateFirmwareFromFile?(deviceID)
+    }
+
+    @objc private func provisionWifi(_ sender: NSMenuItem) {
+        guard let deviceID = sender.representedObject as? String else { return }
+        onWifiProvision?(deviceID)
+    }
+
+    @objc private func updateFirmwareViaWifi(_ sender: NSMenuItem) {
+        guard let deviceID = sender.representedObject as? String else { return }
+        onWifiOta?(deviceID)
     }
 
     @objc private func selectDeviceThemeColor(_ sender: NSMenuItem) {
