@@ -1,0 +1,26 @@
+{
+  "_comment": "Firmware size budget gate input for scripts/firmware_size_guard.py. Values from idf.py size --format json. Baseline 2026-12-23 after -O2 + app_logic extraction (ESP-IDF 5.5.1); refresh only with a reviewed size run.",
+  "baseline_date": "2026-12-23",
+  "metrics": {
+    "total_size": {
+      "max": 2200000,
+      "baseline": 1889619
+    },
+    "flash_code": {
+      "max": 1600000,
+      "baseline": 1316140
+    },
+    "flash_rodata": {
+      "max": 500000,
+      "baseline": 412256
+    },
+    "used_diram": {
+      "max": 205056,
+      "baseline": 177463
+    },
+    "used_diram_ratio": {
+      "max": 0.6,
+      "baseline": 0.5192620552434457
+    }
+  }
+}

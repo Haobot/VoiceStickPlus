@@ -47,7 +47,9 @@ jobs:
           esp_idf_version: v5.5.1
           target: esp32s3
           path: firmware
-          command: idf.py build
+          # 构建后立刻过 Flash/RAM 体积门禁（阈值见 firmware/size-budget.json）。
+          # 该 action 用 bash 执行 command，因此可用 && 串接命令。
+          command: idf.py build && idf.py size --format json --output-file build/size.json && python3 ../scripts/firmware_size_guard.py --size build/size.json
 
   host-tests:
     name: Firmware host tests (pure-C logic)
@@ -126,6 +128,7 @@ jobs:
           python3 scripts/test_mirror_urls.py
           python3 scripts/test_update_downloads.py
           python3 scripts/test_cos_scripts.py
+          python3 scripts/test_firmware_size_guard.py
 
   release-guard:
     name: Release consistency guard

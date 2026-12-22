@@ -1,0 +1,79 @@
+# 固件性能/可维护性优化 — 第一批（2026-12-23）
+
+> 状态：**第一批已实施并验证通过**（`idf.py build` + 9 个 host 单测目标）；未做真机验证。
+> 结论：VoiceStickPlus 固件已是 100% ESP-IDF 原生，**没有 Arduino 代码**，不存在“全量迁移 IDF”待办；
+> 本轮做的是框架之外的工程优化（见 `Doc/Plan` 体系）。
+
+## 1. 基线（改动前）与结果
+
+数据来自 `idf.py size --format json`，同一工作区 `e5a678f0` + 本轮未提交改动，ESP-IDF 5.5.1 / esp32s3。
+
+| 指标 | 改动前（-Og） | 切 -O2 后 | 再抽 app_logic 后 | 相对改动前 |
+|---|---:|---:|---:|---:|
+| total_size | 1,897,761 | 1,889,387 | **1,889,619** | −8,142 (−0.43%) |
+| flash_code | 1,313,950 | 1,315,908 | **1,316,140** | +2,190 (+0.17%) |
+| flash_rodata | 417,184 | 412,256 | **412,256** | −4,928 (−1.18%) |
+| used_diram | 182,875 (53.51%) | 177,463 | **177,463 (51.93%)** | −5,412 (−2.96%) |
+
+- 应用分区 3 MB（0x300000），当前 bin 1,889,619 B，余量 ~40%；不是「-O2 会撑爆」的局面。
+- **-O2 的运行时收益本次未测**：没有可用的端到端/CPU 基线，不把静态体积当「性能提升」写。
+- 体积门限见 `firmware/size-budget.json`（total_size ≤ 2,200,000、flash_code ≤ 1,600,000、
+  flash_rodata ≤ 500,000、used_diram ≤ 205,056、used_diram_ratio ≤ 0.60）。
+
+## 2. 已实施的改动
+
+### 2.1 热路径逐帧日志降级
+
+`firmware/components/voice_ble/voice_ble.c` 的 `voice_ble_send_audio()` 原先每发一帧（40 ms 一帧，
+即 25 次/秒）都打一条 `ESP_LOGI("tx seq=…")`，并调用 `esp_get_free_internal_heap_size()`。
+改为 `ESP_LOGD`；默认 `CONFIG_LOG_MAXIMUM_LEVEL=INFO` 时该日志**编译期删掉（零开销）**，
+需要抓帧级 trace 时在 menuconfig 把 maximum log level 调到 DEBUG 即可恢复。
+
+### 2.2 Release 编译档 -Og → -O2
+
+`firmware/sdkconfig` 与 `firmware/sdkconfig.defaults`：`CONFIG_COMPILER_OPTIMIZATION_DEBUG=y` →
+`CONFIG_COMPILER_OPTIMIZATION_PERF=y`（-O2，保留断言）。`sdkconfig` 由 idf.py 重新生成时顺带
+收敛了选择依赖（`CONFIG_OPTIMIZATION_LEVEL_DEBUG` 等三条、`CONFIG_FREERTOS_TASK_FUNCTION_WRAPPER`）。
+开发要回 -Og 时改回 `CONFIG_COMPILER_OPTIMIZATION_DEBUG=y` 并重跑 `idf.py reconfigure`。
+
+### 2.3 CI 体积门禁
+
+- `scripts/firmware_size_guard.py`：读 `idf.py size --format json` 与 `firmware/size-budget.json`，
+  任一指标超限 exit 1；对应单测 `scripts/test_firmware_size_guard.py`（7 例）。
+- `.github/workflows/ci.yml` 的 firmware job 在 `idf.py build` 后串接：
+  `idf.py size --format json --output-file build/size.json && python3 ../scripts/firmware_size_guard.py --size build/size.json`。
+- script-tests job 增加 `python3 scripts/test_firmware_size_guard.py`。
+
+### 2.4 `main.c` 可维护性第一步：`app_logic` 组件
+
+新增 `firmware/components/app_logic/`（CMake 组件，零 ESP-IDF 依赖）：
+
+- 迁移 4 个枚举：`app_input_source_t` / `primary_owner_t` / `app_ui_state_t` / `app_event_type_t`；
+- 迁移 5 个纯函数：`app_ui_state_name`、`app_event_is_critical`、`is_local_primary_source`、
+  `primary_owner_from_source`、`encoder_led_rgb_from_name`（补 NULL 防御）；
+- host 回归 `test/test_app_logic.c`（UI 名、关键事件恰好 14 个、输入源归属、LED 色名与未知输入）；
+- `firmware/components/gateway/test/run_tests.py` 追加第 9 个目标 `app_logic`。
+- `main.c` 4,204 → 4,051 行（-153），并且首次让 main 侧的「关键事件白名单」等判定拥有 host 回归。
+
+### 2.5 文档清理
+
+- `Doc/Agent/firmware-architecture.md`：组件计数 7 → 10，补上被漏掉的 gateway / voice_net，并加入 app_logic；
+  顺带修掉 `Doc/Agent/build-and-test.md` 的「固件没有自动化单元测试」旧话。
+- 已确认仓库没有 Arduino 源码：.ino=0、Arduino.h=0、arduino-esp32 无依赖。`ArduFlux.json` 是
+  历史 Arduino 工具残留（未接构建），`scripts/ref/arduino-cli.py` 仅设计参考。
+
+## 3. 验证
+
+- `idf.py build`（ESP-IDF 5.5.1）通过；app_logic 抽取后 main.c 唯一新增 warning 已随 unused
+  `s_rollback_signoff_timer` 清理掉。
+- `python3 firmware/components/gateway/test/run_tests.py` → 9 个 host 目标全过。
+- `python3 scripts/test_firmware_size_guard.py` → 7 例全过；size guard PASS。
+- 未做真机验证（本轮改动是编译级 + 纯逻辑；运行态 A/B 需要设备与测量脚本）。
+
+## 4. 后续（未做）
+
+1. **继续拆 main.c**：按域抽 `app_event_loop` / 按键手势 / 电源定时器 / control 命令 / gateway 桥 / NVS 设置；
+   每步新增 host 向量并保持协议契约 fixture 全绿。目标 main.c 只留 `app_main` 装配。
+2. **延迟基线/预算**：消费现有 `latency: first frame enqueued`、`stop_recording`、audio stream summary、
+   OTA 吞吐日志；记录 P50/P95 与 heap 高水位（下一步）。
+3. **真机 A/B**：-O2 vs -Og 的 CPU/延迟/功耗对比；本次未测，结论只能写「静态体积变化」。

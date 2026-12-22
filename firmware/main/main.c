@@ -21,6 +21,7 @@
 #include "hal/gpio_types.h"
 #include "iot_button.h"
 
+#include "app_logic.h"
 #include "audio_pipeline.h"
 #include "bmi270.h"
 #include "gateway_hid_host.h"
@@ -220,31 +221,7 @@ typedef enum {
 static display_orientation_t s_display_orientation = DISPLAY_ORIENTATION_NORMAL;
 static int s_orientation_confirm_count = 0;
 
-typedef enum {
-    APP_INPUT_SOURCE_PHYSICAL,
-    APP_INPUT_SOURCE_REMOTE,
-    // MiniEncoderC 编码器按钮：交互语义与 PHYSICAL 完全相同（双击、hold 阈值、
-    // click_to_talk、体感映射），仅日志里用 source 值区分来源；owner 仲裁独立
-    // （PRIMARY_OWNER_ENCODER），避免与物理键互相截断录音。
-    APP_INPUT_SOURCE_ENCODER,
-    // 小米遥控器语音键（网关模式 ATVV 会话沿）：手势语义同 PHYSICAL（走同一
-    // 交互状态机），但音频源是 ATVV PCM 馈送而非 ES8311（start_recording 按
-    // 本来源路由 start_ext）；owner 独立，与本地 mic 会话互斥。
-    APP_INPUT_SOURCE_XIAOMI,
-} app_input_source_t;
-
 static void apply_app_ui_state(const char *state, const char *text);
-
-typedef enum {
-    PRIMARY_OWNER_NONE,
-    PRIMARY_OWNER_PHYSICAL,
-    PRIMARY_OWNER_REMOTE,
-    // 编码器按钮：手势语义同 PHYSICAL（见 is_local_primary_source），
-    // 但 owner 仲裁独立，避免两个本地源互相截断对方的录音。
-    PRIMARY_OWNER_ENCODER,
-    // 小米语音键：同上，owner 独立（本地 mic 录音中按语音键被拒，反之亦然）。
-    PRIMARY_OWNER_XIAOMI,
-} primary_owner_t;
 
 static primary_owner_t s_primary_owner = PRIMARY_OWNER_NONE;
 
@@ -259,15 +236,6 @@ static uint32_t s_encoder_led_rgb = 0xFF0000u;  // 默认红
 // 编码器录音门控：false 时编码器按下只发按键事件不启动录音（桌面端单击=自定义按键）。
 static bool s_encoder_recording_gate = true;
 
-typedef enum {
-    APP_UI_STATE_READY,
-    APP_UI_STATE_RECORDING,
-    APP_UI_STATE_THINKING,
-    APP_UI_STATE_PENDING_CONFIRMATION,
-    APP_UI_STATE_ERROR,
-    APP_UI_STATE_AIR_MOUSE,
-} app_ui_state_t;
-
 static app_ui_state_t s_app_ui_state = APP_UI_STATE_READY;
 
 typedef enum {
@@ -277,60 +245,6 @@ typedef enum {
 } interaction_mode_t;
 
 static interaction_mode_t s_interaction_mode = INTERACTION_MODE_HOLD_TO_TALK;
-
-static const char *app_ui_state_name(app_ui_state_t state)
-{
-    switch (state) {
-    case APP_UI_STATE_READY:
-        return "ready";
-    case APP_UI_STATE_RECORDING:
-        return "recording";
-    case APP_UI_STATE_THINKING:
-        return "thinking";
-    case APP_UI_STATE_PENDING_CONFIRMATION:
-        return "pending_confirmation";
-    case APP_UI_STATE_ERROR:
-        return "error";
-    case APP_UI_STATE_AIR_MOUSE:
-        return "air_mouse";
-    }
-    return "unknown";
-}
-
-typedef enum {
-    APP_EVENT_FRONT_DOWN,
-    APP_EVENT_FRONT_UP,
-    APP_EVENT_SIDE_DOWN,
-    APP_EVENT_SIDE_UP,
-    APP_EVENT_UI_STATE,
-    APP_EVENT_BLE_CONNECTED,
-    APP_EVENT_BLE_DISCONNECTED,
-    APP_EVENT_POWER_IRQ,
-    APP_EVENT_BATTERY_REFRESH,
-    APP_EVENT_BATTERY_STATUS_REQUEST,
-    APP_EVENT_OTA_BEGIN,
-    APP_EVENT_OTA_PROGRESS,
-    APP_EVENT_OTA_DONE,
-    APP_EVENT_OTA_END,
-    APP_EVENT_HOST_RESPONSE_TIMEOUT,
-    // A9：double_click_timer_cb 的重活移交（原在 esp_timer 共享任务内联启动录音
-    // 并发 BLE 帧）——处理器以标志复核方式领取执行。
-    APP_EVENT_CLICK_TO_TALK_CONFIRM,
-    APP_EVENT_RECORDING_RETRY_TICK,
-    APP_EVENT_HOLD_THRESHOLD_CONFIRM,
-    APP_EVENT_DOUBLE_CLICK_TIMEOUT,
-    APP_EVENT_PICKUP,
-    APP_EVENT_TAP,
-    APP_EVENT_ENCODER_ROTATE,
-    APP_EVENT_ENTER_POWER_OFF,
-    // 小米语音键尾包宽限到期：执行延迟停录收尾（stop_recording + button_up）。
-    APP_EVENT_XIAOMI_STOP_DUE,
-    // gateway_keymap 回执延迟发送（2026-10-12 栈压穿修复，见生产者处注释）。
-    APP_EVENT_GW_KEYMAP_REPORT,
-    // 主页图标 end/reset 的应用落地（CRC 校验后的 SPIFFS 写 + LVGL 换图）——
-    // host 任务栈仅 4096B，重活移交 app 任务（同 GW_KEYMAP_REPORT 教训）。
-    APP_EVENT_HOME_ICON_APPLY,
-} app_event_type_t;
 
 typedef struct {
     app_event_type_t type;
@@ -1086,34 +1000,6 @@ static portMUX_TYPE s_crit_retry_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile uint32_t s_app_event_dropped_total;
 static volatile uint32_t s_app_event_critical_dropped;
 
-static bool app_event_is_critical(app_event_type_t type)
-{
-    switch (type) {
-    case APP_EVENT_BLE_DISCONNECTED:
-    case APP_EVENT_OTA_BEGIN:
-    case APP_EVENT_OTA_DONE:
-    case APP_EVENT_OTA_END:
-    case APP_EVENT_XIAOMI_STOP_DUE:
-    case APP_EVENT_ENTER_POWER_OFF:
-    // A9：双击定时器派发的录音启动链——丢失即手势卡死（按住不录音/单击无回执），
-    // 与 XIAOMI_STOP_DUE 同级关键。
-    case APP_EVENT_CLICK_TO_TALK_CONFIRM:
-    case APP_EVENT_RECORDING_RETRY_TICK:
-    case APP_EVENT_HOLD_THRESHOLD_CONFIRM:
-    case APP_EVENT_DOUBLE_CLICK_TIMEOUT:
-    // 按键沿事件与录音开停直接成对（2026-10-11 实证：编码器旋转风暴挤满事件队列时
-    // FRONT_UP 走非关键路径被静默丢弃，录音无人停——桌面端 33s 幽灵会话/收不到
-    // button_up 的根因）。丢失即状态机失步，与 XIAOMI_STOP_DUE 同级关键。
-    case APP_EVENT_FRONT_DOWN:
-    case APP_EVENT_FRONT_UP:
-    case APP_EVENT_SIDE_DOWN:
-    case APP_EVENT_SIDE_UP:
-        return true;
-    default:
-        return false;
-    }
-}
-
 static void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t size)
 {
     if (s_app_event_queue) {
@@ -1281,22 +1167,6 @@ static void ble_connection_cb(bool connected)
 }
 
 // 颜色名 → 0xRRGGBB 预设表。未知名返回 false（调用方忽略并保持当前值）。
-static bool encoder_led_rgb_from_name(const char *name, uint32_t *rgb_out)
-{
-    struct { const char *name; uint32_t rgb; } presets[] = {
-        {"red", 0xFF0000u}, {"green", 0x00FF00u}, {"blue", 0x0000FFu},
-        {"yellow", 0xFFFF00u}, {"purple", 0xFF00FFu}, {"cyan", 0x00FFFFu},
-        {"white", 0xFFFFFFu}, {"off", 0x000000u},
-    };
-    for (size_t i = 0; i < sizeof(presets) / sizeof(presets[0]); ++i) {
-        if (strcmp(name, presets[i].name) == 0) {
-            *rgb_out = presets[i].rgb;
-            return true;
-        }
-    }
-    return false;
-}
-
 // P1 切换器入口（定义在下方，控制命令回调需要前向声明）。
 void gateway_select_target(int target_index, bool clear);
 void gateway_select_self(void);
@@ -1655,26 +1525,6 @@ static uint32_t elapsed_button_ms(int64_t down_us)
         elapsed_us = 0;
     }
     return (uint32_t)(elapsed_us / 1000);
-}
-
-// 编码器按钮与正面物理键在交互语义上完全等价：双击检测、hold 阈值、click_to_talk、
-// 体感鼠标映射对两者一视同仁（见 app_input_source_t 注释）；owner 仲裁按来源独立
-// （见 primary_owner_from_source），避免两个本地源互相截断录音。
-// 小米语音键同样纳入本地源：双击检测归位固件（网关方案 §5.3）。
-static bool is_local_primary_source(app_input_source_t source)
-{
-    return source == APP_INPUT_SOURCE_PHYSICAL || source == APP_INPUT_SOURCE_ENCODER ||
-           source == APP_INPUT_SOURCE_XIAOMI;
-}
-
-// 输入源 → owner 映射：各来源各自独立仲裁，本地源（物理/编码器/小米）手势语义
-// 相同但 owner 不同，互相按住时不截断对方录音（与本地 vs 远程同一互斥行为）。
-static primary_owner_t primary_owner_from_source(app_input_source_t source)
-{
-    return source == APP_INPUT_SOURCE_PHYSICAL ? PRIMARY_OWNER_PHYSICAL :
-           source == APP_INPUT_SOURCE_ENCODER  ? PRIMARY_OWNER_ENCODER :
-           source == APP_INPUT_SOURCE_XIAOMI   ? PRIMARY_OWNER_XIAOMI :
-                                                 PRIMARY_OWNER_REMOTE;
 }
 
 // 主键事件的 source 标签：编码器返回 "encoder"，小米语音键返回 "xiaomi"，
@@ -3996,9 +3846,6 @@ static void save_tap_settings_to_nvs(bool enabled, int32_t sensitivity)
     }
     nvs_close(handle);
 }
-
-// A6：rollback 签到延后的一次性定时器（定义在 app_main 前）。
-static esp_timer_handle_t s_rollback_signoff_timer;
 
 static void rollback_signoff_timer_cb(void *arg)
 {

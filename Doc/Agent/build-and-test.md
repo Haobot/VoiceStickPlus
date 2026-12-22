@@ -26,7 +26,19 @@ Windows 上不便直接用 `idf.py` 时：
 python scripts/idf_cli.py -cus -p COM17
 ```
 
-`idf_cli.py` 常用参数：`-c` 编译、`-u` 上传、`-s` 串口监控、`-cus` 编译+上传+监控、`-p COMxx` 指定串口。固件没有自动化单元测试，验证方式为 `idf.py build` 编译通过和真机运行时测试。
+`idf_cli.py` 常用参数：`-c` 编译、`-u` 上传、`-s` 串口监控、`-cus` 编译+上传+监控、`-p COMxx` 指定串口。
+
+固件纯逻辑 host 单测：`python3 firmware/components/gateway/test/run_tests.py`（9 个目标，零 ESP 依赖；CI `host-tests` job）。整机行为仍需 `idf.py build` 编译通过 + 真机运行时测试。
+
+体积门禁（CI firmware job 自动跑；本地等价）：
+
+```sh
+idf.py build
+idf.py size --format json --output-file build/size.json
+python3 ../scripts/firmware_size_guard.py --size build/size.json
+```
+
+阈值在 `firmware/size-budget.json`，超限 exit 1。2026-12-23 起发布编译默认 -O2（`CONFIG_COMPILER_OPTIMIZATION_PERF=y`）。
 
 ### macOS 桌面端（SwiftPM）
 
@@ -130,7 +142,7 @@ npm run preview  # 预览生产构建
 - **Windows**：`desktop/windows/tests/core_tests.cc` 使用自定义 Fake/Mock 对 `voicestick_core` 中的状态机、配置解析、协议编解码、Ogg Opus mux 等进行单元测试（不联网）。`desktop/windows/tests/integration_tests.cc` 是 L1 ASR 链路集成测试，连真实火山 ASR，无 key 时返回 77 被 CTest 标记为 SKIP。运行命令：`ctest --test-dir desktop/windows/build-x64 --output-on-failure`。
 - **macOS**：`swift run VoiceStickTests`（desktop/macos/Tests/VoiceStickTests/，executable 测试 runner，非 XCTest——本机 CLT-only 无 Xcode）覆盖 VoiceStickCore 纯逻辑（ATVV 协议/ADPCM golden 对拍/Opus 回环/会话状态机），全过 exit 0；app 层无自动化测试，靠 `swift build` + 手动测试。
 - **协调器事件链测试范式**（r116-r119 四链沉淀，`Tests/VoiceStickTests/CoordinatorFsmTests.swift`）：统一走「公共注册 API `start()` 装配 ble 闭包 → 测试直调 fake 捕获的闭包（真回调形态）→ 协调器内部处理 → FakeStatusSink 记录数组 / 协调器公共出口闭包可观察 → `fsmSnapshot` 一致性兜底」。已覆盖四链：连接链（+4，连接即 Ready 与交互模式下发）、状态链（+3，device_info 落固件字典）、电量透传链（+3，base64 负载保真）、电源链（+3）。扩展三坑：① ble 闭包只在 `start()` 装配（非 init）；② StateEvent 等 JSON 键走 CodingKeys snake_case（firmware_version）；③ public struct 成员构造跨模块为 internal——要么 JSONDecoder 构造，要么 Core 补一行 public init（PowerMgmtEvent 先例）。按键/字幕链需 pairing 前置，成本升档、暂不扩。**Windows 镜像（r121-r123 已闭）**：§core_tests_coordinator.cc§ 三链同范式（连接=二轮绿、电量/电源=首轮绿；device_id 由 BLE 层直传故无映射步、状态 device_info 走既有 coordinator3 覆盖防重），C++ 侧扩展要点=raw 指针保留 + chr 法造 printf 转义 + RunCoordinatorBatchTests 注册。
-- **固件**：没有自动化单元测试。验证方式是 `idf.py build` 编译通过和真机运行时测试。
+- **固件**：纯逻辑 host 单测 9 个目标（`python3 firmware/components/gateway/test/run_tests.py`：gateway/voice_ble/voice_net/app_logic）；`idf.py build` + CI 体积门禁；主状态机仍在 `main.c`，整机行为靠真机验证。
 - **网站**：没有自动化测试。验证方式是 `npm run build` 构建通过。
-- **Script（发布链脚本）**：`scripts/test_*.py` 共 7 个——CI `script-tests` job 跑其中 5 个（scan_release_artifacts / update_appcast / mirror_urls / update_downloads / cos_scripts）+ `test_release_guard.py`（单测 30 例：backlog 结构、protocol-events、control-frame-schema、i18n 占位符等 13 检查族）+ `release_guard.py` 本体（`release-guard` job，13 检查）；`test_publish_cos.py` 为发布机本地档不入 CI。本地等价命令：`python3 -m unittest scripts.test_release_guard` 与 `python3 scripts/release_guard.py`。
+- **Script（发布链脚本）**：`scripts/test_*.py` 共 8 个——CI `script-tests` job 跑其中 6 个（scan_release_artifacts / update_appcast / mirror_urls / update_downloads / cos_scripts / firmware_size_guard）+ `test_release_guard.py`（单测 30 例：backlog 结构、protocol-events、control-frame-schema、i18n 占位符等 13 检查族）+ `release_guard.py` 本体（`release-guard` job，13 检查）；`test_publish_cos.py` 为发布机本地档不入 CI。本地等价命令：`python3 -m unittest scripts.test_release_guard` 与 `python3 scripts/release_guard.py`。
 - **Python E2E 真机验证**：`scripts/e2e_test/` 是跨固件+Windows 端到端的半自动验证工具链（L0 语料、L3 固件回放、L4 微信输入法、ASR/热词离线评测、功耗记账导出），用真实 BLE 连接与真实 ASR/音频链路，不伪造结果。各工具用法与评测结论索引见 `Doc/Ref/e2e-test-toolchain.md`；依赖 `bleak` / `numpy` / `sounddevice`，**未列入根目录 `requirements.txt`**（该文件只含 `pyyaml` / `pyserial` / `Pillow`），运行前需另行 `pip install`；设计文档见 `Doc/Plan/windows-e2e-test-plan.md` 与 `Doc/Plan/windows-e2e-next-steps.md`。小米遥控器另有 ATVV 工具组：`atvv_capture.py`（真机 golden 采集）、`atvv_bench.py`（golden 会话离线 ASR 评测，裸 PCM 直送）、`atvv_probe.py`（会话延迟/尾包时延/长连接静置探针）；golden fixtures 接入 C++ 单测（`TestImaAdpcmDecoderGoldenFixtures` 扫描 `scripts/e2e_test/fixtures/xiaomi/**` 逐样本对拍，无 fixtures 打印 SKIP 不算失败）与集成测试回放，其中 `fixtures/xiaomi/demo_synthetic/` 入库作冒烟资产、真机采集目录 gitignore（详见 `Doc/Ref/e2e-test-toolchain.md`）。

@@ -26,6 +26,8 @@ VOICE_BLE = os.path.abspath(os.path.join(HERE, "..", "..", "voice_ble"))
 VOICE_BLE_INC = os.path.join(VOICE_BLE, "include")
 VOICE_NET = os.path.abspath(os.path.join(HERE, "..", "..", "voice_net"))
 VOICE_NET_INC = os.path.join(VOICE_NET, "include")
+APP_LOGIC = os.path.abspath(os.path.join(HERE, "..", "..", "app_logic"))
+APP_LOGIC_INC = os.path.join(APP_LOGIC, "include")
 CJSON_INC = os.path.join(VOICE_BLE, "test", "third_party", "cjson")
 # repo root = gateway/test -> gateway -> components -> firmware -> <root>
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
@@ -90,6 +92,11 @@ TARGETS = [
       os.path.join(VOICE_NET, "voice_net_ota_policy.c"),
       os.path.join(CJSON_INC, "cJSON.c")],
      [VOICE_NET_INC, CJSON_INC]),
+    # main.c 抽出的纯决策函数：事件关键级 / 输入源归属 / UI 状态名 / 编码器 LED 色名。
+    ("app_logic",
+     [os.path.join(APP_LOGIC, "test", "test_app_logic.c"),
+      os.path.join(APP_LOGIC, "app_logic.c")],
+     [APP_LOGIC_INC]),
 ]
 
 

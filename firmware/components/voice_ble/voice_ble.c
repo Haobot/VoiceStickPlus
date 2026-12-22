@@ -1867,7 +1867,11 @@ esp_err_t voice_ble_send_audio(uint32_t session_id, uint32_t seq, uint8_t flags,
         s_mbuf_fail_streak = 0;
     }
 
-    ESP_LOGI(TAG, "tx seq=%" PRIu32 " %u bytes, sram: %" PRIu32 " bytes",
+    // Per-frame success logging used to run at INFO (25 Hz) and called
+    // esp_get_free_internal_heap_size() for every audio frame. With the default
+    // CONFIG_LOG_MAXIMUM_LEVEL=INFO this ESP_LOGD is compiled out (zero cost);
+    // raise the maximum log level in menuconfig when tracing a session.
+    ESP_LOGD(TAG, "tx seq=%" PRIu32 " %u bytes, sram: %" PRIu32 " bytes",
              seq, (unsigned)(sizeof(header) + len), esp_get_free_internal_heap_size());
     return ESP_OK;
 }
