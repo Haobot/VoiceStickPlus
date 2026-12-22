@@ -7,6 +7,8 @@
 #include "app_logic.h"
 #include "app_gateway.h"
 #include "app_settings.h"
+#include "app_ota.h"
+#include "app_power.h"
 #include "audio_pipeline.h"
 #include "bmi270.h"
 #include "esp_err.h"
@@ -361,4 +363,76 @@ esp_err_t home_icon_apply_cb(const uint8_t *data, uint32_t size)
 esp_err_t home_icon_reset_cb(void)
 {
     return ui_status_home_icon_reset();
+}
+
+void apply_app_ui_state(const char *state, const char *text)
+{
+    ESP_LOGI(TAG, "apply ui_state state=%s text_len=%u current=%s recording=%d",
+             state ? state : "nil",
+             (unsigned)(text ? strlen(text) : 0),
+             app_ui_state_name(s_app_ui_state),
+             s_recording);
+    stop_host_response_timer();
+    // A17：进入非 ready 态即武装主机无响应看门狗（下一次 ui_state 到达会重新
+    // stop+按需 start，故每次状态迁移都会刷新窗口）。
+    if (state != NULL && strcmp(state, "ready") != 0) {
+        start_host_response_timer();
+    }
+    if (strcmp(state, "ready") == 0) {
+        if (s_recording) {
+            ESP_LOGI(TAG, "ignore ready ui_state while recording");
+            return;
+        }
+        s_app_ui_state = APP_UI_STATE_READY;
+        ui_status_set_idle();
+        note_activity();
+        // 延迟降档（原为立即 request_slow_interval）：ready 即切 400ms 省电档会让
+        // 下一次录音的头几秒音频在慢档里爬行（central 应用参数更新 ~5s），见
+        // IDLE_SLOW_DELAY_US 注释。移植自 2.4.10 fb09bec（五连修 #3）。
+        schedule_idle_slow_interval();
+    } else if (strcmp(state, "recording") == 0) {
+        // host click-to-talk 不经过 note_activity，显式回 PERF 档（§3 保险路径）；
+        // 按键路径在 note_activity 已回 PERF，此处去重为空操作。
+        apply_pm_config_perf();
+        s_app_ui_state = APP_UI_STATE_RECORDING;
+        if (!s_recording) {
+            ui_status_set_recording(0);
+        }
+    } else if (strcmp(state, "thinking") == 0) {
+        s_app_ui_state = APP_UI_STATE_THINKING;
+        ui_status_set_partial_text("");
+    } else if (strcmp(state, "pending_confirmation") == 0) {
+        s_app_ui_state = APP_UI_STATE_PENDING_CONFIRMATION;
+        ui_status_set_partial_text("Confirm or cancel");
+    } else if (strcmp(state, "error") == 0) {
+        s_app_ui_state = APP_UI_STATE_ERROR;
+        ui_status_set_error(text && text[0] ? text : "Unknown error");
+    } else if (strcmp(state, "air_mouse") == 0) {
+        s_app_ui_state = APP_UI_STATE_AIR_MOUSE;
+        ui_status_set_air_mouse();
+    } else {
+        ESP_LOGW(TAG, "unknown ui_state %s", state);
+    }
+    ESP_LOGI(TAG, "applied ui_state current=%s recording=%d",
+             app_ui_state_name(s_app_ui_state),
+             s_recording);
+}
+
+void apply_interaction_mode(interaction_mode_t mode)
+{
+    s_interaction_mode = mode;
+    const char *hint = "Hold to Talk";
+    const char *name = "hold_to_talk";
+    if (mode == INTERACTION_MODE_CLICK_TO_TALK) {
+        hint = "Click to Talk";
+        name = "click_to_talk";
+    } else if (mode == INTERACTION_MODE_HOLD_TO_TALK_INSTANT) {
+        hint = "Hold to Talk";
+        name = "hold_to_talk_instant";
+    }
+    ui_status_set_idle_hint(hint);
+    if (s_app_ui_state == APP_UI_STATE_READY && !s_recording) {
+        ui_status_set_idle();
+    }
+    ESP_LOGI(TAG, "interaction mode %s", name);
 }

@@ -30,3 +30,6 @@ void ble_control_cb(const char *json);
 
 esp_err_t home_icon_apply_cb(const uint8_t *data, uint32_t size);
 esp_err_t home_icon_reset_cb(void);
+
+void apply_app_ui_state(const char *state, const char *text);
+extern interaction_mode_t s_interaction_mode;
