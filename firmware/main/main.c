@@ -141,7 +141,7 @@ esp_timer_handle_t s_battery_refresh_timer;
 esp_timer_handle_t s_host_response_timer;
 // A19：PMIC IRQ ISR 队列满时置位，由周期电池刷新（清源后）补臂中断线。
 static volatile bool s_pmic_irq_dropped;
-static esp_timer_handle_t s_pickup_poll_timer;
+esp_timer_handle_t s_pickup_poll_timer;
 static esp_timer_handle_t s_imu_poll_timer;
 static esp_timer_handle_t s_tap_poll_timer;
 static esp_timer_handle_t s_air_mouse_poll_timer;
@@ -1785,23 +1785,6 @@ static esp_err_t init_buttons(void)
 // 拿起检测轮询：仅在 S1(Resting) 态启用。
 // 进入 Resting 时启动，回到 Active 或进入录音/OTA 时停止，避免无谓的 I2C 读与功耗。
 // IMU 不在线时定时器仍启动但 bmi270_pickup_detected 返回 false，轮询空转无开销。
-void set_pickup_polling_enabled(bool enabled)
-{
-    if (!s_pickup_poll_timer) {
-        return;
-    }
-    if (enabled) {
-        if (!esp_timer_is_active(s_pickup_poll_timer)) {
-            esp_err_t err = esp_timer_start_periodic(s_pickup_poll_timer, PICKUP_POLL_INTERVAL_US);
-            if (err != ESP_OK) {
-                ESP_LOGW(TAG, "start pickup poll failed: %s", esp_err_to_name(err));
-            }
-        }
-    } else {
-        (void)esp_timer_stop(s_pickup_poll_timer);
-    }
-}
-
 void sensor_poll_kick(uint32_t bit)
 {
     portENTER_CRITICAL(&s_sensor_poll_mux);

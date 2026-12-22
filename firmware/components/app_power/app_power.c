@@ -25,6 +25,7 @@ static const char *TAG = "voice_stick";
 #define USB_POWEROFF_TIMEOUT_MS (10 * 60 * 1000)
 #define DISPLAY_DIM_BRIGHTNESS 4
 #define DISPLAY_ACTIVE_BRIGHTNESS 20
+#define PICKUP_POLL_INTERVAL_US (500 * 1000ULL)
 #define DISPLAY_DIM_TIMEOUT_US (DISPLAY_DIM_TIMEOUT_MS * 1000ULL)
 #define DISPLAY_OFF_TIMEOUT_US (DISPLAY_OFF_TIMEOUT_MS * 1000ULL)
 #define POWEROFF_TIMEOUT_US (POWEROFF_TIMEOUT_MS * 1000ULL)
@@ -499,4 +500,21 @@ void note_activity(void)
     // 任何活动均回到 S0 屏幕态；录音/OTA/广播期间 refresh 仍会上报叠加态。
     s_power_screen_mode = POWER_MODE_S0_ACTIVE;
     power_log_refresh_mode();
+}
+
+void set_pickup_polling_enabled(bool enabled)
+{
+    if (!s_pickup_poll_timer) {
+        return;
+    }
+    if (enabled) {
+        if (!esp_timer_is_active(s_pickup_poll_timer)) {
+            esp_err_t err = esp_timer_start_periodic(s_pickup_poll_timer, PICKUP_POLL_INTERVAL_US);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "start pickup poll failed: %s", esp_err_to_name(err));
+            }
+        }
+    } else {
+        (void)esp_timer_stop(s_pickup_poll_timer);
+    }
 }

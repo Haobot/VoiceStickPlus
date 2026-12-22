@@ -24,6 +24,7 @@ extern bool s_hold_threshold_pending;
 extern bool s_click_to_talk_pending_start;
 extern bool s_recording_retry_pending;
 extern power_mode_t s_power_screen_mode;
+extern esp_timer_handle_t s_pickup_poll_timer;
 extern bool s_battery_charging;
 extern bool s_usb_powered;
 extern portMUX_TYPE s_sensor_poll_mux;

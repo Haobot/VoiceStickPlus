@@ -171,6 +171,9 @@
 - 第六批再补 2：`note_activity`（29 行）也移入 app_power；`exit_s2_pm_save` / `cancel_idle_slow_interval`
   改 extern。**main.c 2,428 → 2,399 行（−29；累计 4,204 → 2,399，−1,805 / 42.9%）**，bin 0x1cd640。
   验证：build、9 host、size guard（复跑）、release_guard 全过；真机 smoke boot 997ms / first 63030µs / host 115.0ms。
+- 第六批再补 3：`set_pickup_polling_enabled` 也移入 app_power，`s_pickup_poll_timer` 改 extern，
+  复制 PICKUP_POLL_INTERVAL_US；**main.c 2,399 → 2,382 行（−17；累计 4,204 → 2,382，−43.3%）**，
+  bin 0x1cd640。build、9 host、size guard、release_guard 全过（本轮未再烧真机）。
 
 
 ## 3. 验证
