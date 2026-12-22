@@ -168,7 +168,7 @@ uint8_t s_power_note_tail;bool s_encoder_button_pressed;
 static int32_t s_encoder_count_rem;
 static bool s_air_mouse_enabled = false;
 static uint32_t s_session_id = 1;
-static QueueHandle_t s_app_event_queue;
+QueueHandle_t s_app_event_queue;
 static button_handle_t s_front_button;
 static button_handle_t s_side_button;
 static int64_t s_primary_down_us;
@@ -209,24 +209,9 @@ app_ui_state_t s_app_ui_state = APP_UI_STATE_READY;
 
 interaction_mode_t s_interaction_mode = INTERACTION_MODE_HOLD_TO_TALK;
 
-typedef struct {
-    app_event_type_t type;
-    app_input_source_t source;
-    uint32_t request_id;
-    uint32_t written;
-    uint32_t size;
-    // 编码器旋转事件 payload：direction 0=cw / 1=ccw（原始物理方向）；
-    // steps 为该轮询窗口内同向累计格数（>=1）。仅 APP_EVENT_ENCODER_ROTATE 使用。
-    uint8_t encoder_direction;
-    uint8_t encoder_steps;
-    char state[32];
-    char text[96];
-} app_event_t;
-
 void update_battery_status(void);
 void send_current_battery_status(void);
 void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t size);
-static void queue_encoder_rotate_event(int32_t delta);
 static void handle_primary_down(app_input_source_t source, uint32_t request_id);
 static void handle_primary_up(app_input_source_t source, uint32_t request_id);
 static void finish_primary_release(app_input_source_t source);
@@ -359,162 +344,6 @@ static uint32_t stop_recording(void)
     return session_id;
 }
 
-void queue_app_event(app_event_type_t type)
-{
-    queue_app_event_with_ota(type, 0, 0);
-}
-
-// 关键事件不允许静默丢弃：队列满时旧实现直接丢，曾让录音/OTA/断连状态机卡死
-//（XIAOMI_STOP_DUE 丢失 = 永久录音；OTA_END 丢失 = 永久拒绝录音/关机）。
-// A7：关键事件入队失败的重试槽与累计计数——槽=单件暂存（关键事件并发极低），
-// app_event_task 每消费一件即回灌；计数=丢弃事件分类累计（上报通道另见 A7b）。
-static app_event_t s_critical_retry_pending;
-static volatile bool s_critical_retry_valid;
-static portMUX_TYPE s_crit_retry_mux = portMUX_INITIALIZER_UNLOCKED;
-static volatile uint32_t s_app_event_dropped_total;
-static volatile uint32_t s_app_event_critical_dropped;
-
-void queue_app_event_with_ota(app_event_type_t type, uint32_t written, uint32_t size)
-{
-    if (s_app_event_queue) {
-        app_event_t event = {
-            .type = type,
-            .source = APP_INPUT_SOURCE_PHYSICAL,
-            .request_id = 0,
-            .written = written,
-            .size = size,
-        };
-        // 关键事件最多等 20ms 让消费者腾出槽位（任务上下文，最坏一次短阻塞），
-        // 仍失败则一定留下告警日志，不再无声吞掉。
-        const TickType_t wait = app_event_is_critical(type) ? pdMS_TO_TICKS(20) : 0;
-        if (xQueueSend(s_app_event_queue, &event, wait) != pdTRUE) {
-            // A7：关键事件不再一丢了之——20ms 后仍满则存单槽待 app_event_task 回灌；
-            // 槽占用与丢弃分类累计入告警日志（计数保留在静态量，待 A7b 上报通道）。
-            if (app_event_is_critical(type)) {
-                bool stashed = false;
-                portENTER_CRITICAL(&s_crit_retry_mux);
-                if (!s_critical_retry_valid) {
-                    s_critical_retry_pending = event;
-                    s_critical_retry_valid = true;
-                    stashed = true;
-                }
-                s_app_event_critical_dropped++;
-                uint32_t critical_dropped = s_app_event_critical_dropped;
-                portEXIT_CRITICAL(&s_crit_retry_mux);
-                ESP_LOGW(TAG, "app event queue full: critical type=%d %s (critical_dropped=%u)",
-                         (int)type, stashed ? "stashed for retry" : "STASH ALSO FULL",
-                         (unsigned)critical_dropped);
-            } else {
-                portENTER_CRITICAL(&s_crit_retry_mux);
-                s_app_event_dropped_total++;
-                uint32_t dropped = s_app_event_dropped_total;
-                portEXIT_CRITICAL(&s_crit_retry_mux);
-                ESP_LOGW(TAG, "app event queue full: dropped type=%d (dropped_total=%u)",
-                         (int)type, (unsigned)dropped);
-            }
-        }
-    }
-}
-
-// A19：返回是否成功入队——调用方（PMIC IRQ ISR）据此补臂中断线；原 void 返回把
-// xQueueSendFromISR 的失败静默丢掉，是「中断线永久失效」的根因之一。
-bool queue_app_event_from_isr(app_event_type_t type, BaseType_t *high_task_woken)
-{
-    if (s_app_event_queue) {
-        app_event_t event = {
-            .type = type,
-            .source = APP_INPUT_SOURCE_PHYSICAL,
-            .request_id = 0,
-            .written = 0,
-            .size = 0,
-        };
-        return xQueueSendFromISR(s_app_event_queue, &event, high_task_woken) == pdTRUE;
-    }
-    return pdTRUE;  // 队列尚未创建（启动早期）：不计「丢弃」，避免补臂告警刷屏
-}
-
-void queue_primary_down_event(app_input_source_t source, uint32_t request_id)
-{
-    if (s_app_event_queue) {
-        app_event_t event = {
-            .type = APP_EVENT_FRONT_DOWN,
-            .source = source,
-            .request_id = request_id,
-        };
-        (void)xQueueSend(s_app_event_queue, &event, 0);
-    }
-}
-
-void queue_primary_up_event(app_input_source_t source, uint32_t request_id)
-{
-    if (s_app_event_queue) {
-        app_event_t event = {
-            .type = APP_EVENT_FRONT_UP,
-            .source = source,
-            .request_id = request_id,
-        };
-        (void)xQueueSend(s_app_event_queue, &event, 0);
-    }
-}
-
-// 旋转步数入队：入参已按 2 计数=1 格折算为格数（见 encoder_poll_timer_cb）。
-// 方向在窗口内反转的极端情况按净值方向处理（真机罕见，可接受）。
-// steps 截断到 uint8_t 上限 255。
-static void queue_encoder_rotate_event(int32_t delta)
-{
-    if (s_app_event_queue && delta != 0) {
-        app_event_t event = {
-            .type = APP_EVENT_ENCODER_ROTATE,
-            .source = APP_INPUT_SOURCE_ENCODER,
-            .encoder_direction = (delta > 0) ? 0 : 1,
-            .encoder_steps = (delta > 0)
-                ? (delta > 255 ? 255 : (uint8_t)delta)
-                : (delta < -255 ? 255 : (uint8_t)(-delta)),
-        };
-        // 低频异常路径观测：队列满时告警（正常路径保持静默，见 case 处说明）。
-        if (xQueueSend(s_app_event_queue, &event, 0) != pdTRUE) {
-            ESP_LOGW(TAG, "encoder rotate event dropped, queue full");
-        }
-    }
-}
-
-void queue_ui_state_event(const char *state, const char *text)
-{
-    if (!s_app_event_queue) {
-        ESP_LOGW(TAG, "drop ui_state state=%s text_len=%u: app queue unavailable",
-                 state ? state : "nil",
-                 (unsigned)(text ? strlen(text) : 0));
-        return;
-    }
-
-    app_event_t event = {
-        .type = APP_EVENT_UI_STATE,
-    };
-    if (state) {
-        strlcpy(event.state, state, sizeof(event.state));
-    }
-    if (text) {
-        strlcpy(event.text, text, sizeof(event.text));
-    }
-    ESP_LOGI(TAG, "queue ui_state state=%s text_len=%u current=%s recording=%d",
-             event.state[0] ? event.state : "nil",
-             (unsigned)strlen(event.text),
-             app_ui_state_name(s_app_ui_state),
-             s_recording);
-    if (xQueueSend(s_app_event_queue, &event, 0) != pdTRUE) {
-        ESP_LOGW(TAG, "drop ui_state state=%s: app queue full",
-                 event.state[0] ? event.state : "nil");
-    }
-}
-
-// 颜色名 → 0xRRGGBB 预设表。未知名返回 false（调用方忽略并保持当前值）。
-
-// 解析/执行分层（0.1 固件端契约 reader，2026-10-08）：control_rx JSON 的结构化解析
-// 在 voice_ble/control_cmd.c（纯逻辑、宿主编译可测、消费 tests/contract 黄金样本）；
-// 本函数只做副作用执行——每个 case 的分支体与原 if-else 链逐条等价（含告警文案）。
-// ---- 运行时主页图标（Windows 托盘「更换设备图标」）----
-// voice_ble 校验 CRC 后在 app 任务内回调（APP_EVENT_HOME_ICON_APPLY 路径），
-// SPIFFS 写 + LVGL 换图/恢复都封装在 ui_status（组件内聚，main 只接线）。
 static void handle_primary_down(app_input_source_t source, uint32_t request_id)
 {
     (void)request_id;

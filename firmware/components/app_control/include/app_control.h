@@ -3,6 +3,8 @@
 #pragma once
 
 #include <stdbool.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "driver/gpio.h"
 #include "iot_button.h"
 #include "button_gpio.h"
@@ -63,3 +65,26 @@ typedef enum {
 extern display_orientation_t s_display_orientation;
 extern int s_orientation_confirm_count;
 void update_display_orientation(float x_g);
+
+typedef struct {
+    app_event_type_t type;
+    app_input_source_t source;
+    uint32_t request_id;
+    uint32_t written;
+    uint32_t size;
+    // 编码器旋转事件 payload：direction 0=cw / 1=ccw（原始物理方向）；
+    // steps 为该轮询窗口内同向累计格数（>=1）。仅 APP_EVENT_ENCODER_ROTATE 使用。
+    uint8_t encoder_direction;
+    uint8_t encoder_steps;
+    char state[32];
+    char text[96];
+} app_event_t;
+
+
+extern QueueHandle_t s_app_event_queue;
+extern app_event_t s_critical_retry_pending;
+extern volatile bool s_critical_retry_valid;
+extern portMUX_TYPE s_crit_retry_mux;
+extern volatile uint32_t s_app_event_dropped_total;
+extern volatile uint32_t s_app_event_critical_dropped;
+void queue_encoder_rotate_event(int32_t delta);

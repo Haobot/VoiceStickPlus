@@ -220,6 +220,10 @@
 - 第六批再补 16：`update_display_orientation` + orientation enum/宏/2 个状态移入 app_control。
   **main.c 1,771 → 1,734 行（−37；累计 4,204 → 1,734，−58.7%）**，bin 0x1cd400。
   build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第七批：`app_event_t` + 全部 queue_*（queue_app_event、with_ota、from_isr、primary down/up、
+  encoder rotate、ui_state）及 retry state 移入 app_control；s_app_event_queue 改 extern。
+  **main.c 1,734 → 1,563 行（−171；累计 4,204 → 1,563，−62.8%）**，bin 0x1cd450。
+  build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证
