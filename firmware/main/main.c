@@ -213,7 +213,7 @@ static primary_owner_t s_primary_owner = PRIMARY_OWNER_NONE;
 // 最近一次主键按下（任意来源）的输入源：button_up/click/double_click 发送时据此
 // 补 source 标签（编码器事件带 "encoder"，其它来源省略）。
 // timer（double_click_timer_cb）/app_event 双任务访问，与 s_primary_owner 同模式可接受。
-static app_input_source_t s_primary_press_source = APP_INPUT_SOURCE_PHYSICAL;
+app_input_source_t s_primary_press_source = APP_INPUT_SOURCE_PHYSICAL;
 
 app_ui_state_t s_app_ui_state = APP_UI_STATE_READY;
 
@@ -240,7 +240,7 @@ static void queue_encoder_rotate_event(int32_t delta);
 static void handle_primary_down(app_input_source_t source, uint32_t request_id);
 static void handle_primary_up(app_input_source_t source, uint32_t request_id);
 static void finish_primary_release(app_input_source_t source);
-static uint32_t elapsed_button_ms(int64_t down_us);
+uint32_t elapsed_button_ms(int64_t down_us);
 void schedule_idle_slow_interval(void);
 void cancel_idle_slow_interval(void);
 // gateway_keymap 回执 / 主页图标待办状态在 app_control.h（app_control.c 定义）。
@@ -568,27 +568,6 @@ static esp_err_t home_icon_reset_cb(void)
     return ui_status_home_icon_reset();
 }
 
-static uint32_t elapsed_button_ms(int64_t down_us)
-{
-    if (down_us <= 0) {
-        return 0;
-    }
-    int64_t elapsed_us = esp_timer_get_time() - down_us;
-    if (elapsed_us < 0) {
-        elapsed_us = 0;
-    }
-    return (uint32_t)(elapsed_us / 1000);
-}
-
-// 主键事件的 source 标签：编码器返回 "encoder"，小米语音键返回 "xiaomi"，
-// 其它来源返回 NULL（省略字段）。
-static const char *primary_button_source_tag(void)
-{
-    return s_primary_press_source == APP_INPUT_SOURCE_ENCODER ? "encoder" :
-           s_primary_press_source == APP_INPUT_SOURCE_XIAOMI  ? "xiaomi" : NULL;
-}
-
-// 侧键双击窗口超时：确认为单次点击，补发 button_click secondary（原单击语义）。
 static void side_double_click_timer_cb(void *arg)
 {
     (void)arg;

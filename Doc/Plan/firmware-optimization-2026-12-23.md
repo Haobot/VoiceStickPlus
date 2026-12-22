@@ -198,6 +198,9 @@
 - 第六批再补 9：`app_ui_allows_recording_start`、fast-interval reassert timer、idle-slow timer 一组
   移入 app_power；`s_app_ui_state` 改 extern。**main.c 2,059 → 1,982 行（−77；累计 4,204 →
   1,982，−52.9%）**，bin 0x1cd690。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第六批再补 10：`elapsed_button_ms` / `primary_button_source_tag` 移入 app_power；
+  `s_primary_press_source` 改 extern。**main.c 1,982 → 1,961 行（−21；累计 4,204 → 1,961，−53.4%）**，
+  bin 0x1cd410。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证

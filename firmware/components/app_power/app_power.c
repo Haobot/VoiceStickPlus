@@ -931,3 +931,25 @@ void cancel_idle_slow_interval(void)
         (void)esp_timer_stop(s_idle_slow_timer);
     }
 }
+
+uint32_t elapsed_button_ms(int64_t down_us)
+{
+    if (down_us <= 0) {
+        return 0;
+    }
+    int64_t elapsed_us = esp_timer_get_time() - down_us;
+    if (elapsed_us < 0) {
+        elapsed_us = 0;
+    }
+    return (uint32_t)(elapsed_us / 1000);
+}
+
+// 主键事件的 source 标签：编码器返回 "encoder"，小米语音键返回 "xiaomi"，
+// 其它来源返回 NULL（省略字段）。
+const char *primary_button_source_tag(void)
+{
+    return s_primary_press_source == APP_INPUT_SOURCE_ENCODER ? "encoder" :
+           s_primary_press_source == APP_INPUT_SOURCE_XIAOMI  ? "xiaomi" : NULL;
+}
+
+// 侧键双击窗口超时：确认为单次点击，补发 button_click secondary（原单击语义）。

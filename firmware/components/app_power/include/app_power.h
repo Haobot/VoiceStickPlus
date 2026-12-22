@@ -33,6 +33,7 @@ extern bool s_pm_save_active;
 extern esp_pm_lock_handle_t s_cpu_freq_lock;
 extern bool s_encoder_button_pressed;
 extern app_ui_state_t s_app_ui_state;
+extern app_input_source_t s_primary_press_source;
 extern esp_pm_lock_handle_t s_no_light_sleep_lock;
 extern bool s_recording_pm_locked;
 extern bool s_ota_pm_locked;
@@ -91,3 +92,5 @@ esp_err_t init_battery_refresh_timer(void);
 // main.c 提供（过渡期；待后续迁走）。
 void enter_s2_pm_save(void);
 void set_pickup_polling_enabled(bool enabled);
+uint32_t elapsed_button_ms(int64_t down_us);
+const char *primary_button_source_tag(void);
