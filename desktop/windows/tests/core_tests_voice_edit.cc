@@ -867,7 +867,7 @@ void TestEnterCommandParser() {
         "回车", "换行", "请回车", "帮我换行", "请帮我换行。", "回车。", "换行！",
         "回车吧", "  换行  ", "回车一下", "换行一下", "按回车", "按一下回车",
         "按换行", "换行键", "回车键", "换一行", "换个行", "回车换行", "敲回车",
-        "回 车",
+        "回 车", "发送", "发送一下",
     };
     for (const char* text : positives) {
         if (!IsEnterCommand(text)) {
@@ -878,6 +878,7 @@ void TestEnterCommandParser() {
     const char* negatives[] = {
         "请把回车键改成红色", "按回车键发送消息", "换行符", "换一行试试",
         "回车键在哪", "回", "", "。。", "回车键和换行键", "回车吧回车",
+        "发送消息", "请把这段发送给张三",
     };
     for (const char* text : negatives) {
         if (IsEnterCommand(text)) {
@@ -1386,10 +1387,15 @@ void TestEnterCommandCoordinatorInjectsReturn() {
     assert(harness.input().sent_key_combos.size() == 2);
     assert(harness.input().sent_key_combos.back() == "Enter");
 
+    // 2026-12-22 用户追加：单独说「发送」→ 同样注入一次 Enter。
+    assert(harness.RunCommand("发送", 158));
+    assert(harness.input().sent_key_combos.size() == 3);
+    assert(harness.input().sent_key_combos.back() == "Enter");
+
     // 含关键词但非整句 → 不吞轮，照常粘贴。
     assert(harness.PasteText("请把回车键改成红色", 154));
     assert(harness.input().pasted_text == "请把回车键改成红色");
-    assert(harness.input().sent_key_combos.size() == 2);
+    assert(harness.input().sent_key_combos.size() == 3);
 
     // 回车后注入记录按 auto_enter 口径记换行：后续「删除最后两个字」
     // 连同换行一并删（2 字 + 换行 = 3 次退格）。

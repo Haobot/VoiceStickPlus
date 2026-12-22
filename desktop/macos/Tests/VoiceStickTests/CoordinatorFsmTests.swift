@@ -710,6 +710,14 @@ func runVoiceEnterCommandCoordinatorTests() {
     checkEqual(h.input.sentKeyCombos.count, 1, "enterCommand: 换行只注入一次")
     checkEqual(h.input.pastedTexts.count, 0, "enterCommand: 换行命令不粘贴")
 
+    // 「发送」也是同一命令：单独说「发送」→ 一次 Enter（2026-12-22 用户追加）。
+    h.input.sentKeyCombos.removeAll()
+    h.asr.onFinal?("发送")
+    pumpMainRunLoop(0.3)
+    checkEqual(h.input.sentKeyCombos.count, 1, "enterCommand: 发送注入 1 个按键")
+    checkEqual(h.input.sentKeyCombos.last?.displayText, "Enter",
+               "enterCommand: 发送同样注入 Enter")
+
     // 含关键词的长句不吞轮，照常上屏。
     h.input.sentKeyCombos.removeAll()
     h.asr.onFinal?("请把回车键改成红色")

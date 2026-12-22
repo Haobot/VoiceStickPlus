@@ -519,11 +519,12 @@ bool IsEnterCommand(std::string_view text) {
             }
         }
     }
-    // 白名单刻意收窄且必须整句命中：正常口述里带「回车/换行」的句子照常上屏。
+    // 白名单刻意收窄且必须整句命中：正常口述里带「回车/换行/发送」的句子照常上屏。
+    // 「发送」是用户 2026-12-22 追加的别名：单独说「发送」也输出一次 Enter。
     constexpr std::string_view kEnterForms[] = {
         "回车", "回车键", "回车一下", "按回车", "按一下回车", "敲回车",
         "换行", "换行键", "换行一下", "按换行", "换一行", "换个行",
-        "回车换行",
+        "发送", "发送一下", "回车换行",
     };
     for (const auto form : kEnterForms) {
         if (command == form) return true;
