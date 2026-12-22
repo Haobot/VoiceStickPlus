@@ -57,8 +57,10 @@ N=20 的 host 分布较 N=10 更稳（首条 115.1ms，无 309ms 冷尖峰）；
 |---|---|---|
 | 首帧就绪 | `latency: first frame enqueued <us> after pipeline start` | `audio_pipeline.c:807` |
 | 会话初始化分项 | `latency: init_i2s <us>` / `init_codec <us>` / `init_opus <us>` | `audio_pipeline.c:1033/1041/1061` |
-| 松键→会话停止 | `stop_recording session=<n> down_age_ms=<ms>` | `main.c:937` |
-| boot 堆水位 | `heap after ui_status_init: free=… largest=…` / `heap after voice_net_init: …` / `Voice Stick booted …` | `main.c:3166/3177/3264` |
+| 松键→会话停止 | `stop_recording session=<n> down_age_ms=<ms>` | `main.c:355` |
+| boot 堆水位 | `heap after ui_status_init: free=… largest=…` / `heap after voice_net_init: …` / `Voice Stick booted …` | `main.c:1862/1873/1960` |
+
+> 行号为 2026-12-23 main.c 1,982 行时的位置；main.c 继续拆分后请用日志字面量/符号名检索。
 | OTA | `ota download done: bytes=… time=… ms throughput=… kB/s` | `voice_net_ota.c:473` |
 | BLE 连接参数背景 | `conn updated: status=… interval=… latency=… timeout=…` | `voice_ble.c:1328` |
 | 桌面端音频 | `Audio stream summary frames=N span=Xs recording=Ys`、`Button up duration_ms` | macOS `AppFileLog` / Windows 日志 |
