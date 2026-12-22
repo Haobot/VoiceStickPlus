@@ -7,6 +7,7 @@
 #include "bmi270.h"
 #include "stick_s3_board.h"
 #include "esp_sleep.h"
+#include "esp_pm.h"
 #include "driver/gpio.h"
 #include "driver/rtc_io.h"
 #include "esp_log.h"
@@ -26,6 +27,13 @@ static const char *TAG = "voice_stick";
 #define DISPLAY_DIM_BRIGHTNESS 4
 #define DISPLAY_ACTIVE_BRIGHTNESS 20
 #define PICKUP_POLL_INTERVAL_US (500 * 1000ULL)
+#define ENCODER_POLL_INTERVAL_US (10 * 1000ULL)
+#define ENCODER_POLL_S2_INTERVAL_US (50 * 1000ULL)
+#define IMU_POLL_INTERVAL_US (200 * 1000ULL)
+#define IMU_POLL_S2_INTERVAL_US (500 * 1000ULL)
+#define PICKUP_POLL_S2_INTERVAL_US (1000 * 1000ULL)
+#define LVGL_TICK_NORMAL_PERIOD_MS 10
+#define LVGL_TICK_S2_PERIOD_MS 50
 #define DISPLAY_DIM_TIMEOUT_US (DISPLAY_DIM_TIMEOUT_MS * 1000ULL)
 #define DISPLAY_OFF_TIMEOUT_US (DISPLAY_OFF_TIMEOUT_MS * 1000ULL)
 #define POWEROFF_TIMEOUT_US (POWEROFF_TIMEOUT_MS * 1000ULL)
@@ -518,3 +526,87 @@ void set_pickup_polling_enabled(bool enabled)
         (void)esp_timer_stop(s_pickup_poll_timer);
     }
 }
+
+// ===== S2 息屏省电：两档 PM 配置运行期切换（方案 Doc/Plan/s2-cpu-dvfs-light-sleep.md）=====
+// PERF（默认）：min=max=240MHz、关 light sleep——S0/S1、USB 供电任意态、录音/OTA 期间。
+// SAVE：min=40MHz(XTAL)、max=240MHz、开 light sleep——仅 S2 息屏且电池供电。
+// 锁 240MHz 只为 USB-Serial-JTAG 调试，电池态本无 COM 口可挂，SAVE 档代价为零；
+// esp_pm_configure 支持运行期重复调用，切换点全在既有状态机转移点。
+bool s_pm_save_active;
+
+void apply_pm_config_perf(void)
+{
+    if (!s_pm_save_active) {
+        return;
+    }
+    s_pm_save_active = false;
+    esp_pm_configure(&(esp_pm_config_t){
+        .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        .min_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        .light_sleep_enable = false,
+    });
+    ESP_LOGI(TAG, "pm config -> PERF (240MHz lock)");
+}
+
+void apply_pm_config_save(void)
+{
+    if (s_pm_save_active) {
+        return;
+    }
+    s_pm_save_active = true;
+    esp_pm_configure(&(esp_pm_config_t){
+        .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        .min_freq_mhz = CONFIG_XTAL_FREQ,
+        .light_sleep_enable = true,
+    });
+    ESP_LOGI(TAG, "pm config -> SAVE (40-240MHz DFS + light sleep)");
+}
+
+// 周期轮询定时器切档：仅在定时器已运行时 stop+重启周期（未运行的不启动，保持现状语义）。
+static void set_poll_timer_period(esp_timer_handle_t timer, uint64_t normal_us,
+                                  uint64_t s2_us, bool in_s2)
+{
+    if (!timer || !esp_timer_is_active(timer)) {
+        return;
+    }
+    (void)esp_timer_stop(timer);
+    esp_err_t err = esp_timer_start_periodic(timer, in_s2 ? s2_us : normal_us);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "switch poll timer period failed: %s", esp_err_to_name(err));
+    }
+}
+
+// S2 进入（display_off_timer_cb 与供电态兜底路径）：切 SAVE 档并把周期轮询定时器降频（§4.3）。
+// 拿起轮询退出 S2 后即由 note_activity 停止，无需在 exit 侧恢复周期。
+void enter_s2_pm_save(void)
+{
+    if (s_pm_save_active || !s_screen_off || s_recording || s_ota_updating ||
+        voice_ble_ota_is_active() || voice_net_ota_is_active() || is_external_powered()) {
+        return;
+    }
+    apply_pm_config_save();
+    set_poll_timer_period(s_encoder_poll_timer, ENCODER_POLL_INTERVAL_US,
+                          ENCODER_POLL_S2_INTERVAL_US, true);
+    set_poll_timer_period(s_imu_poll_timer, IMU_POLL_INTERVAL_US,
+                          IMU_POLL_S2_INTERVAL_US, true);
+    set_poll_timer_period(s_pickup_poll_timer, PICKUP_POLL_INTERVAL_US,
+                          PICKUP_POLL_S2_INTERVAL_US, true);
+    (void)ui_status_set_lvgl_tick_period_ms(LVGL_TICK_S2_PERIOD_MS);
+}
+
+// S2 退出（note_activity）：先恢复各定时器原周期与 LVGL tick，再回 PERF 档。
+void exit_s2_pm_save(void)
+{
+    if (!s_pm_save_active) {
+        return;
+    }
+    set_poll_timer_period(s_encoder_poll_timer, ENCODER_POLL_INTERVAL_US,
+                          ENCODER_POLL_S2_INTERVAL_US, false);
+    set_poll_timer_period(s_imu_poll_timer, IMU_POLL_INTERVAL_US,
+                          IMU_POLL_S2_INTERVAL_US, false);
+    (void)ui_status_set_lvgl_tick_period_ms(LVGL_TICK_NORMAL_PERIOD_MS);
+    apply_pm_config_perf();
+}
+
+
+// 活动复位钩子：按键/拿起/BLE事件/UI变化时调用，回到 S0 Active 态并重启全部空闲计时器。

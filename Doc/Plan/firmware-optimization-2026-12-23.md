@@ -174,6 +174,11 @@
 - 第六批再补 3：`set_pickup_polling_enabled` 也移入 app_power，`s_pickup_poll_timer` 改 extern，
   复制 PICKUP_POLL_INTERVAL_US；**main.c 2,399 → 2,382 行（−17；累计 4,204 → 2,382，−43.3%）**，
   bin 0x1cd640。build、9 host、size guard、release_guard 全过（本轮未再烧真机）。
+- 第六批再补 4：把整个 S2 PM 配置/切换块（`s_pm_save_active`、apply_pm_config_perf/save、
+  `set_poll_timer_period`、`enter_s2_pm_save`、`exit_s2_pm_save`）移入 app_power；外露 encoder/imu
+  poll timer 与 s_pm_save_active，复制 S2 周期宏 + 加 esp_pm include/REQUIRES。
+  **main.c 2,382 → 2,299 行（−83；累计 4,204 → 2,299，−45.3%）**，bin 0x1cd660。build、
+  9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证
