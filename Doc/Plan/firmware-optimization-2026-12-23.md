@@ -231,6 +231,10 @@
 - 第八批补：`init_buttons` 也移入 app_control；外露 front/side button handle 与
   s_sensor_task_handle、sensor_poll_task；**main.c 1,211 → 1,159 行（−52；累计 4,204 → 1,159，
   −72.4%）**，bin 0x1cd400。build、9 host、size guard、release_guard 全过（本轮未烧真机）。
+- 第九批：304 行 sensor polling 域（sensor_poll_kick/task + pickup/tap/encoder/air_mouse/imu
+  timer callbacks + init/set 入口）移入 app_control；外露 5 个状态与 sensor 周期/bit 宏。
+  **main.c 1,159 → 855 行（−304；累计 4,204 → 855，−79.7%）**，bin 0x1cd4c0。
+  build、9 host、size guard、release_guard 全过（本轮未烧真机）。
 
 
 ## 3. 验证

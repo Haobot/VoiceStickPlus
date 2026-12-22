@@ -126,7 +126,7 @@ int s_battery_level = 0;
 // 按键事件后的敲击检测抑制截止时间戳（us）。在此之前 tap_poll_timer_cb 直接 return。
 // 仅在 handle_primary_down/up（app_event 任务）与 tap_poll_timer_cb（timer 任务）读写，
 // 均为任务上下文非 ISR，单 64 位读写在 ESP32-S3 上可接受，无需锁。
-static int64_t s_tap_suppress_until_us = 0;
+int64_t s_tap_suppress_until_us = 0;
 esp_pm_lock_handle_t s_cpu_freq_lock;
 // 录音/OTA 期间禁止 light sleep：SAVE 档（S2 息屏）下 light sleep 若切入会扰动
 // I2S/Opus 时序；两对 acquire/release 在现有 CPU_FREQ 锁之外对称追加（方案 §4.4）。
@@ -141,8 +141,8 @@ esp_timer_handle_t s_host_response_timer;
 volatile bool s_pmic_irq_dropped;
 esp_timer_handle_t s_pickup_poll_timer;
 esp_timer_handle_t s_imu_poll_timer;
-static esp_timer_handle_t s_tap_poll_timer;
-static esp_timer_handle_t s_air_mouse_poll_timer;
+esp_timer_handle_t s_tap_poll_timer;
+esp_timer_handle_t s_air_mouse_poll_timer;
 esp_timer_handle_t s_encoder_poll_timer;
 // A9b：5 轮询位 + 专用传感任务（Doc/Plan/sensor-poll-task-2026-10-08.md）。
 // timer 回调只守卫+踢任务；I2C 全部迁 sensor_poll_task（最坏 30-100ms 超时只卡本任务，
@@ -154,7 +154,7 @@ esp_timer_handle_t s_encoder_poll_timer;
 #define SENSOR_POLL_IMU_BIT (1u << 4)
 #define SENSOR_POLL_POWER_LOG_BIT (1u << 5)
 TaskHandle_t s_sensor_task_handle;
-static volatile uint32_t s_sensor_poll_pending;
+volatile uint32_t s_sensor_poll_pending;
 portMUX_TYPE s_sensor_poll_mux = portMUX_INITIALIZER_UNLOCKED;
 // A9b 二期（power_log 模式切换 I2C 2 笔 @power_log.c:94/104）：refresh 侧纯状态推导，
 // 记条目改入本环由 sensor_poll_task 执行（电量/充电读不再卡 display 定时器与 app_event 任务）；
@@ -165,7 +165,7 @@ uint8_t s_power_note_tail;bool s_encoder_button_pressed;
 // 小米语音键状态 / XIAOMI_STOP_DELAY_MS 在 app_gateway 组件（app_gateway.h）。
 // MiniEncoderC 每格（detent）产生 2 个正交计数（真机验证）：跨轮询窗口累计计数，
 // 每满 2 个同向计数上报 1 步；方向反转时丢弃反向余数。取值为 [-1,1] 的余数。
-static int32_t s_encoder_count_rem;
+int32_t s_encoder_count_rem;
 bool s_air_mouse_enabled = false;
 static uint32_t s_session_id = 1;
 QueueHandle_t s_app_event_queue;
@@ -221,7 +221,7 @@ void cancel_idle_slow_interval(void);
 // gateway_keymap 回执 / 主页图标待办状态在 app_control.h（app_control.c 定义）。
 void sensor_poll_task(void *arg);
 // A9b 二期：消费 power_log 记条目环（组件内去重兜底，逐条直呼同步原函数）。
-static void sensor_poll_power_log(void)
+void sensor_poll_power_log(void)
 {
     for (;;) {
         power_mode_t mode;
@@ -241,12 +241,12 @@ static void sensor_poll_power_log(void)
 }
 
 void sensor_poll_kick(uint32_t bit);
-static void sensor_poll_pickup(void);
-static void sensor_poll_tap(void);
-static void sensor_poll_encoder(void);
-static void sensor_poll_air_mouse(void);
-static void sensor_poll_power_log(void);
-static void sensor_poll_imu(void);
+
+
+
+
+void sensor_poll_power_log(void);
+
 // 主键当前是否处于按住态：正面物理键（GPIO 低电平）或编码器按钮任一按下即视为按住。
 // app 任务上下文（如关机前按住检查）用此活读判定；编码器 absent 时退化为纯 GPIO 判定。
 // 小米语音键无本地 GPIO：以 ATVV 会话 STREAMING 态代替（MIC_OPEN 后未 STOP）。
@@ -694,310 +694,6 @@ void finish_primary_release(app_input_source_t source)
     s_primary_down_us = 0;
     s_primary_session_id = 0;
     s_primary_owner = PRIMARY_OWNER_NONE;
-}
-
-void sensor_poll_kick(uint32_t bit)
-{
-    portENTER_CRITICAL(&s_sensor_poll_mux);
-    s_sensor_poll_pending |= bit;
-    portEXIT_CRITICAL(&s_sensor_poll_mux);
-    if (s_sensor_task_handle) {
-        xTaskNotify(s_sensor_task_handle, bit, eSetBits);
-    }
-}
-
-// A9b：传感轮询任务——合并唤醒、逐位执行原 I2C+出口体（函数体自各 timer 回调原样迁移）。
-void sensor_poll_task(void *arg)
-{
-    (void)arg;
-    for (;;) {
-        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        portENTER_CRITICAL(&s_sensor_poll_mux);
-        uint32_t pending = s_sensor_poll_pending;
-        s_sensor_poll_pending = 0;
-        portEXIT_CRITICAL(&s_sensor_poll_mux);
-        if (pending & SENSOR_POLL_PICKUP_BIT) {
-            sensor_poll_pickup();
-        }
-        if (pending & SENSOR_POLL_TAP_BIT) {
-            sensor_poll_tap();
-        }
-        if (pending & SENSOR_POLL_ENCODER_BIT) {
-            sensor_poll_encoder();
-        }
-        if (pending & SENSOR_POLL_AIR_MOUSE_BIT) {
-            sensor_poll_air_mouse();
-        }
-        if (pending & SENSOR_POLL_IMU_BIT) {
-            sensor_poll_imu();
-        }
-        if (pending & SENSOR_POLL_POWER_LOG_BIT) {
-            sensor_poll_power_log();
-        }
-    }
-}
-
-static void pickup_poll_timer_cb(void *arg)
-{
-    (void)arg;
-    if (!s_display_dimmed || s_recording || s_ota_updating) {
-        return;
-    }
-    sensor_poll_kick(SENSOR_POLL_PICKUP_BIT);
-}
-
-static void sensor_poll_pickup(void)
-{
-    // 仅在 Resting（dimmed 且非录音/OTA）态判定拿起，其余态直接忽略避免误触。
-    if (!s_display_dimmed || s_recording || s_ota_updating) {
-        return;
-    }
-    if (bmi270_pickup_detected()) {
-        queue_app_event(APP_EVENT_PICKUP);
-    }
-}
-
-static esp_err_t init_pickup_poll_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = pickup_poll_timer_cb,
-        .name = "pickup_poll",
-        .skip_unhandled_events = true,
-    };
-    return esp_timer_create(&timer_args, &s_pickup_poll_timer);
-}
-
-// 敲击检测轮询：10ms 周期，仅在启用、BMI270 在线、未录音/OTA、BLE 已连接时工作。
-static void tap_poll_timer_cb(void *arg)
-{
-    (void)arg;
-    if (!g_app_settings.tap_enabled || !voice_ble_is_connected() || s_recording || s_ota_updating) {
-        return;
-    }
-    if (esp_timer_get_time() < __atomic_load_n(&s_tap_suppress_until_us, __ATOMIC_RELAXED)) {
-        return;
-    }
-    sensor_poll_kick(SENSOR_POLL_TAP_BIT);
-}
-
-static void sensor_poll_tap(void)
-{
-    if (!g_app_settings.tap_enabled || !voice_ble_is_connected() || s_recording || s_ota_updating) {
-        return;
-    }
-    // 按键事件抑制窗口内不检测，避免按语音键的手指动作误触发双击。
-    if (esp_timer_get_time() < __atomic_load_n(&s_tap_suppress_until_us, __ATOMIC_RELAXED)) {
-        return;
-    }
-    if (bmi270_tap_poll()) {
-        queue_app_event(APP_EVENT_TAP);
-    }
-}
-
-static esp_err_t init_tap_poll_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = tap_poll_timer_cb,
-        .name = "tap_poll",
-        .skip_unhandled_events = true,
-    };
-    return esp_timer_create(&timer_args, &s_tap_poll_timer);
-}
-
-void set_tap_polling_enabled(bool enabled)
-{
-    if (!s_tap_poll_timer) {
-        return;
-    }
-    if (enabled) {
-        if (!esp_timer_is_active(s_tap_poll_timer)) {
-            esp_err_t err = esp_timer_start_periodic(s_tap_poll_timer, TAP_POLL_INTERVAL_US);
-            if (err != ESP_OK) {
-                ESP_LOGW(TAG, "start tap poll failed: %s", esp_err_to_name(err));
-            }
-        }
-    } else {
-        (void)esp_timer_stop(s_tap_poll_timer);
-    }
-}
-
-// 编码器轮询：按钮边沿 → 主键 down/up 事件（APP_INPUT_SOURCE_ENCODER，语义等价物理键）；
-// 旋转增量 → APP_EVENT_ENCODER_ROTATE（非零读数即入队，发送门控在 app_event_task）。
-// 在 timer 任务上下文做 I2C 读，与 air_mouse_poll_timer_cb 同一先例（负载轻）。
-// I2C 失败 streak 期间每次轮询最坏占 60ms（6 倍轮询周期，按钮+增量两次 I2C 交易），
-// 与双击 500ms/hold 300ms 窗口相比可忽略；累计 10 次失败即停表降级。
-// 组件连续 I2C 失败标记 absent 后停表，避免空转与日志刷屏。
-// ---- P1 切换器：编码器菜单交互 ----
-static void encoder_poll_timer_cb(void *arg)
-{
-    (void)arg;
-    sensor_poll_kick(SENSOR_POLL_ENCODER_BIT);
-}
-
-static void sensor_poll_encoder(void)
-{
-    if (!mini_encoder_c_present()) {
-        // 按住期间掉线（拔线/松线）：补发 up 事件释放悬挂按下态，否则录音无法结束。
-        if (s_encoder_button_pressed) {
-            s_encoder_button_pressed = false;
-            queue_primary_up_event(APP_INPUT_SOURCE_ENCODER, 0);
-        }
-        // 同步离线标志并上报 encoder_status（未连接时发送静默失败，下次连接补报）。
-        voice_ble_set_encoder_present(false);
-        (void)voice_ble_send_encoder_status();
-        (void)esp_timer_stop(s_encoder_poll_timer);
-        return;
-    }
-
-    bool pressed = false;
-    if (mini_encoder_c_read_button(&pressed) == ESP_OK &&
-        pressed != s_encoder_button_pressed) {
-        s_encoder_button_pressed = pressed;
-        if (pressed) {
-            queue_primary_down_event(APP_INPUT_SOURCE_ENCODER, 0);
-        } else {
-            queue_primary_up_event(APP_INPUT_SOURCE_ENCODER, 0);
-        }
-    }
-
-    int32_t delta = 0;
-    if (mini_encoder_c_read_delta(&delta) == ESP_OK && delta != 0) {
-        // 2 计数 = 1 格：跨窗口累计，满 2 个同向计数上报 1 步；方向反转丢弃余数。
-        if ((s_encoder_count_rem > 0) != (delta > 0)) {
-            s_encoder_count_rem = 0;
-        }
-        s_encoder_count_rem += delta;
-        const int32_t steps = s_encoder_count_rem / 2;  // 向零取整，保留符号
-        if (steps != 0) {
-            s_encoder_count_rem -= steps * 2;
-            queue_encoder_rotate_event(steps);
-        }
-    }
-}
-
-static esp_err_t init_encoder_poll_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = encoder_poll_timer_cb,
-        .name = "encoder_poll",
-        .skip_unhandled_events = true,
-    };
-    return esp_timer_create(&timer_args, &s_encoder_poll_timer);
-}
-
-// 体感鼠标轮询：读陀螺仪→整型位移→直接发 motion 帧。参照 imu_poll_timer_cb 在 timer
-// 任务里做 I²C + BLE notify（负载轻，非 Wi-Fi 重活，不违反 timer cb 栈约束）。
-static void air_mouse_poll_timer_cb(void *arg)
-{
-    (void)arg;
-    if (!s_air_mouse_enabled || !voice_ble_is_connected() || s_recording || s_ota_updating) {
-            return;
-        }
-    sensor_poll_kick(SENSOR_POLL_AIR_MOUSE_BIT);
-}
-
-static void sensor_poll_air_mouse(void)
-{
-    if (!s_air_mouse_enabled || !voice_ble_is_connected() || s_recording || s_ota_updating) {
-        return;
-    }
-    int16_t dx = 0;
-    int16_t dy = 0;
-    if (bmi270_air_mouse_poll(&dx, &dy)) {
-        (void)voice_ble_send_motion(dx, dy);
-    }
-}
-
-static esp_err_t init_air_mouse_poll_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = air_mouse_poll_timer_cb,
-        .name = "air_mouse_poll",
-        .skip_unhandled_events = true,
-    };
-    return esp_timer_create(&timer_args, &s_air_mouse_poll_timer);
-}
-
-void set_air_mouse_enabled(bool enabled)
-{
-    s_air_mouse_enabled = enabled;
-    if (!s_air_mouse_poll_timer) {
-        return;
-    }
-    if (enabled) {
-        bmi270_air_mouse_start();
-        // 请求 7.5ms fast conn interval：50Hz motion 帧在 slow interval(100~400ms)下会被
-        // 严重限流导致光标卡顿。conn update 异步，进入时立即请求，等真正发帧时多半已切换。
-        (void)voice_ble_request_fast_interval();
-        if (!esp_timer_is_active(s_air_mouse_poll_timer)) {
-            esp_err_t err = esp_timer_start_periodic(s_air_mouse_poll_timer, AIR_MOUSE_POLL_INTERVAL_US);
-            if (err != ESP_OK) {
-                ESP_LOGW(TAG, "start air mouse poll failed: %s", esp_err_to_name(err));
-            }
-        }
-    } else {
-        (void)esp_timer_stop(s_air_mouse_poll_timer);
-        bmi270_air_mouse_stop();
-        // 退出体感恢复省电的 slow interval（若此时未在录音）。
-        if (!s_recording) {
-            (void)voice_ble_request_slow_interval();
-        }
-    }
-}
-
-// IMU 轮询：读三轴加速度、更新朝向自动旋转、按需上屏调试值。
-// IMU 不在线时仅在首次刷一次 "IMU: n/a" 并停表，避免空转刷屏。
-static void imu_poll_timer_cb(void *arg)
-{
-    (void)arg;
-    sensor_poll_kick(SENSOR_POLL_IMU_BIT);
-}
-
-static void sensor_poll_imu(void)
-{
-
-    if (!bmi270_present()) {
-        ui_status_set_imu_text("IMU: n/a");
-        (void)esp_timer_stop(s_imu_poll_timer);
-        return;
-    }
-
-    float x_g = 0.0f;
-    float y_g = 0.0f;
-    float z_g = 0.0f;
-    if (bmi270_read_acc_g(&x_g, &y_g, &z_g) != ESP_OK) {
-        return;
-    }
-
-    update_display_orientation(x_g);
-
-    // 串口日志跟随 show_imu_debug 开关：未开启调试时不刷屏，避免每 200ms 淹没其他日志。
-    if (!s_show_imu_debug) {
-        ui_status_set_imu_text("");
-        return;
-    }
-
-    ESP_LOGI(TAG, "IMU acc X=%+.2f Y=%+.2f Z=%+.2f g", x_g, y_g, z_g);
-
-    float x_dps = 0.0f, y_dps = 0.0f, z_dps = 0.0f;
-    (void)bmi270_read_gyr_dps(&x_dps, &y_dps, &z_dps);
-
-    char buf[80];
-    snprintf(buf, sizeof(buf),
-             "A:%+.2f,%+.2f,%+.2f\nG:%+.1f,%+.1f,%+.1f\nT:%s",
-             x_g, y_g, z_g, x_dps, y_dps, z_dps,
-             g_app_settings.tap_enabled ? "on" : "off");
-    ui_status_set_imu_text(buf);
-}
-
-static esp_err_t init_imu_poll_timer(void)
-{
-    const esp_timer_create_args_t timer_args = {
-        .callback = imu_poll_timer_cb,
-        .name = "imu_poll",
-        .skip_unhandled_events = true,
-    };
-    return esp_timer_create(&timer_args, &s_imu_poll_timer);
 }
 
 void app_main(void)

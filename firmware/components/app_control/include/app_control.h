@@ -110,3 +110,25 @@ void sensor_poll_task(void *arg);
 extern button_handle_t s_front_button;
 extern button_handle_t s_side_button;
 extern TaskHandle_t s_sensor_task_handle;
+
+void sensor_poll_kick(uint32_t bit);
+void sensor_poll_task(void *arg);
+void sensor_poll_power_log(void);
+void set_tap_polling_enabled(bool enabled);
+void set_air_mouse_enabled(bool enabled);
+esp_err_t init_pickup_poll_timer(void);
+esp_err_t init_tap_poll_timer(void);
+esp_err_t init_encoder_poll_timer(void);
+esp_err_t init_air_mouse_poll_timer(void);
+esp_err_t init_imu_poll_timer(void);
+extern esp_timer_handle_t s_air_mouse_poll_timer;
+extern int32_t s_encoder_count_rem;
+extern volatile uint32_t s_sensor_poll_pending;
+extern esp_timer_handle_t s_tap_poll_timer;
+extern int64_t s_tap_suppress_until_us;
+
+void sensor_poll_pickup(void);
+void sensor_poll_tap(void);
+void sensor_poll_encoder(void);
+void sensor_poll_air_mouse(void);
+void sensor_poll_imu(void);
