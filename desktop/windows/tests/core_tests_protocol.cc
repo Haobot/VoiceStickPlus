@@ -190,13 +190,6 @@ void TestGatewayKeyStateParsing() {
     const std::string pass_json(pass_payload.begin(), pass_payload.end());
     assert(pass_json.find("\"route\":\"passthrough\"") != std::string::npos);
 
-    // P1 切换器目标选择 payload：self 与 clear 两种形态（桌面端 --gateway-target）。
-    const auto self_select = BleProtocol::GatewaySelectTargetPayload(true);
-    const std::string self_json(self_select.begin(), self_select.end());
-    assert(self_json == "{\"event\":\"gateway_select_target\",\"self\":true}");
-    const auto clear_select = BleProtocol::GatewaySelectTargetPayload(false);
-    const std::string clear_json(clear_select.begin(), clear_select.end());
-    assert(clear_json == "{\"event\":\"gateway_select_target\",\"clear\":true}");
 }
 
 

@@ -495,7 +495,7 @@ public final class VoiceStickCoordinator {
                 // （对齐 Windows 连接回调；BLE 层另有按类门控兜底）。
                 for device in connectedDevices where device.deviceClass == .stickS3 {
                     self.sendDeviceInteractionSettings(deviceID: device.deviceID)
-                    // 网关模式（P2）：就绪即上报主机名（P1 目标表命名）+ 推送按键路由
+                    // 网关模式（P2）：就绪即推送按键路由
                     //（幂等重发，配置漂移自愈；对齐 Windows PublishConnections 路径）。
                     self.pushGatewayConfig(deviceID: device.deviceID)
                 }
@@ -507,9 +507,9 @@ public final class VoiceStickCoordinator {
 
         // 控制特征就绪补推（网关 P1 闭环的送达保证）：didConnect 时刻 onConnectionChange
         // 里的交互设置/网关下发会因 controlCharacteristics 未就绪全部被丢弃（真机日志
-        // gateway_keymap_set 182/182 skipped、就绪后无重发 ⇒ 固件永远收不到本机路由表
-        // 与目标名）。就绪回调只在 StickS3 控制特征分支触发，幂等重发交互设置 + 网关
-        // 目标名/路由表；与 onConnectionChange 路径重叠时多发一轮亦无害。
+        // gateway_keymap_set 182/182 skipped、就绪后无重发 ⇒ 固件永远收不到本机路由表）。
+        // 就绪回调只在 StickS3 控制特征分支触发，幂等重发交互设置 + 网关路由表；与
+        // onConnectionChange 路径重叠时多发一轮亦无害。
         ble.onControlChannelReady = { [weak self] deviceID in
             guard let self else { return }
             self.sendDeviceInteractionSettings(deviceID: deviceID)
@@ -605,8 +605,7 @@ public final class VoiceStickCoordinator {
         // （对齐 Windows UpdateConfig；小米遥控器跳过）。
         for deviceID in ble.connectedStickDeviceIDs() {
             sendDeviceInteractionSettings(deviceID: deviceID)
-            // 按键映射配置变化 → 重发网关路由（主机名不变不重报；对齐 Windows
-            // OnSettingsChanged 重发路径）。
+            // 按键映射配置变化 → 重发网关路由（对齐 Windows OnSettingsChanged 重发路径）。
             pushGatewayKeymapRoutes(deviceID: deviceID)
         }
         debugAudioRecorder = makeDebugRecorder(config)
@@ -962,11 +961,6 @@ public final class VoiceStickCoordinator {
 
     // ---- 网关模式（P2，Doc/Plan/xiaomi-gateway-p2-macos.md）----
 
-    /// 本机「电脑名称」（对齐 Windows ComputerName 语义）：localizedName 优先，
-    /// 回退 hostname。规整与 23 字节截断在 GatewaySupport.targetInfoName。
-    private static var localHostName: String {
-        Host.current().localizedName ?? ProcessInfo.processInfo.hostName
-    }
 
     /// 活跃小米遥控器（首个配对 RC 条目，对齐 Windows active_rc 取法）：路由下发与
     /// gateway_key 消费共用其按键映射；无配对 RC 时回落全局默认。
@@ -976,16 +970,8 @@ public final class VoiceStickCoordinator {
         }?.deviceID
     }
 
-    /// 连接就绪即上报主机名 + 推送按键路由（幂等）。
+    /// 连接就绪即推送按键路由（幂等）。
     private func pushGatewayConfig(deviceID: String) {
-        if let name = GatewaySupport.targetInfoName(Self.localHostName) {
-            ble.sendStickControlPayload(
-                BleProtocol.gatewayTargetInfoPayload(name: name),
-                label: "gateway_target_info '\(name)'", deviceID: deviceID
-            )
-        } else {
-            NSLog("gateway target info skipped (empty host name) dev=VS-\(deviceID)")
-        }
         pushGatewayKeymapRoutes(deviceID: deviceID)
     }
 

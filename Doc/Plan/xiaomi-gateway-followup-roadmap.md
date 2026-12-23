@@ -1,5 +1,6 @@
 # 小米网关后续实施计划（2026-09-18 拟定）
 > 状态：部分实施（实证：gateway_target@main.c + control_cmd_contract_test；余项分散跟踪于 backlog。核销 2026-10-08/N10）
+> **2026-12-23 更新：P1 目标切换器已移除**（用户实测无使用场景；键鼠跨主机穿越与远控有 myKVM、ToDesk 等成熟替代，不在 StickS3 上做切换）。本文 P1 条目及设计稿均为历史记录，见 `Doc/Plan/xiaomi-gateway-p1-switcher.md` §0。
 
 > 上游：`Doc/Plan/xiaomi-remote-stick-gateway.md`（方案 + §6.3 问题链 + §8 分期）、
 > `Doc/Plan/windows-app-os-pairing.md`（桌面端配对口径）、

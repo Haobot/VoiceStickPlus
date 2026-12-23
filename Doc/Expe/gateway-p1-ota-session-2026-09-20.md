@@ -5,6 +5,8 @@
 > 关联经验文：ble-state-burst-mtu-truncation-2026-09-20.md、ble-zombie-self-heal-2026-09-19.md §五、
 > ble-cccd-cache-subscription-not-delivered-2026-09-19.md 追加节
 
+> **2026-12-23 后续：P1 目标切换器已移除**（用户实测无使用场景；键鼠跨主机穿越与远控有 myKVM、ToDesk 等成熟替代）。以下为该功能的实施与验收记录（历史），见 `Doc/Plan/xiaomi-gateway-p1-switcher.md` §0。
+
 ## 成果
 
 1. **P1 网关切换器 2→6 步全部落地**：目标表（NVS 持久化 + gateway_target_info）、gateway_switcher

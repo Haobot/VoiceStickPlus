@@ -188,14 +188,6 @@ public:
                               const std::optional<std::string>& device_id) override {
         sent_gateway_keymap_sets.push_back(SentGatewayKeymapSet{key, software, device_id});
     }
-    void SendGatewayTargetInfo(const std::string& name,
-                               const std::optional<std::string>& device_id) override {
-        sent_gateway_target_infos.push_back(std::pair{name, device_id});
-    }
-    void SendGatewaySelectTarget(bool self,
-                                 const std::optional<std::string>& device_id) override {
-        sent_gateway_select_targets.push_back(std::pair{self, device_id});
-    }
     void SendRawControl(const std::string& json,
                         const std::optional<std::string>& device_id) override {
         sent_raw_controls.push_back(std::pair{json, device_id});
@@ -246,10 +238,6 @@ public:
         std::optional<std::string> device_id;
     };
     std::vector<SentGatewayKeymapSet> sent_gateway_keymap_sets;
-    // P1 目标表：桌面端上报的主机名（name, device_id）。
-    std::vector<std::pair<std::string, std::optional<std::string>>> sent_gateway_target_infos;
-    // P1 切换器：桌面端下发的目标选择（self, device_id）。
-    std::vector<std::pair<bool, std::optional<std::string>>> sent_gateway_select_targets;
     // 调试/自动化：原始控制帧下发（json, device_id）。
     std::vector<std::pair<std::string, std::optional<std::string>>> sent_raw_controls;
 };
@@ -1528,9 +1516,6 @@ inline static std::optional<ByteVector> ContractBuildControl(const std::string& 
     }
     if (kind == "gateway_keymap_set") {
         return BleProtocol::GatewayKeymapSetPayload(s("key"), s("route") == "software");
-    }
-    if (kind == "gateway_target_info") {
-        return BleProtocol::GatewayTargetInfoPayload(s("name"));
     }
     if (kind == "air_mouse_enabled") {
         const cJSON* v = cJSON_GetObjectItemCaseSensitive(args, "enabled");

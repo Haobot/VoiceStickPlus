@@ -126,8 +126,6 @@ private func buildControlPayload(_ kind: String, _ args: [String: Any]) -> Data?
         return BleProtocol.encoderRecordingGatePayload(enabled: b("enabled"))
     case "gateway_keymap_set":
         return BleProtocol.gatewayKeymapSetPayload(key: s("key"), route: s("route"))
-    case "gateway_target_info":
-        return BleProtocol.gatewayTargetInfoPayload(name: s("name"))
     case "air_mouse_enabled":
         return BleProtocol.airMouseEnabledPayload(enabled: b("enabled"))
     case "usb_auto_off":

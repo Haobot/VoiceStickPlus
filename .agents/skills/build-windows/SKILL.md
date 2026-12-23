@@ -18,7 +18,7 @@ description: >-
    （实测：给 UI 接口加一个纯虚函数后 `core_tests` 报 `ui.show_listening_count == 1` 断言失败，
    真实原因是旧 TU 的 vtable 错位）。
    **更糟的变体（2026-09-20 夜实测）**：依赖表一旦不可信，**改 .cc 也可能不重编**——新增
-   `VoiceStickCoordinator::SendGatewayTargetInfo` 后构建"成功"却报 `LNK2019 无法解析的外部符号`，
+   一个虚函数实现后构建"成功"却报 `LNK2019 无法解析的外部符号`，
    手工 touch 该 .cc 立刻通过；同一晚还出现过测试二进制未重编导致 `FakeBleCentral 抽象类` 报错
    在"成功"的构建里被掩盖。**结论：这套构建的依赖判定整体不可信，别做选择性重编。**
    **做法**：构建前 `set VSLANG=1033`，并且**每次构建前 touch 全部自有源码**（src + tests 的 *.cc/*.h）——

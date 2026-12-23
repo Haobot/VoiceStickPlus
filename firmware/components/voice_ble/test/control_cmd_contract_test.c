@@ -46,9 +46,6 @@ static control_cmd_kind_t kind_from_contract(const cJSON *expect)
     if (strcmp(ev, "battery_status_request") == 0) return CONTROL_CMD_BATTERY_STATUS_REQUEST;
     if (strcmp(ev, "usb_auto_off") == 0) return CONTROL_CMD_USB_AUTO_OFF;
     if (strcmp(ev, "usb_auto_off_get") == 0) return CONTROL_CMD_USB_AUTO_OFF_GET;
-    if (strcmp(ev, "gateway_select_target") == 0) return CONTROL_CMD_GATEWAY_SELECT_TARGET;
-    if (strcmp(ev, "gateway_side_switch") == 0) return CONTROL_CMD_GATEWAY_SIDE_SWITCH;
-    if (strcmp(ev, "gateway_target_info") == 0) return CONTROL_CMD_GATEWAY_TARGET_INFO;
     if (strcmp(ev, "remote_button_down") == 0) return CONTROL_CMD_REMOTE_BUTTON_DOWN;
     if (strcmp(ev, "remote_button_up") == 0) return CONTROL_CMD_REMOTE_BUTTON_UP;
     if (strcmp(ev, "ota_commit") == 0) return CONTROL_CMD_OTA_COMMIT;
@@ -117,12 +114,9 @@ static void check_one_control(const char *name, const cJSON *expect)
         CHECK(state != NULL && strcmp(cmd.str1, state) == 0, "state mismatch");
         CHECK(text != NULL && strcmp(cmd.text, text) == 0, "text mismatch");
     } else if (want_kind == CONTROL_CMD_INTERACTION_MODE ||
-               want_kind == CONTROL_CMD_ENCODER_LED_COLOR ||
-               want_kind == CONTROL_CMD_GATEWAY_TARGET_INFO ||
-               want_kind == CONTROL_CMD_GATEWAY_SIDE_SWITCH) {
+               want_kind == CONTROL_CMD_ENCODER_LED_COLOR) {
         const char *key = (want_kind == CONTROL_CMD_INTERACTION_MODE) ? "mode"
-            : (want_kind == CONTROL_CMD_ENCODER_LED_COLOR) ? "color"
-            : (want_kind == CONTROL_CMD_GATEWAY_TARGET_INFO) ? "name" : "action";
+            : "color";
         const char *v = expect_str(expect, key);
         CHECK(v != NULL && cmd.has_str1 && strcmp(cmd.str1, v) == 0, "str1 mismatch");
     } else if (want_kind == CONTROL_CMD_SHOW_IMU_DEBUG ||

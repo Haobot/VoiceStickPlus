@@ -449,7 +449,7 @@ flowchart LR
 flowchart LR
     ST["协调器状态变化"] --> UI["ui_state 事件<br/>state + text（UTF-8 按字符截断）"]
     ST --> CFG["配置下发<br/>interaction_mode / encoder_led_color /<br/>encoder_recording_gate / usb_auto_off /<br/>imu_wake_sensitivity / tap_* 等"]
-    ST --> GW["网关控制<br/>gateway_keymap_set/get<br/>gateway_select_target / gateway_target_info"]
+    ST --> GW["网关控制<br/>gateway_keymap_set/get"]
     UI --> CRX["control_rx 写入<br/>（512B 硬上限，超长 ATT 报错）"]
     CFG --> CRX
     GW --> CRX
@@ -591,7 +591,7 @@ flowchart TD
 | Windows 桌面端 | `%LOCALAPPDATA%\VoiceStick\VoiceStickApp.log`（`log.cc`） |
 | macOS 桌面端 | `~/Library/Application Support/VoiceStick/VoiceStickApp.log`（`AppFileLog`，8 MB 轮转；统一日志 NSLog 已脱敏为 `<private>` 不可读） |
 | 固件 | USB JTAG 串口日志（`usb-jtag-flash-log` skill；判据关键字 `source=`、`frame=`、`stretch=`、`att_mtu=`、`state burst`） |
-| 链路探测 | `scripts/probe_asr_websocket_ping.py`（ASR 连通）、`scripts/e2e_test/`（真机验证；自动化一律走 app，如 `VoiceStick.exe --gateway-target self|clear`） |
+| 链路探测 | `scripts/probe_asr_websocket_ping.py`（ASR 连通）、`scripts/e2e_test/`（真机验证；自动化一律走 app，如 `VoiceStick.exe --control '<json>'`） |
 
 **三条铁律**（违反即制造新故障）：
 

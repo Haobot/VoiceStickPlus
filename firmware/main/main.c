@@ -33,8 +33,6 @@
 #include "gateway_hogp.h"
 #include "gateway_keymap.h"
 #include "gateway_mode.h"
-#include "gateway_switcher.h"
-#include "gateway_targets.h"
 #include "xiaomi_atvv_client.h"
 #include "mini_encoder_c.h"
 #include "power_log.h"

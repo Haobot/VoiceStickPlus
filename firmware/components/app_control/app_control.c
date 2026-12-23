@@ -18,8 +18,6 @@
 #include "esp_ota_ops.h"
 #include "iot_button.h"
 #include "gateway_keymap.h"
-#include "gateway_mode.h"
-#include "gateway_targets.h"
 #include "nvs.h"
 #include "voice_ble.h"
 #include "voice_net.h"
@@ -91,55 +89,6 @@ void execute_control_cmd(const control_cmd_t *cmd)
         restart_poweroff_timer();
         (void)voice_ble_send_power_mgmt_status(g_app_settings.usb_auto_off);
         ESP_LOGI(TAG, "usb_auto_off %s", g_app_settings.usb_auto_off ? "enabled" : "disabled");
-        break;
-    }
-    case CONTROL_CMD_GATEWAY_SELECT_TARGET:
-        // P1 切换器：由桌面端/自动化选择目标（设备菜单是主入口，本命令供桌面端选择与 E2E
-        // 驱动；index 超范围或非网关模式时静默忽略）。clear=true 回到"不限制"。
-        if (cmd->flag_clear) {
-            ESP_LOGI(TAG, "gateway_select_target clear");
-            gateway_select_target(-1, true);
-        } else if (cmd->flag_self) {
-            // 桌面端口语化入口："把本机设为网关目标" —— 目标是当前连接对端，无需知道表下标。
-            ESP_LOGI(TAG, "gateway_select_target self");
-            gateway_select_self();
-        } else if (cmd->has_number) {
-            ESP_LOGI(TAG, "gateway_select_target index=%d", (int)cmd->value);
-            gateway_select_target(cmd->value, false);
-        } else {
-            ESP_LOGW(TAG, "gateway_select_target 缺少 index/clear");
-        }
-        break;
-    case CONTROL_CMD_GATEWAY_SIDE_SWITCH:
-        // 调试/自动化：驱动侧键切换器（预览当前目标 / 轮流切换），无需手按侧键。
-        // 走与侧键短按完全相同的内核（handle_side_up 的网关分支只多一层"录音中转发取消"）。
-        if (cmd->has_str1) {
-            ESP_LOGI(TAG, "gateway_side_switch action=%s", cmd->str1);
-            if (strcmp(cmd->str1, "preview") == 0) {
-                side_switch_show_current();
-            } else if (strcmp(cmd->str1, "cycle") == 0) {
-                side_switch_cycle();
-            } else {
-                ESP_LOGW(TAG, "gateway_side_switch 未知 action=%s", cmd->str1);
-            }
-        } else {
-            ESP_LOGW(TAG, "gateway_side_switch 缺少 action");
-        }
-        break;
-    case CONTROL_CMD_GATEWAY_TARGET_INFO: {
-        // P1 目标表：桌面端连上后上报自己的显示名（主机名）。命名对象是「当前连接对端」
-        // 的 identity address —— 桌面端无从得知自己的 RPA/identity 地址，由固件侧绑定。
-        uint8_t id_addr[6];
-        uint8_t addr_type = 0;
-        if (cmd->has_str1 && gateway_targets_current_peer(id_addr, &addr_type)) {
-            if (gateway_targets_set_name(id_addr, addr_type, cmd->str1) >= 0) {
-                ESP_LOGI(TAG, "网关目标命名: %s", cmd->str1);
-            } else {
-                ESP_LOGW(TAG, "网关目标命名失败（表内无该对端）");
-            }
-        } else {
-            ESP_LOGW(TAG, "gateway_target_info 缺少 name 或无当前对端");
-        }
         break;
     }
     case CONTROL_CMD_USB_AUTO_OFF_GET:
@@ -509,30 +458,11 @@ void side_double_click_timer_cb(void *arg)
 }
 
 // 侧键释放：单击延迟到双击窗口超时后确认；窗口内第二击直接发 button_double_click。
-// 桌面端据此把侧键单击/双击映射到不同语义（单击进体感、双击恢复上次输入）。
-// 网关模式下侧键改为「设备切换器」（本地处理，不进双击窗口）：短按一次预览当前目标，
-// 3s 内再短按一次轮流切换；录音进行中保留取消语义（转发桌面端）。
+// 桌面端据此把侧键单击/双击映射到不同语义（双击恢复上次输入确认等）。
 void handle_side_up(void)
 {
     const uint32_t duration_ms = elapsed_button_ms(s_secondary_down_us);
     s_secondary_down_us = 0;
-    ESP_LOGI(TAG, "side_up: gateway=%d rec=%d preview=%d dur=%" PRIu32,
-             gateway_mode_get() == GATEWAY_MODE_GATEWAY, (int)s_recording,
-             (int)s_side_switch_preview, duration_ms);
-
-    if (gateway_mode_get() == GATEWAY_MODE_GATEWAY) {
-        if (s_recording) {
-            ESP_LOGI(TAG, "侧键: 录音中，转发取消语义");
-            (void)voice_ble_send_button_click("secondary", duration_ms, 0, NULL);
-            return;
-        }
-        if (s_side_switch_preview) {
-            side_switch_cycle();
-        } else {
-            side_switch_show_current();
-        }
-        return;
-    }
 
     // 双击窗口内第二次释放：确认双击。
     if (s_side_click_pending) {
@@ -1295,7 +1225,6 @@ void set_tap_polling_enabled(bool enabled)
 // I2C 失败 streak 期间每次轮询最坏占 60ms（6 倍轮询周期，按钮+增量两次 I2C 交易），
 // 与双击 500ms/hold 300ms 窗口相比可忽略；累计 10 次失败即停表降级。
 // 组件连续 I2C 失败标记 absent 后停表，避免空转与日志刷屏。
-// ---- P1 切换器：编码器菜单交互 ----
 void encoder_poll_timer_cb(void *arg)
 {
     (void)arg;

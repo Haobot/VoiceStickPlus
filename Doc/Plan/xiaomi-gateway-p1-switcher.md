@@ -1,9 +1,26 @@
-# P1 网关切换器（设计，待确认）
+# P1 网关切换器（设计，已移除）
 
 > 日期：2026-09-19　上游：`Doc/Plan/xiaomi-remote-stick-gateway.md` §5.1/§5.5/§7/§8、
 > `Doc/Plan/xiaomi-gateway-followup-roadmap.md` P1
-> 状态：**待用户确认后实施**（brainstorming 门禁；roadmap 已定交付物，本文细化机制与交互）
+> 状态：**已移除（2026-12-23）** —— 见 §0 移除记录。
 > 前置：抑制直连 ATVV 的设计 `Doc/Plan/xiaomi-gateway-direct-atvv-suppression.md`（同一枚 `gateway_status` 帧）
+
+## 0. 移除记录（2026-12-23）
+
+**决定：移除网关目标切换器。** 用户实测后认为该功能没有使用场景：键盘 / 鼠标跨主机穿越与远控已有更成熟的替代方案（例如 myKVM、ToDesk 等），不需要在 StickS3 这个板子上再做主机切换。
+
+**已删除**（固件 / 桌面端 / 协议 / 测试 / 工具）：
+
+- 固件 `gateway_switcher` 状态机、`gateway_targets` 目标表（NVS `gw_targets`）及对应 host 单测；
+- 侧键切换器（短按预览浮窗、窗口内再按轮换）与旧的「目标选择」菜单 UI；
+- 控制命令 `gateway_select_target` / `gateway_side_switch` / `gateway_target_info`；
+- 桌面端主机名上报（`gateway_target_info`）、Windows `--gateway-target self|clear` 命令行入口；
+- `scripts/e2e_test/gateway_switch_acceptance.py` 与相关契约 fixture。
+
+**保留**：网关模式（小米遥控器语音 / 按键中转、HOGP 直通、`gateway_keymap_*` 路由）不受影响；不再做目标选择/限流，任一已连接桌面端走既有 app 链路。侧键回到通用 500ms 双击窗口语义（emit `button_click` / `button_double_click` `secondary`，由桌面端按既有语义处理）。
+
+下方 §1 起为 2026-09-19 的原始设计与实施记录，**仅作历史资料**（其中入口、命令、文件已不存在）。
+
 
 ## 1. 目标与交付物（承 roadmap）
 

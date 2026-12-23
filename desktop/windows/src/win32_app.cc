@@ -216,21 +216,6 @@ private:
 
 
 
-// 本机显示名（网关目标表用，P1）：Windows 计算机名转 UTF-8，按固件侧
-// GATEWAY_TARGET_NAME_MAX(24) 截断到 23 字节，避免被固件判为超长丢弃。
-// 定义在文件前部：协调器创建处（约 line 508）就要用它注入。
-std::string LocalHostNameForGatewayTarget() {
-    wchar_t buffer[MAX_COMPUTERNAME_LENGTH + 1] = {};
-    DWORD size = static_cast<DWORD>(std::size(buffer));
-    if (!GetComputerNameW(buffer, &size) || size == 0) {
-        return "Windows PC";
-    }
-    auto name = Utf8FromUtf16(std::wstring_view(buffer, size));
-    if (name.size() > 23) {
-        name.resize(23);
-    }
-    return name;
-}
 
 std::wstring FormatText(std::wstring text, std::initializer_list<std::wstring> values) {
     for (const auto& value : values) {
@@ -651,9 +636,6 @@ int Win32App::Run() {
         coordinator_->SetUiDispatcher([this](std::function<void()> action) {
             DispatchToUi(std::move(action));
         });
-        // P1 目标表：注入本机显示名（主机名）。实际发送在协调器的「设备已连接」回调里
-        //（那时会话才 ready——gateway_status 帧先于 ready 到达，提前发会被丢弃）。
-        coordinator_->SetLocalHostName(LocalHostNameForGatewayTarget());
 #ifdef VOICESTICK_LICENSE_ENABLED
         // 离线授权运行时：授权状态装配（设备 ID + MachineGuid + config）与
         // 试用锚点/last_seen 持久化。config 取 Win32App::config_ 地址——
@@ -864,12 +846,6 @@ void Win32App::SetConnectedDevices(const std::vector<ConnectedDevice>& devices) 
             pending_raw_control_.reset();
             ApplyRawControl(json);
         }
-        // 命令行 --gateway-target 自启动场景：连上设备后补发目标选择。
-        if (pending_gateway_target_.has_value() && !connected_devices_.empty()) {
-            const bool self = *pending_gateway_target_;
-            pending_gateway_target_.reset();
-            ApplyGatewayTargetSelection(self);
-        }
         // 命令行 --ota 自启动场景：连上设备后触发 pending 请求。
         if (pending_ota_request_ && !connected_devices_.empty()) {
             auto req = std::move(*pending_ota_request_);
@@ -920,17 +896,6 @@ void Win32App::ApplyRawControl(const std::string& json) {
         return;
     }
     coordinator_->SendRawControl(json);
-}
-
-void Win32App::ApplyGatewayTargetSelection(bool self) {
-    LogLine(std::string("ApplyGatewayTargetSelection ") + (self ? "self" : "clear"));
-    if (!coordinator_) return;
-    if (connected_devices_.empty()) {
-        // 还没连上设备：记下待发，连上后由 SetConnectedDevices 补发（对齐 pending_ota 手法）。
-        pending_gateway_target_ = self;
-        return;
-    }
-    coordinator_->SelectGatewayTarget(self);
 }
 
 void Win32App::SetDeviceGatewayMode(const std::string& device_id, bool gateway) {
@@ -1227,16 +1192,6 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                 DispatchToUi([this, path, device_id] {
                     StartOtaFromFile(path, device_id);
                 });
-            }
-        } else if (cds && cds->dwData == kGatewayTargetCopyDataId && cds->lpData &&
-                   cds->cbData > 0) {
-            // payload 格式："self" 或 "clear"（P1 切换器目标选择）。
-            std::string payload(static_cast<const char*>(cds->lpData), cds->cbData);
-            const auto nul = payload.find('\0');
-            if (nul != std::string::npos) payload.resize(nul);
-            if (payload == "self" || payload == "clear") {
-                const bool self = payload == "self";
-                DispatchToUi([this, self] { ApplyGatewayTargetSelection(self); });
             }
         } else if (cds && cds->dwData == kControlCopyDataId && cds->lpData && cds->cbData > 0) {
             // payload 为完整控制帧 JSON（--control，调试/自动化用）。

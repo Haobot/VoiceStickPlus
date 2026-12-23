@@ -30,7 +30,7 @@ manifest.json 六组样本（共 54 条，规格出处 `Doc/Ref/protocol.md`）�
 |---|---|---|
 | Windows | `desktop/windows/tests/core_tests.cc::TestContractFixtures` | ✅ 随 CI ctest 运行 |
 | macOS | `desktop/macos/Tests/VoiceStickTests/ContractFixtureTests.swift` | ✅ 随 CI swift run 运行 |
-| 固件 | `firmware/components/voice_ble/test/control_cmd_contract_test.c`（经 run_tests.py 目标 `firmware_control_cmd` 注入 REPO_ROOT 消费同一 manifest） | ✅ control_rx 22 样本 + 反向门用例，随 CI host-tests 运行 |
+| 固件 | `firmware/components/voice_ble/test/control_cmd_contract_test.c`（经 run_tests.py 目标 `firmware_control_cmd` 注入 REPO_ROOT 消费同一 manifest） | ✅ control_rx 21 样本 + 反向门用例，随 CI host-tests 运行 |
 
 ## 键序与字段集约定
 
@@ -41,7 +41,7 @@ manifest.json 六组样本（共 54 条，规格出处 `Doc/Ref/protocol.md`）�
   - Windows 无 `gateway_keymap` routes 解析（backlog D10）→ 该样本只断言 `event`；
   - Windows `StateEvent` 无 `buttons`/`ui_states` 数组（device_info 样本只断言公共三字段）；
   - macOS `InteractionMode` 枚举缺 `hold_to_talk_instant` → 该控制样本只测 `hold_to_talk`；
-  - `gateway_keymap_get` / `gateway_select_target` / `usb_auto_off_get` 仅 Windows 有构建器 → 不入公共样本。
+  - `gateway_keymap_get` / `usb_auto_off_get` 仅 Windows 有构建器 → 不入公共样本。
   - `home_icon_begin` / `home_icon_end` / `home_icon_reset`（运行时换主页图标）仅 Windows
     有构建器（macOS 不实现图标替换，release_guard protocol-events 豁免表已声明 macOS 豁免）
     → 不入公共样本；固件 control_rx 解析由

@@ -428,17 +428,6 @@ public enum BleProtocol {
         return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
     }
 
-    /// 网关目标机名上报帧（对齐 Windows BleProtocol::GatewayTargetInfoPayload，P1 切换器）：
-    /// `{"event":"gateway_target_info","name":"<name>"}`。固件绑定到当前连接对端并存
-    /// NVS；>23 字节拒收——截断在 GatewaySupport.targetInfoName 完成。
-    public static func gatewayTargetInfoPayload(name: String) -> Data {
-        let payload = [
-            "event": "gateway_target_info",
-            "name": name
-        ]
-        return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
-    }
-
     /// 网关按键路由设置帧（对齐 Windows BleProtocol::GatewayKeymapSetPayload，P1 隧道融合）：
     /// `{"event":"gateway_keymap_set","key":"<key>","route":"software"|"passthrough"}`。
     /// 固件应答 `gateway_keymap` 报告帧；路由表持久化在固件 NVS（全局，非按目标）。

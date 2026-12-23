@@ -189,8 +189,6 @@ CONTROL = [
      {"event": "encoder_recording_gate", "enabled": True}),
     ("gateway_keymap_set", "gateway_keymap_set", {"key": "back", "route": "software"},
      {"event": "gateway_keymap_set", "key": "back", "route": "software"}),
-    ("gateway_target_info", "gateway_target_info", {"name": "DESKTOP-CI"},
-     {"event": "gateway_target_info", "name": "DESKTOP-CI"}),
     ("air_mouse_enabled", "air_mouse_enabled", {"enabled": True},
      {"event": "air_mouse_enabled", "enabled": True}),
     ("usb_auto_off", "usb_auto_off", {"enabled": True},

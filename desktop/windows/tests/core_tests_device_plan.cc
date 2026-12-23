@@ -394,14 +394,6 @@ void TestParseControlCliArgs() {
         assert(r.has_value());
         assert(r->json == "{\"event\":\"gateway_menu\",\"action\":\"open\"}");
     }
-    {
-        const wchar_t* argv[] = {L"VoiceStick.exe", L"--control",
-                                 L"gateway_select_target:self=true,index=2"};
-        auto r = ParseControlCliArgs(3, argv);
-        assert(r.has_value());
-        assert(r->json ==
-               "{\"event\":\"gateway_select_target\",\"self\":true,\"index\":2}");
-    }
     // 无该选项 / 缺取值 / 简写非法（无冒号或无 key）。
     {
         const wchar_t* argv[] = {L"VoiceStick.exe"};
@@ -414,44 +406,6 @@ void TestParseControlCliArgs() {
     {
         const wchar_t* argv[] = {L"VoiceStick.exe", L"--control", L"no_colon_here"};
         assert(!ParseControlCliArgs(3, argv).has_value());
-    }
-}
-
-void TestParseGatewayTargetCliArgs() {
-    using namespace voicestick;
-    // 无该选项。
-    {
-        const wchar_t* argv[] = {L"VoiceStick.exe", L"--ota", L"C:/fw.bin"};
-        assert(!ParseGatewayTargetCliArgs(3, argv).has_value());
-    }
-    // --gateway-target self / clear。
-    {
-        const wchar_t* argv[] = {L"VoiceStick.exe", L"--gateway-target", L"self"};
-        auto r = ParseGatewayTargetCliArgs(3, argv);
-        assert(r.has_value());
-        assert(r->self);
-    }
-    {
-        const wchar_t* argv[] = {L"VoiceStick.exe", L"--gateway-target", L"clear"};
-        auto r = ParseGatewayTargetCliArgs(3, argv);
-        assert(r.has_value());
-        assert(!r->self);
-    }
-    // 缺取值 / 取值非法 → nullopt。
-    {
-        const wchar_t* argv[] = {L"VoiceStick.exe", L"--gateway-target"};
-        assert(!ParseGatewayTargetCliArgs(2, argv).has_value());
-    }
-    {
-        const wchar_t* argv[] = {L"VoiceStick.exe", L"--gateway-target", L"other"};
-        assert(!ParseGatewayTargetCliArgs(3, argv).has_value());
-    }
-    // 与 --ota 混用互不干扰。
-    {
-        const wchar_t* argv[] = {L"VoiceStick.exe", L"--ota", L"C:/fw.bin",
-                                 L"--gateway-target", L"self"};
-        auto r = ParseGatewayTargetCliArgs(5, argv);
-        assert(r.has_value() && r->self);
     }
 }
 
@@ -789,7 +743,6 @@ void RunDevicePlanMiscBatchTests() {
     TestBleControlPayloads();
     TestMotionFrameParsing();
     TestParseControlCliArgs();
-    TestParseGatewayTargetCliArgs();
     TestEncoderRotateStateParsing();
     TestEncoderStatusParsing();
     TestStateEventSourceParsing();
@@ -799,4 +752,3 @@ void RunDevicePlanMiscBatchTests() {
     TestTencentHotwordCharFilter();
     TestSerialBase32RoundTrip();
 }
-

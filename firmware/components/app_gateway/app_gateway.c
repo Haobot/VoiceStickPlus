@@ -13,8 +13,6 @@
 #include "gateway_hogp.h"
 #include "gateway_keymap.h"
 #include "gateway_mode.h"
-#include "gateway_switcher.h"
-#include "gateway_targets.h"
 #include "nvs.h"
 #include "ui_status.h"
 #include "voice_ble.h"
@@ -26,8 +24,6 @@ static const char *TAG = "voice_stick";
 bool s_xiaomi_voice_pressed;
 bool s_xiaomi_stop_pending;
 esp_timer_handle_t s_xiaomi_stop_delay_timer;
-bool s_side_switch_preview;
-uint32_t s_side_switch_preview_ms;
 
 // ---- 网关（小米中转）接线 ----
 
@@ -203,242 +199,6 @@ static void gateway_on_link(bool connected)
     }
 }
 
-// ---- P1 切换器（目标选择）----
-static gateway_switcher_t s_switcher;
-static esp_timer_handle_t s_switcher_timer;
-
-static gateway_switcher_peer_t switcher_peer_from(const uint8_t id_addr[6], uint8_t addr_type)
-{
-    gateway_switcher_peer_t peer;
-    memcpy(peer.addr, id_addr, 6);
-    peer.addr_type = addr_type;
-    return peer;
-}
-
-// 屏幕上的目标提示：切换中显示"正在切换"，连上后显示目标名。
-static void gateway_switcher_show_target(const char *prefix)
-{
-    uint8_t id_addr[6];
-    uint8_t addr_type = 0;
-    char display[40];
-    if (gateway_targets_current_peer(id_addr, &addr_type)) {
-        const int index =
-            gateway_targets_core_find(gateway_targets_table(), id_addr, addr_type);
-        if (index >= 0) {
-            char name[32];
-            gateway_targets_core_display_name(&gateway_targets_table()->items[index], name,
-                                              sizeof(name));
-            snprintf(display, sizeof(display), "%s%s", prefix, name);
-            ui_status_set_gateway_link(display);
-            return;
-        }
-    }
-    ui_status_set_gateway_link(prefix[0] ? prefix : NULL);
-}
-
-// 执行切换器产出的动作（纯逻辑只给意图，这里落 NimBLE/屏幕）。
-static void gateway_switcher_run(const gateway_switcher_actions_t *actions)
-{
-    for (int i = 0; i < actions->count; i++) {
-        const gateway_switcher_action_t action = actions->items[i];
-        ESP_LOGI(TAG, "切换器动作: %s (state=%s)", gateway_switcher_action_name(action),
-                 gateway_switcher_state_name(s_switcher.state));
-        switch (action) {
-        case GATEWAY_SWITCHER_ACTION_DISCONNECT_CURRENT:
-            if (voice_ble_is_connected()) {
-                (void)voice_ble_disconnect(0);
-            }
-            break;
-        case GATEWAY_SWITCHER_ACTION_START_ADV:
-            // 广播由 voice_ble 的看门狗在断开后自动重开，这里只记日志（显式重开见
-            // voice_ble_ensure_advertising，本阶段不需要）。
-            break;
-        case GATEWAY_SWITCHER_ACTION_REJECT_PEER:
-            ESP_LOGW(TAG, "非目标桌面端连接，主动断开");
-            (void)voice_ble_disconnect(0);
-            break;
-        case GATEWAY_SWITCHER_ACTION_ACCEPT_PEER:
-            break;
-        case GATEWAY_SWITCHER_ACTION_UI_SWITCHING:
-            gateway_switcher_show_target("切换中: ");
-            break;
-        case GATEWAY_SWITCHER_ACTION_UI_CONNECTED:
-            gateway_switcher_show_target("");
-            break;
-        case GATEWAY_SWITCHER_ACTION_UI_ERROR:
-            ESP_LOGW(TAG, "切换超时，回退上一目标");
-            ui_status_set_gateway_link("切换失败");
-            break;
-        case GATEWAY_SWITCHER_ACTION_UI_IDLE:
-            ui_status_set_gateway_link(NULL);
-            break;
-        case GATEWAY_SWITCHER_ACTION_NONE:
-        default:
-            break;
-        }
-    }
-}
-
-// ─── 侧键切换器（网关模式）─────────────────────────────────────────────
-// 短按一次：显示当前目标（3s 预览窗）；窗口内再短按一次：轮流切换到下一个目标。
-// 录音进行中保留侧键的取消语义（转发桌面端）。普通模式侧键行为完全不变。
-#define SIDE_SWITCH_PREVIEW_WINDOW_MS 5000u
-
-// 显示当前目标到浮窗。优先已选目标 → 当前连接对端 → 表里最近一次连上的目标。
-// 注意：voice_ble 的 s_current_peer 是**单值**，而网关模式下设备同时维持 OS-HID 链路与
-// 桌面端 app 链路（CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3），任一链路断连都会把单值 current_peer
-// 清掉（app 仍在连时也如此）——所以这里不能只依赖 current_peer，必须落到目标表兜底。
-void side_switch_show_current(void)
-{
-    char name[32] = {0};
-    uint8_t id_addr[6];
-    uint8_t addr_type = 0;
-    const gateway_target_table_t *table = gateway_targets_table();
-
-    if (s_switcher.selected_valid) {
-        const int idx = gateway_targets_core_find(table, s_switcher.selected.addr,
-                                                  s_switcher.selected.addr_type);
-        if (idx >= 0) {
-            gateway_targets_core_display_name(&table->items[idx], name, sizeof(name));
-        }
-    }
-    if (name[0] == '\0' && gateway_targets_current_peer(id_addr, &addr_type)) {
-        const int idx = gateway_targets_core_find(table, id_addr, addr_type);
-        if (idx >= 0) {
-            gateway_targets_core_display_name(&table->items[idx], name, sizeof(name));
-        }
-    }
-    if (name[0] == '\0' && table->count > 0) {
-        int best = 0;
-        for (int i = 1; i < table->count; i++) {
-            if (table->items[i].last_seen_s > table->items[best].last_seen_s) {
-                best = i;
-            }
-        }
-        gateway_targets_core_display_name(&table->items[best], name, sizeof(name));
-    }
-
-    const bool peer_ok = gateway_targets_current_peer(id_addr, &addr_type);
-    ui_status_show_switch_preview(name[0] ? name : "No target");
-    s_side_switch_preview = true;
-    s_side_switch_preview_ms = (uint32_t)esp_log_timestamp();
-    ESP_LOGI(TAG, "侧键预览目标: %s (peer=%d sel=%d count=%d)",
-             name[0] ? name : "(none)", (int)peer_ok, (int)s_switcher.selected_valid, table->count);
-}
-
-// 轮流切换到下一个目标（到头回绕）；目标表只有 1 项时不动。
-void side_switch_cycle(void)
-{
-    const gateway_target_table_t *table = gateway_targets_table();
-    const int count = table->count;
-    if (count <= 0) {
-        ESP_LOGW(TAG, "侧键切换: 目标表为空");
-        return;
-    }
-    int cur = 0;
-    if (s_switcher.selected_valid) {
-        const int f = gateway_targets_core_find(table, s_switcher.selected.addr,
-                                                s_switcher.selected.addr_type);
-        if (f >= 0) {
-            cur = f;
-        }
-    }
-    if (count == 1) {
-        ESP_LOGI(TAG, "侧键切换: 仅一个目标，无需轮换");
-        ui_status_show_switch_preview("1 target only");
-        s_side_switch_preview_ms = (uint32_t)esp_log_timestamp();
-        return;
-    }
-    const int next = (cur + 1) % count;
-    s_side_switch_preview = false;
-    ui_status_hide_switch_preview();
-    ESP_LOGI(TAG, "侧键切换: #%d -> #%d (共 %d)", cur, next, count);
-    gateway_select_target(next, false);
-}
-
-static void gateway_switcher_timer_cb(void *arg)
-{
-    (void)arg;
-    if (gateway_mode_get() != GATEWAY_MODE_GATEWAY) {
-        return;
-    }
-    // 侧键预览超时：恢复常规目标名显示（不切换）。
-    if (s_side_switch_preview &&
-        (uint32_t)(esp_log_timestamp() - s_side_switch_preview_ms) >=
-            SIDE_SWITCH_PREVIEW_WINDOW_MS) {
-        s_side_switch_preview = false;
-        ui_status_hide_switch_preview();
-        ESP_LOGI(TAG, "侧键预览超时关闭");
-    }
-    gateway_switcher_actions_t actions;
-    gateway_switcher_tick(&s_switcher, (uint32_t)(esp_log_timestamp()), &actions);
-    gateway_switcher_run(&actions);
-}
-
-// 把「当前连接的对端」设为网关目标（桌面端 --gateway-target self 用）。对端未连接时忽略。
-void gateway_select_self(void)
-{
-    uint8_t id_addr[6];
-    uint8_t addr_type = 0;
-    if (!gateway_targets_current_peer(id_addr, &addr_type)) {
-        ESP_LOGW(TAG, "gateway_select_target self: 当前无对端");
-        return;
-    }
-    const int index = gateway_targets_core_find(gateway_targets_table(), id_addr, addr_type);
-    if (index < 0) {
-        ESP_LOGW(TAG, "gateway_select_target self: 对端不在目标表内");
-        return;
-    }
-    ESP_LOGI(TAG, "gateway_select_target self -> #%d", index);
-    gateway_select_target(index, false);
-}
-
-// 用户从菜单选定目标（P1 第 5 步的 LVGL 菜单调用）。
-void gateway_select_target(int target_index, bool clear)
-{
-    gateway_switcher_actions_t actions;
-    if (clear) {
-        gateway_switcher_clear_selection(&s_switcher, &actions);
-        gateway_switcher_run(&actions);
-        return;
-    }
-    const gateway_target_table_t *table = gateway_targets_table();
-    if (target_index < 0 || target_index >= table->count) {
-        return;
-    }
-    const gateway_target_t *item = &table->items[target_index];
-    const gateway_switcher_peer_t peer = switcher_peer_from(item->id_addr, item->addr_type);
-    ESP_LOGI(TAG, "选择目标 #%d", target_index);
-    gateway_switcher_select(&s_switcher, &peer, (uint32_t)esp_log_timestamp(), &actions);
-    gateway_switcher_run(&actions);
-}
-
-// 目标侧（peripheral）对端身份：桌面端连上/断开时更新当前对端，并在连接建立时登记到
-// 目标表（P1 切换器用它列目标）。切到别的模式不影响表内容，只影响是否继续登记。
-static void gateway_on_peer(bool connected, const uint8_t id_addr[6], uint8_t addr_type)
-{
-    gateway_targets_set_current_peer(connected, id_addr, addr_type);
-    if (gateway_mode_get() != GATEWAY_MODE_GATEWAY) {
-        return;
-    }
-    const uint32_t now_ms = (uint32_t)esp_log_timestamp();
-    gateway_switcher_actions_t actions;
-    if (connected) {
-        int index = gateway_targets_note_peer(id_addr, addr_type);
-        if (index >= 0) {
-            char display[32];
-            gateway_targets_core_display_name(&gateway_targets_table()->items[index], display,
-                                              sizeof(display));
-            ESP_LOGI(TAG, "网关目标 #%d: %s", index, display);
-        }
-        const gateway_switcher_peer_t peer = switcher_peer_from(id_addr, addr_type);
-        gateway_switcher_peer_connected(&s_switcher, &peer, now_ms, &actions);
-    } else {
-        gateway_switcher_peer_disconnected(&s_switcher, now_ms, &actions);
-    }
-    gateway_switcher_run(&actions);
-}
-
 // 按当前模式启动/停止小米链路并刷新屏幕提示；boot 翻转后与运行期复用同一入口
 void gateway_apply_mode(void)
 {
@@ -446,27 +206,6 @@ void gateway_apply_mode(void)
     // 桌面端据此抑制「直连遥控器 ATVV」；未连接时静默返回，订阅成功后会补发。
     voice_ble_set_gateway_mode(gateway_mode_get() == GATEWAY_MODE_GATEWAY);
     (void)voice_ble_send_gateway_status();
-    // 目标表 + 切换器：网关模式才有意义（普通模式不登记，避免污染表内容）。
-    if (gateway_mode_get() == GATEWAY_MODE_GATEWAY) {
-        gateway_targets_init();
-        gateway_switcher_init(&s_switcher);
-        voice_ble_set_peer_callback(gateway_on_peer);
-        if (!s_switcher_timer) {
-            // 500ms 轮询：只用于切换超时判定（纯逻辑无内部定时器）。
-            const esp_timer_create_args_t args = {
-                .callback = gateway_switcher_timer_cb,
-                .name = "gw_switcher",
-            };
-            if (esp_timer_create(&args, &s_switcher_timer) == ESP_OK) {
-                (void)esp_timer_start_periodic(s_switcher_timer, 500 * 1000);
-            }
-        }
-    } else {
-        voice_ble_set_peer_callback(NULL);
-        if (s_switcher_timer) {
-            (void)esp_timer_stop(s_switcher_timer);
-        }
-    }
     if (gateway_mode_get() == GATEWAY_MODE_GATEWAY) {
         ui_status_set_gateway_link("RC: ...");
         // 外部源 PCM 缓冲在模式入口预创建：把 64KB PSRAM 分配移出「按下→首帧」
@@ -486,4 +225,3 @@ void gateway_apply_mode(void)
         ui_status_set_gateway_link(NULL);  // 普通模式不显示网关调试行
     }
 }
-

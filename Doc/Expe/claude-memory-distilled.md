@@ -5,6 +5,7 @@
 - 增补：2026-07-25（Kimi Code 会话）——§3.10 BLE 僵尸链路与快速重启回连、§2.4 串口采集增补、§8 新增回连观察项。
 - 用法：按需查阅，不必全读。排查问题先按章节定位相关条目；条目中的寄存器值、阈值、毫秒数、文件:行号、命令行均为当时的实测结论，改动前先核对代码是否已漂移。
 - 约定：仓库内文档引用均为相对路径（如 `Doc/Plan/xxx.md`）；桌面端日志指 `%LOCALAPPDATA%\VoiceStick\VoiceStickApp.log`（**不是** Roaming 的 `%APPDATA%`）。
+- 增补 2026-12-23：网关目标切换器（侧键切换器、目标表、`gateway_target_info` 等）已移除，见 `Doc/Plan/xiaomi-gateway-p1-switcher.md` §0；文中相关条目为 2026-09/10 的历史结论。
 
 ---
 
@@ -331,7 +332,7 @@ MSI 装 `config.template.toml` 到 `Program Files\VoiceStick\`，首启 `AppConf
 - **修复**：订阅时 `ble_att_mtu(conn) <= 23` 就挂起帧串，等 `BLE_GAP_EVENT_MTU` 再推（实测只晚 33–48ms）；1.2s 兜底定时器防对端不响应；断连清标志。
 - **真机收益**（网关切换路径）：目标机 app 恢复 **14–26s → 2.5s**；设备侧切换 9 轮 avg **690ms/worst 893ms**；订阅时截断告警归零。
 - **通用设计规则**：任何新增/扩容 `state_tx` 帧，先按最小预算（MTU 23 ⇒ 16B）算一遍；超预算的首帧要么等 MTU、要么不发——**别靠「把帧缩小一点」**。
-- **附带（E2E）**：app 退出后 Windows 会用系统级 HOGP 配对自动连走设备并停止广播 ⇒ `bleak` 等第三方 central **驱动不了设备**，自动化只能走 app（本轮为此加了 `VoiceStick.exe --gateway-target self|clear`）；测试也**绝不能解除系统配对**（红线，见 §3.14）。
+- **附带（E2E）**：app 退出后 Windows 会用系统级 HOGP 配对自动连走设备并停止广播 ⇒ `bleak` 等第三方 central **驱动不了设备**，自动化只能走 app（如 `VoiceStick.exe --control '<json>'`）；测试也**绝不能解除系统配对**（红线，见 §3.14）。
 
 ---
 

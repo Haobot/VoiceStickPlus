@@ -2,6 +2,7 @@
 
 > 状态：**Phase 0 spike 已验证通过（2026-09-16，六项全过，风险 1 解除），待排期 Phase 1**。2026-09-16 用户提出中转设想，经需求梳理与方案对比后定案四项范围决策：方案 A（固件全归一化）/ 本期不做移动端 / 双模式切换 / 屏幕菜单+编码器切换。spike 结论见 §6.1。
 > 事实链依据：`Doc/Plan/xiaomi-remote-usage-tap.md`（三键问题现状与 13 键 usage 表）、`Doc/Plan/xiaomi-remote-2-pro-support.md`（ATVV 接入现状）、`Doc/Ref/protocol.md`（现有上行协议）。
+> **2026-12-23 更新：R3 快速切换 / §5.5 切换器已移除**（用户实测无使用场景；键鼠跨主机穿越与远控有 myKVM、ToDesk 等成熟替代）。网关其余功能保留；见 `Doc/Plan/xiaomi-gateway-p1-switcher.md` §0。
 
 ## 1. 背景与目标
 

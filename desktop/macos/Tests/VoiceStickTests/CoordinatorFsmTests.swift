@@ -257,15 +257,13 @@ func runCoordinatorFsmTests() {
 
     // ---- 网关按键自定义恢复链（P1 macOS 补口）----
     // 1) 控制通道就绪补推：真机缺口=didConnect 时刻下发 182/182 被 "(not connected)"
-    //    丢弃、特征发现后无人补推（固件永远收不到本机路由表与目标名）。
+    //    丢弃、特征发现后无人补推（固件永远收不到本机路由表）。
     fakeBle.sentControlLabels.removeAll()
     fakeBle.onControlChannelReady?("TEST")
     let readyPushes = fakeBle.sentControlLabels.map(\.label)
     check(readyPushes.filter { $0.hasPrefix("gateway_keymap_set") }.count
           == GatewaySupport.routableKeys.count,
           "gwPush: 就绪补推 13 键路由全量")
-    check(readyPushes.contains { $0.hasPrefix("gateway_target_info") },
-          "gwPush: 就绪补推目标机名")
     check(readyPushes.contains("tap_enabled"),
           "gwPush: 就绪补推按设备交互设置")
 

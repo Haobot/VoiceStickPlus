@@ -116,7 +116,7 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
     var onConnectionChange: (([ConnectedVoiceStickDevice]) -> Void)?
     /// 控制特征发现完成（控制通道可写；仅 StickS3 分支触发）。didConnect 时刻的
     /// onConnectionChange 先于此发生，彼时按 deviceID 寻址的下发会因特征未就绪被
-    /// 「(not connected)」丢弃——协调器在此补推交互设置与网关目标名/路由表。
+    /// 「(not connected)」丢弃——协调器在此补推交互设置与网关路由表。
     var onControlChannelReady: ((String) -> Void)?
     var onAudioFrame: ((UUID, AudioFrame) -> Void)?
     var onStateEvent: ((UUID, StateEvent) -> Void)?
@@ -590,7 +590,7 @@ final class BleCentral: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate
                 sendShowIMUDebug(showIMUDebug, to: peripheral.identifier)
                 sendProtoNegotiate(to: peripheral.identifier)
                 // 控制通道就绪：通知协调器补推（真机实证 didConnect 时刻的
-                // gateway_target_info/gateway_keymap_set 182/182 被 skipped）。
+                // gateway_keymap_set 182/182 被 skipped）。
                 if let deviceID = connectedDevices[peripheral.identifier]?.deviceID {
                     onControlChannelReady?(deviceID)
                 }

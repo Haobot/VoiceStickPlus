@@ -2,7 +2,7 @@ import Foundation
 import VoiceStickCore
 
 /// 网关模式纯逻辑测试（P2 macOS 网关适配）：StateEvent 网关字段解析（gateway_key/
-/// gateway_status/gateway_keymap/未知事件容忍）、路由表推导、目标机名规整、
+/// gateway_status/gateway_keymap/未知事件容忍）、路由表推导、
 /// payload 构造（字段名对齐 Doc/Ref/protocol.md 与 Windows ble_protocol.cc）。
 func runGatewaySupportTests() {
     // ---- state_tx 帧构造辅助：4 字节帧头（0x01 0x10 + LE 长度）+ JSON ----
@@ -94,28 +94,6 @@ func runGatewaySupportTests() {
     check(GatewaySupport.naturalSpec(for: .menu) == nil, "GatewayNatural.menuNil")
     check(GatewaySupport.naturalSpec(for: .tv) == nil, "GatewayNatural.tvNil")
     check(GatewaySupport.naturalSpec(for: .power) == nil, "GatewayNatural.powerNil")
-
-    // ---- 目标机名规整 ----
-    checkEqual(GatewaySupport.targetInfoName("MacBook Pro"), "MacBook Pro", "GatewayName.ascii")
-    checkEqual(GatewaySupport.targetInfoName("  pad  "), "pad", "GatewayName.trimmed")
-    checkNil(GatewaySupport.targetInfoName("   "), "GatewayName.blankNil")
-
-    // 恰 23 字节（8 ASCII + 5×3B 汉字）不截断；26 字节截到 23（完整汉字边界）。
-    let exact23 = "aaaaaaaa" + String(repeating: "中", count: 5)
-    checkEqual(GatewaySupport.targetInfoName(exact23), exact23, "GatewayName.exact23Kept")
-    let over26 = "aaaaaaaa" + String(repeating: "中", count: 6)
-    checkEqual(GatewaySupport.targetInfoName(over26), exact23, "GatewayName.overTruncated")
-
-    // 多字节名不被切碎：3 ASCII + 7×3B 汉字 = 24 字节 → 截后 3+18=21 字节。
-    let multibyte = "abc" + String(repeating: "中", count: 7)
-    checkEqual(GatewaySupport.targetInfoName(multibyte),
-               "abc" + String(repeating: "中", count: 6), "GatewayName.multibyteBoundary")
-
-    // ---- payload 构造（字段名对齐协议/Windows 参照）----
-    let target = (try? JSONSerialization.jsonObject(
-        with: BleProtocol.gatewayTargetInfoPayload(name: "Mac"))) as? [String: String]
-    checkEqual(target?["event"], "gateway_target_info", "GatewayPayload.targetEvent")
-    checkEqual(target?["name"], "Mac", "GatewayPayload.targetName")
 
     let keymap = (try? JSONSerialization.jsonObject(
         with: BleProtocol.gatewayKeymapSetPayload(key: "back", route: "software"))) as? [String: String]

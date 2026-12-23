@@ -28,9 +28,6 @@ typedef enum {
     CONTROL_CMD_BATTERY_STATUS_REQUEST,
     CONTROL_CMD_USB_AUTO_OFF,
     CONTROL_CMD_USB_AUTO_OFF_GET,
-    CONTROL_CMD_GATEWAY_SELECT_TARGET,
-    CONTROL_CMD_GATEWAY_SIDE_SWITCH,
-    CONTROL_CMD_GATEWAY_TARGET_INFO,
     CONTROL_CMD_REMOTE_BUTTON_DOWN,
     CONTROL_CMD_REMOTE_BUTTON_UP,
     CONTROL_CMD_OTA_COMMIT,
@@ -72,8 +69,6 @@ typedef struct {
     char str2[64];   // gateway_keymap_set.route 等短串
     char text[256];  // ui_state.text
     bool enabled;    // *_enabled / *_gate 类开关
-    bool flag_clear; // gateway_select_target.clear
-    bool flag_self;  // gateway_select_target.self
     bool has_number; // 数字字段（level/threshold/index/request_id/epoch）是否出现
     bool has_str1;   // str1 是否来自存在的 JSON 字符串（缺失 vs 空串语义有别）
     bool has_str2;   // 同上（gateway_keymap_set.route）

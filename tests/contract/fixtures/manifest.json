@@ -386,17 +386,6 @@
       }
     },
     {
-      "name": "gateway_target_info",
-      "kind": "gateway_target_info",
-      "args": {
-        "name": "DESKTOP-CI"
-      },
-      "expect": {
-        "event": "gateway_target_info",
-        "name": "DESKTOP-CI"
-      }
-    },
-    {
       "name": "air_mouse_enabled",
       "kind": "air_mouse_enabled",
       "args": {

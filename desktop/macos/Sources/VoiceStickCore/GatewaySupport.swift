@@ -12,7 +12,7 @@ public struct GatewayKeymapRoute: Codable, Equatable {
     }
 }
 
-/// 网关模式辅助（纯逻辑，供单测）：按键路由表推导与目标机名规整。
+/// 网关模式辅助（纯逻辑，供单测）：按键路由表推导。
 /// P2 macOS 网关适配，设计见 Doc/Plan/xiaomi-gateway-p2-macos.md。
 public enum GatewaySupport {
     /// 协议允许软件路由的键全集（Doc/Ref/protocol.md gateway_keymap_set；语音键不参与
@@ -71,21 +71,4 @@ public enum GatewaySupport {
         }
     }
 
-    /// gateway_target_info 主机名规整：去首尾空白；UTF-8 超过 23 字节按字节截断后
-    /// 回退到字符边界（协议上限 23 字节，超长固件拒收）；空白串返回 nil（固件忽略
-    /// 缺名/空名，桌面端跳过发送）。
-    public static func targetInfoName(_ raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        var bytes = Array(trimmed.utf8)
-        if bytes.count > 23 {
-            bytes = Array(bytes.prefix(23))
-        }
-        // 截断可能把多字节字符切一半：从尾部回退到合法 UTF-8 边界。
-        while !bytes.isEmpty && String(bytes: bytes, encoding: .utf8) == nil {
-            bytes.removeLast()
-        }
-        guard !bytes.isEmpty else { return nil }
-        return String(bytes: bytes, encoding: .utf8)
-    }
 }

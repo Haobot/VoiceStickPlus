@@ -109,36 +109,8 @@ bool control_cmd_parse(const char *json, control_cmd_t *out)
                cJSON_IsBool(enabled)) {
         out->kind = CONTROL_CMD_USB_AUTO_OFF;
         out->enabled = cJSON_IsTrue(enabled);
-    } else if (cJSON_IsString(event) &&
-               strcmp(event->valuestring, "gateway_select_target") == 0) {
-        out->kind = CONTROL_CMD_GATEWAY_SELECT_TARGET;
-        const cJSON *index_json = cJSON_GetObjectItemCaseSensitive(root, "index");
-        const cJSON *clear = cJSON_GetObjectItemCaseSensitive(root, "clear");
-        const cJSON *self = cJSON_GetObjectItemCaseSensitive(root, "self");
-        if (cJSON_IsBool(clear) && cJSON_IsTrue(clear)) {
-            out->flag_clear = true;
-        } else if (cJSON_IsBool(self) && cJSON_IsTrue(self)) {
-            out->flag_self = true;
-        } else if (cJSON_IsNumber(index_json)) {
-            out->value = index_json->valueint;
-            out->has_number = true;
-        }
-    } else if (cJSON_IsString(event) &&
-               strcmp(event->valuestring, "gateway_side_switch") == 0) {
-        out->kind = CONTROL_CMD_GATEWAY_SIDE_SWITCH;
-        copy_str(out->str1, sizeof(out->str1),
-                 cJSON_GetObjectItemCaseSensitive(root, "action"));
-        out->has_str1 = cJSON_IsString(
-            cJSON_GetObjectItemCaseSensitive(root, "action")) != 0;
-    } else if (cJSON_IsString(event) &&
-               strcmp(event->valuestring, "gateway_target_info") == 0) {
-        out->kind = CONTROL_CMD_GATEWAY_TARGET_INFO;
-        copy_str(out->str1, sizeof(out->str1),
-                 cJSON_GetObjectItemCaseSensitive(root, "name"));
-        out->has_str1 = cJSON_IsString(
-            cJSON_GetObjectItemCaseSensitive(root, "name")) != 0;
-    } else if (cJSON_IsString(event) &&
-               strcmp(event->valuestring, "usb_auto_off_get") == 0) {
+   } else if (cJSON_IsString(event) &&
+              strcmp(event->valuestring, "usb_auto_off_get") == 0) {
         out->kind = CONTROL_CMD_USB_AUTO_OFF_GET;
     } else if (cJSON_IsString(event) &&
                strcmp(event->valuestring, "remote_button_down") == 0 &&

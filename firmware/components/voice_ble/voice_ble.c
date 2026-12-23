@@ -50,7 +50,7 @@ static bool s_state_subscribed;
 // 初始状态帧串（device_info/encoder_status/gateway_status）延迟标志：SUBSCRIBE 往往在我们
 // 自己发起的 MTU 交换完成之前到达，此时 att_mtu 仍是 23，235B 的 device_info 会被截断成
 // 20B，桌面端解析失败 → 它的"订阅存活证明"2.5s 超时 → 走 zombie-suspect 重连风暴。
-// 真机实测（网关切换后）：目标机 app 要 14-26s 才恢复；根因即此（见 P4 device_info 截断项）。
+// 真机实测（重新连接后）：目标机 app 要 14-26s 才恢复；根因即此（见 P4 device_info 截断项）。
 static bool s_state_burst_pending;
 static esp_timer_handle_t s_state_burst_timer;
 static esp_timer_handle_t s_ota_watchdog_timer;
@@ -63,7 +63,6 @@ static uint16_t s_ota_state_attr_handle;
 static char s_device_id[5] = "0000";
 static char s_device_name[8] = VOICE_BLE_DEVICE_NAME_PREFIX "-0000";
 static voice_ble_connection_cb_t s_connection_cb;
-static voice_ble_peer_cb_t s_peer_cb;
 static voice_ble_control_cb_t s_control_cb;
 static voice_ble_state_subscribed_cb_t s_state_subscribed_cb;
 static voice_ble_ota_guard_cb_t s_ota_guard_cb;
@@ -1148,11 +1147,6 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
                     s_last_conn_itvl = desc.conn_itvl;
                     s_last_conn_latency = desc.conn_latency;
                     s_last_conn_timeout = desc.supervision_timeout;
-                    // 对端身份上报（网关目标表用）：identity address 在 bond 生命周期内稳定，
-                    // 即便 Windows 用 RPA 轮换地址也能命中同一目标。
-                    if (s_peer_cb) {
-                        s_peer_cb(true, desc.peer_id_addr.val, desc.peer_id_addr.type);
-                    }
                 }
                 int mtu_rc = ble_gattc_exchange_mtu(conn, NULL, NULL);
                 if (mtu_rc != 0 && mtu_rc != BLE_HS_EALREADY) {
@@ -1256,12 +1250,9 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         }
         sync_app_mirrors();
         if (last) {
-            // 归零才发 false：单值消费方（main / gateway_targets current_peer、显示层）
+            // 归零才发 false：单值消费方（main / 显示层）
             // 的语义是「还有没有对端」，多链路下中途一条断开不再误清（A4 事故根因）。
             start_advertising();
-            if (s_peer_cb) {
-                s_peer_cb(false, NULL, 0);
-            }
             if (s_connection_cb) {
                 s_connection_cb(false);
             }
@@ -1730,11 +1721,6 @@ const char *voice_ble_device_name(void)
 void voice_ble_set_connection_callback(voice_ble_connection_cb_t callback)
 {
     s_connection_cb = callback;
-}
-
-void voice_ble_set_peer_callback(voice_ble_peer_cb_t callback)
-{
-    s_peer_cb = callback;
 }
 
 void voice_ble_set_control_callback(voice_ble_control_cb_t callback)
