@@ -2514,6 +2514,9 @@ void VoiceStickCoordinator::FinishWithFinalText(const std::string& text) {
     // 批次 2 交付 B：追问「第几个」的序数应答最优先（早于旧解析器与 targeted
     // 拦截；非应答一律清 pending 放行正常链路）。
     if (HandlePendingClarificationIfMatched(text)) return;
+    // 语音「我要反馈」关键词唤醒（我→要→反→馈四字出现）：整段口述去唤醒词后
+    // 交给外壳梳理摘要并预填反馈窗口；不进入精修/翻译/粘贴，不要求 voice_edit 开启。
+    if (HandleFeedbackWakeIfMatched(text)) return;
     // 语音编辑（Doc/Plan/voice-edit-commands.md §5.6）：入口拦截——命中指令即接管本轮，
     // 不保存精修回退文本、不进入精修/翻译/粘贴。命中处理内部自行 FinishRecognitionCycle
     // + EnterReady，并异步退格。
@@ -3312,4 +3315,3 @@ void VoiceStickCoordinator::RemoveEvictedWords(const std::vector<std::string>& w
 // finalizing_timeout_ 无任何进展才兜底——有 ASR 原文回退粘贴原文，否则报错进 error 态。
 // 每 200ms 检查一次；离开 kFinalizing 或 generation 变化即退出，无需显式 cancel。
 } // namespace voicestick
-

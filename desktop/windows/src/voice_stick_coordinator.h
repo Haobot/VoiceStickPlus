@@ -252,6 +252,14 @@ public:
     // 静默拦截且无返回值可查，需要用户必现的提示（如热词候选建议）走这条。
     // 实现方负责：会话活跃（浮窗被状态机占用）时回退托盘气泡、UI 线程封送。
     virtual void ShowTimedMessage(const std::string& message, int duration_ms) = 0;
+    // 语音「我要反馈」唤醒：raw_content 已去掉唤醒词、保留整段口述原文。
+    // 外壳负责用现有 LLM 配置梳理摘要并预填反馈窗口输入框（失败回退原文）。
+    // 默认空实现保护既有 Fake/轻量 UI。
+    virtual void ShowFeedbackDraft(const std::string& raw_content,
+                                   const std::string& device_id) {
+        (void)raw_content;
+        (void)device_id;
+    }
 };
 
 class InputInjector {
@@ -766,6 +774,9 @@ private:
     // 回车命令（2026-12-22）：整句「回车/换行」→ 前台应用一次 Return（多行文本
     // 换到下一行；聊天/提示词输入触发发送执行）。与 WIN命令同一道闸；不读文本。
     bool HandleEnterCommandIfMatched(const std::string& text);
+    // 语音「我要反馈」唤醒：转写按顺序出现「我→要→反→馈」四个字即接管本轮，
+    // 整段口述（去唤醒词）交给外壳梳理并预填反馈窗口；不受 voice_edit 开关/输出目标限制。
+    bool HandleFeedbackWakeIfMatched(const std::string& text);
     // targeted 编辑（删除/替换最近一次输入中的指定词；旧解析器优先、targeted 其次）。
     // 同样只在 finalizing 内接受；命中（含结构非法）即吞掉本轮并接管。
     bool HandleVoiceTargetedEditIfMatched(const std::string& text);

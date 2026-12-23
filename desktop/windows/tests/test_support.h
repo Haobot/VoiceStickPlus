@@ -386,6 +386,10 @@ public:
     void ShowTimedMessage(const std::string& message, int duration_ms) override {
         timed_messages.push_back(message + ":" + std::to_string(duration_ms));
     }
+    void ShowFeedbackDraft(const std::string& raw_content,
+                           const std::string& device_id) override {
+        feedback_drafts.emplace_back(raw_content, device_id);
+    }
 
     std::vector<std::string> statuses;
     std::vector<ConnectedDevice> connected_devices;
@@ -408,6 +412,7 @@ public:
     std::vector<std::string> subtitles;
     std::vector<std::string> notifications;
     std::vector<std::string> timed_messages;
+    std::vector<std::pair<std::string, std::string>> feedback_drafts;
     std::function<void()> final_countdown_completion;
     std::function<void()> error_completion;
     bool has_recoverable_input_set = false;

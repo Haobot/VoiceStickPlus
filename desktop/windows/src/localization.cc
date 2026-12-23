@@ -10,7 +10,7 @@ namespace voicestick {
 namespace {
 
 constexpr std::size_t kStringCount =
-    static_cast<std::size_t>(StringId::kSettingsSubtitleFontSize) + 1;
+    static_cast<std::size_t>(StringId::kFeedbackSummarizing) + 1;
 
 using StringTable = std::array<std::string_view, kStringCount>;
 
@@ -64,6 +64,7 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kSettingsOutputTargetWechatInputMethod)] = "Third-party Input Method";
     table[Index(StringId::kSettingsOutputTargetVirtualMic)] = "Virtual Microphone (app recognition)";
     table[Index(StringId::kSettingsSubtitleFontSize)] = "Subtitle font size (20-120)";
+    table[Index(StringId::kFeedbackSummarizing)] = "Organizing your feedback...";
     table[Index(StringId::kSettingsWechatHotkey)] = "Voice Hotkey";
     table[Index(StringId::kSettingsWechatVirtualMic)] = "Virtual Microphone Playback Name";
     table[Index(StringId::kSettingsWechatAutoSwitch)] = "Auto-switch default recording device during recording";
@@ -774,6 +775,7 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kSettingsOutputTargetWechatInputMethod)] = "第三方输入法";
     table[Index(StringId::kSettingsOutputTargetVirtualMic)] = "虚拟麦克风（应用内识别）";
     table[Index(StringId::kSettingsSubtitleFontSize)] = "字幕字号（20-120）";
+    table[Index(StringId::kFeedbackSummarizing)] = "正在梳理反馈…";
     table[Index(StringId::kSettingsWechatHotkey)] = "语音热键";
     table[Index(StringId::kSettingsWechatVirtualMic)] = "虚拟麦克风播放端名称";
     table[Index(StringId::kSettingsWechatAutoSwitch)] = "录音时自动切换默认录音设备";

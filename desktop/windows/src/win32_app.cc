@@ -4,6 +4,7 @@
 #include "asr_client_tencent.h"
 #include "ble_central_win.h"
 #include "focus_text_reader.h"
+#include "feedback_wake.h"
 #include "hotword_extractor.h"
 #include "hotword_selector.h"  // ValidateHotword（B14 统一口径）
 #include "license_runtime.h"
@@ -15,6 +16,7 @@
 #endif
 #include "localization.h"
 #include "log.h"
+#include "llm_refinement_client.h"
 #include "mic_mode_hotkey.h"
 #include "push_to_talk_key.h"
 #include "resource.h"
@@ -2175,7 +2177,8 @@ void Win32App::RemoveTrayIcon() {
     Shell_NotifyIconW(NIM_DELETE, &data);
 }
 
-void Win32App::ShowFeedbackDialog(const std::string& device_id) {
+void Win32App::ShowFeedbackDialog(const std::string& device_id,
+                                  const std::string& initial_content) {
     if (!feedback_dialog_) {
         feedback_dialog_ = std::make_unique<FeedbackDialog>(instance_, hwnd_);
     }
@@ -2188,7 +2191,40 @@ void Win32App::ShowFeedbackDialog(const std::string& device_id) {
         firmware_version = firmware->second.current_version;
     }
     feedback_dialog_->Show(config_, device_id, firmware_version,
-                           EffectiveUiLanguage(config_.ui_language));
+                           EffectiveUiLanguage(config_.ui_language), initial_content);
+}
+
+void Win32App::ShowFeedbackDraft(const std::string& raw_content,
+                                 const std::string& device_id) {
+    DispatchToUi([this, raw_content, device_id] {
+        if (raw_content.empty()) {
+            // 只说了唤醒词、没有实质内容：打开空输入框让用户直接补写。
+            ShowFeedbackDialog(device_id);
+            return;
+        }
+        const UiLanguage language = EffectiveUiLanguage(config_.ui_language);
+        ShowTimedMessage(Tr(StringId::kFeedbackSummarizing, language), 30000);
+        // ChatAsync 内部拷贝配置并 detached 线程执行，栈上临时对象安全。
+        LLMRefinementClient(config_).SummarizeFeedback(
+            raw_content, [this, raw_content, device_id](bool ok, std::string summary) {
+                if (!ok) {
+                    LogLine("feedback wake: summarization failed: " + summary);
+                } else if (summary.empty()) {
+                    LogLine("feedback wake: empty summary; using raw transcript");
+                }
+                DispatchToUi([this, ok, summary = std::move(summary), raw_content,
+                              device_id]() mutable {
+                    const std::string draft =
+                        ChooseFeedbackDraft(ok, summary, raw_content);
+                    // 摘要等待期间用户可能已开始新一轮录音；仅在空闲时收起进度提示，
+                    // 避免误隐藏新会话的浮窗。
+                    if (overlay_ && !(coordinator_ && coordinator_->HasActiveSession())) {
+                        overlay_->Hide();
+                    }
+                    ShowFeedbackDialog(device_id, draft);
+                });
+            });
+    });
 }
 
 void Win32App::ShowTrayMenu() {

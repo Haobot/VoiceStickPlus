@@ -6,6 +6,8 @@
 
 桌面端托盘右键菜单一级目录已预留「我要反馈」入口（位于「退出」上方）。用户填写内容后，Windows 客户端向现有 VoiceStick Cloud 源站发送 HTTPS JSON 请求，接口路径固定为：
 
+另外支持语音关键词唤醒（说「我要反馈」+ 整段口述 → LLM 梳理摘要预填输入框），行为与回退规则见 `Doc/Plan/feedback-voice-wake.md`。
+
 ```text
 POST /voicestick/feedback
 ```

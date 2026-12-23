@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 新增（Windows）：**语音「我要反馈」关键词唤醒**——转写中按顺序出现「我、要、反、馈」四个字（字间允许空白、标点与少量语气词）即接管本轮，不再粘贴正文或写入语音注入记录，也不受 `[voice_edit].enabled`/输出目标限制。整段口述去掉四个唤醒字后交给现有 `llm_*` 配置梳理成简洁反馈摘要，摘要期间浮窗提示「正在梳理反馈…」，成功后预填到反馈窗口输入框等待用户确认提交；LLM 失败或返回空则回退去掉唤醒词后的原始口述，绝不丢内容。近形普通语句（「我要求反馈」「我想反馈」等）不误触发。验证：`build_win.bat` 通过 + Windows CTest 2/2 全绿；新增纯逻辑与协调器单测覆盖匹配/去唤醒词、摘要成功与回退、4000 码元裁剪以及命中后不粘贴。
 - 改进（Windows）：**「我要反馈…」入口上移至托盘图标右键菜单一级目录，位于「退出」正上方**——不再藏在各设备子菜单中；一级入口不再绑定具体设备，诊断元数据取首个已连接设备（否则首个已配对设备），无设备时 `device_id` 留空也可提交。验证：`build_win.bat` 通过，Windows CTest 2/2 全绿（`voicestick_windows_tests` + `voicestick_integration_tests`）。
 - 修复（macOS）：**字幕未到屏幕 90% 宽就提前换行**——原宽度用 `NSAttributedString.size()` 量自然单行宽，但实际字幕 `NSTextField` 的文本容器自带左右内边距，字号 20~100 实测多出约 8pt；`textWidth` 恰好等于字形宽时 AppKit 会提前折行（例：18 字句量得 1058.9pt → textWidth=1059pt，而 label 需 1067pt 才保持一行）。改用与实际字幕 label 同配置的 `NSTextFieldCell.cellSize(forBounds:)` 测宽：宽度仍按文本自适应、上限 90% 屏宽，到上限才换行；高度自适应不变。验证：macOS `swift build` 通过 + `VoiceStickTests` 2752/2752 全绿；20/40/64/100 字号 × 5 组文本的 NSTextField 单行阈值对拍（ceil(natural cell width) 后均保持单行）。
 - 新增（macOS + Windows）：**字幕字号可配置 `subtitle_font_size`**（默认 64，范围 20–120，越界钳位）：字幕输出时可调小字号——设置 → 输出（开发者模式下始终可见）新增「字幕字号」步进器（macOS）/ 下拉（Windows），也可手改 config.toml。字幕窗口宽度按文本自适应，最多为屏幕可用宽度 **90%**，达到上限才换行（行数不限），窗口高度随行数同步增长；字号保持配置值，不再自动缩小强压 ≤2 行。验证：macOS `swift build` + `VoiceStickTests` 2683/2683 全绿（含新增 subtitle_font_size 解析/钳位/往返与协调器热更断言）；Windows `subtitle_font_size.h` 纯逻辑 clang 对拍通过，MSVC 构建/CTest 待 Windows 机。

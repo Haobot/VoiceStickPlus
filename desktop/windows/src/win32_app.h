@@ -118,6 +118,10 @@ public:
                                    const std::string& latest_version,
                                    bool is_below_minimum) override;
     void ShowTimedMessage(const std::string& message, int duration_ms) override;
+    // 语音「我要反馈」唤醒：raw_content 为去掉唤醒词后的整段口述；这里用现有
+    // LLM 配置梳理摘要并预填反馈窗口输入框，失败/空响应回退原话。
+    void ShowFeedbackDraft(const std::string& raw_content,
+                           const std::string& device_id) override;
     // 无运行实例时由命令行入口(--ota)注入的待处理 OTA 请求，连上设备后自动触发。
     void SetPendingOtaRequest(std::string file_path,
                               std::optional<std::string> device_id);
@@ -157,8 +161,10 @@ private:
     // 打开指定设备的电池电压监测窗口（托盘设备子菜单「电池电压监测…」，仅连接设备）。
     void ShowBatteryMonitorDialog(const std::string& device_id);
     // 打开托盘一级「我要反馈」窗口：有设备时把编号和当前固件版本随用户输入一并提交
-    //（无设备可传空字符串，device_id 在接口中为可选诊断字段）。
-    void ShowFeedbackDialog(const std::string& device_id);
+    //（无设备可传空字符串，device_id 在接口中为可选诊断字段）。initial_content 为
+    // 语音唤醒后预填的反馈草稿。
+    void ShowFeedbackDialog(const std::string& device_id,
+                            const std::string& initial_content = {});
     void ShowAirMouseTuning();
     void SaveInputOptions();
     void SyncLaunchAtLogin();

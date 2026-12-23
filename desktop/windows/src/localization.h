@@ -682,6 +682,8 @@ enum class StringId {
     kVoiceEnterCommandSent,
     // 字幕字号（subtitle_font_size）：设置页输出区「字幕字号」下拉；只能在末尾追加。
     kSettingsSubtitleFontSize,
+    // 语音「我要反馈」唤醒后，LLM 梳理摘要期间的浮窗提示；只能在末尾追加。
+    kFeedbackSummarizing,
 };
 
 // 返回 UTF-8 本地化文本

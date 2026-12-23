@@ -20,6 +20,7 @@
 #include <algorithm>
 
 #include "voice_edit_anchor.h"
+#include "feedback_wake.h"
 #include "voice_targeted_domain.h"
 #include "voice_targeted_edit.h"
 
@@ -158,6 +159,47 @@ void ExpectAnchorFailure(const VoiceEditAnchorResult& result,
 
 std::string Anchored(const std::string& remaining, bool pressed_enter) {
     return pressed_enter ? remaining + "\n" : remaining;
+}
+
+void TestFeedbackWakeMatcher() {
+    const auto check = [](std::string_view input, bool matched, std::string_view content) {
+        const auto result = MatchFeedbackWake(input);
+        if (result.matched != matched || result.content != content) {
+            std::printf("FAIL feedback wake matcher: input=%s matched=%d content=%s\n",
+                        std::string(input).c_str(), result.matched ? 1 : 0,
+                        result.content.c_str());
+            assert(false);
+        }
+    };
+    check("我要反馈", true, "");
+    check("我要反馈，设备连不上蓝牙。", true, "设备连不上蓝牙");
+    check("我，要，反，馈：蓝牙总是断开。", true, "蓝牙总是断开");
+    check("我啊要反馈！设备没声音", true, "设备没声音");
+    check("我（要）[反]『馈』：蓝牙没反应", true, "蓝牙没反应");
+    check("先说结论，我要反馈：连接成功后界面卡住，另外希望增加深色模式。", true,
+          "先说结论，连接成功后界面卡住，另外希望增加深色模式");
+    check("我想说，我要反馈", true, "我想说");
+    check("我要反馈，我要反馈，蓝牙坏了。", true, "蓝牙坏了");
+    check("我 要反 馈：好", true, "好");
+    check("我要求反馈一下这个问题", false, "");
+    check("我想反馈这个问题", false, "");
+    check("只要把问题反馈给我", false, "");
+    check("反馈我要", false, "");
+    check("我要反映一下这个问题", false, "");
+}
+
+void TestFeedbackDraftChoiceAndClamp() {
+    assert(ChooseFeedbackDraft(true, "  已整理正文 \n", "原始口述") == "已整理正文");
+    assert(ChooseFeedbackDraft(false, "network error", "原始口述") == "原始口述");
+    assert(ChooseFeedbackDraft(true, " \t\n ", "原始口述") == "原始口述");
+    assert(ChooseFeedbackDraft(false, "", "").empty());
+
+    const std::string long_summary(4005, 'a');
+    assert(ChooseFeedbackDraft(true, long_summary, "raw").size() == 4000);
+    std::string emoji_summary;
+    for (int i = 0; i < 2001; ++i) emoji_summary += "\xF0\x9F\x98\x80";
+    const std::string clamped = ChooseFeedbackDraft(true, emoji_summary, "raw");
+    assert(clamped.size() == 2000 * 4);  // 4000 个 UTF-16 码元，不拆代理对/UTF-8 码点
 }
 
 }  // namespace
@@ -3229,6 +3271,31 @@ void TestVoiceEditUndoPhraseAndFallback() {
     assert(!selection.ok && selection.reject_reason == VoiceEditRejectReason::kSelectionActive);
 }
 
+#ifdef _WIN32
+// 语音唤醒反馈：整段口述去唤醒词后交给外壳（FakeUi 捕获），不粘贴、不受 voice_edit 开关影响。
+void TestFeedbackWakeCoordinatorRequestsDraft() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.voice_edit.enabled = false;
+    config.auto_enter = false;
+    VoiceEditHarness harness(config);
+    harness.focus().state = VerifiedField("");
+
+    harness.RecordAndStop(301);
+    harness.asr().on_final("我要反馈：设备连不上蓝牙。");
+    assert(harness.PumpUntil([&] { return !harness.ui().feedback_drafts.empty(); }));
+    assert(harness.ui().feedback_drafts.back().first == "设备连不上蓝牙");
+    assert(harness.ui().feedback_drafts.back().second == "5A74");
+    assert(harness.input().pasted_text.empty());
+    assert(harness.ui().statuses.back() == "Ready");
+
+    // 近形普通口述不误触发，仍按正常文本粘贴。
+    harness.focus().state = VerifiedField("");
+    assert(harness.PasteText("我要求反馈一下这个问题", 302));
+    assert(harness.input().pasted_text == "我要求反馈一下这个问题");
+}
+#endif
+
 }  // namespace
 
 void RunVoiceEditTests() {
@@ -3245,6 +3312,8 @@ void RunVoiceEditTests() {
     TestVoiceEditVerifyModeNames();
     TestWinCommandParser();
     TestEnterCommandParser();
+    TestFeedbackWakeMatcher();
+    TestFeedbackDraftChoiceAndClamp();
     TestVoiceEditSelectionDeleteAndWindow();
     TestVoiceEditAnchorLocator();
     TestVoiceEditAnchorPlanner();
@@ -3272,6 +3341,7 @@ void RunVoiceEditTests() {
     TestVoiceEditCoordinatorUnreadableRejectsByDefault();
     TestWinCommandCoordinatorInjectsShortcut();
     TestEnterCommandCoordinatorInjectsReturn();
+    TestFeedbackWakeCoordinatorRequestsDraft();
     TestVoiceEditCoordinatorStrictRejectsUnreadable();
     TestVoiceEditCoordinatorDisabledPastesNormally();
     TestVoiceEditCoordinatorElevatedForegroundSkipsPaste();

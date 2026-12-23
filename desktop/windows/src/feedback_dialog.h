@@ -17,8 +17,10 @@ public:
     FeedbackDialog(const FeedbackDialog&) = delete;
     FeedbackDialog& operator=(const FeedbackDialog&) = delete;
 
+    // initial_content 用于语音唤醒后的反馈草稿预填；已有窗口可见时仅在新草稿非空时替换内容。
     void Show(const AppConfig& config, std::string device_id,
-              std::string firmware_version, UiLanguage language);
+              std::string firmware_version, UiLanguage language,
+              std::string initial_content = {});
 
 private:
     static LRESULT CALLBACK DialogWndProc(HWND hwnd, UINT message, WPARAM w_param,

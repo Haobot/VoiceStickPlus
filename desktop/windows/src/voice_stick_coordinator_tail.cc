@@ -6,6 +6,7 @@
 #include "encoder_speed.h"
 #include "localization.h"
 #include "log.h"
+#include "feedback_wake.h"
 #include "voice_edit_command.h"
 #include "voice_edit_anchor.h"
 #include "voice_targeted_edit.h"
@@ -641,6 +642,7 @@ void VoiceStickCoordinator::ScheduleFinalizingWatchdog() {
                 RunOnUiThread([this, fallback_text = std::move(fallback_text)]() mutable {
                     if (is_shutdown_) return;
                     if (HandlePendingClarificationIfMatched(fallback_text)) return;
+                    if (HandleFeedbackWakeIfMatched(fallback_text)) return;
                     if (HandleVoiceEditIfMatched(fallback_text)) return;
                     if (HandleWinCommandIfMatched(fallback_text)) return;
                     if (HandleEnterCommandIfMatched(fallback_text)) return;
@@ -1346,6 +1348,25 @@ bool VoiceStickCoordinator::HandleEnterCommandIfMatched(const std::string& text)
             ui_->ShowTimedMessage(message, kVoiceEditToastMs);
         });
     }).detach();
+    return true;
+}
+
+bool VoiceStickCoordinator::HandleFeedbackWakeIfMatched(const std::string& text) {
+    if (is_shutdown_) return false;
+    if (session_state_ != SessionState::kFinalizing) return false;
+    const auto match = MatchFeedbackWake(text);
+    if (!match.matched) return false;
+
+    // === 命中唤醒：本轮整段口述全部作为反馈，绝不进入精修/翻译/粘贴 ===
+    pasted_final_text_ = true;
+    pending_clarification_.reset();
+    const std::string device_id = active_device_id_.value_or(std::string{});
+    LogCoordinatorLine("feedback wake matched; content_bytes=" +
+                       std::to_string(match.content.size()) +
+                       " device=" + (device_id.empty() ? std::string("none") : device_id));
+    FinishRecognitionCycle();
+    EnterReady("feedback_wake");
+    ui_->ShowFeedbackDraft(match.content, device_id);
     return true;
 }
 

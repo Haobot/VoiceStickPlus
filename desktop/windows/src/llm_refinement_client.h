@@ -96,6 +96,12 @@ public:
         const std::vector<std::string>& hotwords,
         HotwordExtractionStats* stats = nullptr);
 
+    // 语音「我要反馈」唤醒：把去掉唤醒词后的整段口述交给 LLM 梳理成可直接提交的
+    // 反馈摘要。失败（网络/未配置/空响应）时调用方用原始口述兜底，绝不丢内容。
+    void SummarizeFeedback(std::string text,
+                           std::function<void(bool, std::string)> completion) const;
+    static std::string BuildFeedbackSummaryPrompt();
+
 private:
     // 静态执行链（生命周期修复）：refiner_ 是协调器值成员，UpdateConfig 重建/协调器
     // Shutdown 会在途 ChatAsync 回调之后销毁本对象——异步完成回调一律携带 config

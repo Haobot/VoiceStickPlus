@@ -169,6 +169,8 @@ add_library(voicestick_core STATIC
     # 语音编辑指令（Doc/Plan/voice-edit-commands.md）：纯逻辑解析/删除计划（零 Win32）
     # + UIA 焦点字段读取（focus_text_reader）。
     src/voice_edit_command.cc
+    # 语音「我要反馈」唤醒（四字关键词匹配/去唤醒词 + 摘要失败回退的纯逻辑）。
+    src/feedback_wake.cc
     src/focus_text_reader.cc
     # 剪贴板回读通道（微信 4.x MMUI 等无 UIA 自绘编辑框的兜底读通道；
     # Doc/Plan/wechat-clipboard-readback.md）。

@@ -107,9 +107,11 @@ void FeedbackDialog::BuildControls() {
 }
 
 void FeedbackDialog::Show(const AppConfig& config, std::string device_id,
-                          std::string firmware_version, UiLanguage language) {
+                          std::string firmware_version, UiLanguage language,
+                          std::string initial_content) {
     if (!hwnd_) return;
-    if (IsWindowVisible(hwnd_)) {
+    const bool already_visible = IsWindowVisible(hwnd_) != FALSE;
+    if (already_visible && initial_content.empty()) {
         SetForegroundWindow(hwnd_);
         return;
     }
@@ -126,11 +128,17 @@ void FeedbackDialog::Show(const AppConfig& config, std::string device_id,
     SetWindowTextW(prompt_label_, TrW(StringId::kFeedbackPrompt, language_).c_str());
     SetWindowTextW(privacy_label_, TrW(StringId::kFeedbackPrivacy, language_).c_str());
     SetWindowTextW(status_label_, L"");
-    SetWindowTextW(content_edit_, L"");
+    const std::wstring initial_wide = LLMChatClient::Utf16FromUtf8(initial_content);
+    SetWindowTextW(content_edit_, initial_wide.c_str());
     SetWindowTextW(submit_button_, TrW(StringId::kFeedbackSubmit, language_).c_str());
     SetWindowTextW(cancel_button_, TrW(StringId::kCancel, language_).c_str());
     EnableWindow(content_edit_, TRUE);
     EnableWindow(submit_button_, TRUE);
+    if (already_visible) {
+        SetForegroundWindow(hwnd_);
+        SetFocus(content_edit_);
+        return;
+    }
 
     RECT window_rect{0, 0, Dp(kClientWidth), Dp(kClientHeight)};
     AdjustWindowRectExForDpi(&window_rect,

@@ -120,6 +120,28 @@ void LLMRefinementClient::RefineStream(std::string text,
     ChatStream(system_prompt, text, std::move(cbs), std::move(cancel));
 }
 
+std::string LLMRefinementClient::BuildFeedbackSummaryPrompt() {
+    return
+        "你是 VoiceStick 的产品反馈整理助手。用户刚刚口述了一段产品反馈，"
+        "请把它梳理并小结成可直接提交给开发者的简洁反馈正文。\n"
+        "要求：\n"
+        "1. 保留原文的事实、问题现象、发生场景、复现步骤、期望结果或建议；"
+        "原文没有的信息一律不要编造，也不要补充猜测。\n"
+        "2. 去掉口头禅、重复、寒暄和语气词，可合并重复信息；用通顺简洁的中文表达。\n"
+        "3. 可以分点，但仅在有助于表达时使用；不要输出标题、致谢、解释、思考过程"
+        "或“反馈摘要”等前缀。\n"
+        "4. 保留设备名称、版本号、应用名、数字、错误码、专有名词和英文术语，"
+        "不要改写它们。\n"
+        "5. 只输出整理后的反馈正文，不要向用户提问或作答。"
+        "内容若本来简洁，保持原意，不要扩写。\n";
+}
+
+void LLMRefinementClient::SummarizeFeedback(
+    std::string text, std::function<void(bool, std::string)> completion) const {
+    ChatAsyncWithConfig(config(), BuildFeedbackSummaryPrompt(), std::move(text),
+                        std::move(completion));
+}
+
 namespace {
 
 // C8：系统提示词封顶（4096 字节）。prompt_override 来自配置（用户可任意长）、热词表
