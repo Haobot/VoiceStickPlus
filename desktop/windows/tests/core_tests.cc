@@ -2080,10 +2080,7 @@ void TestSubtitleFontSizeConfig() {
     assert(SubtitleFontSizeClamp(-1) == kSubtitleFontSizeMin);
     assert(SubtitleFontSizeClamp(121) == kSubtitleFontSizeMax);
     assert(SubtitleFontSizeClamp(40) == 40);
-    assert(SubtitleMinFontSizeFor(64) == 44);
-    assert(SubtitleMinFontSizeFor(40) == 28);
-    assert(SubtitleMinFontSizeFor(120) == 83);
-    assert(SubtitleMinFontSizeFor(20) == 14);
+    assert(kSubtitleMaxWindowWidthRatio == 0.90);
 
     auto temp = std::filesystem::temp_directory_path() / "voicestick_subtitle_font_size_test.toml";
     std::filesystem::remove(temp);

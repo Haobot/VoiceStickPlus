@@ -91,8 +91,8 @@ public struct AppConfig {
     public var voiceEdit: VoiceEditSettings
     /// [local_asr] 本地离线 ASR（SenseVoice；默认关，键名与 Windows 同名）。
     public var localAsr: LocalAsrSettings
-    /// 字幕字号（`subtitle_font_size`，双端同名同默认）：字幕窗口的首选字号，
-    /// 超长文本自动在 [首选×44/64, 首选] 内缩小到 ≤2 行；默认 64 = 既有版式。
+    /// 字幕字号（`subtitle_font_size`，双端同名同默认）：字幕窗口的实际字号，
+    /// 文本超宽时换行而不缩小字号（宽度上限为屏幕可用宽度的 90%）。
     public var subtitleFontSize: Int = SubtitleFontSizing.defaultSize
 
     public static var configDirectory: URL {

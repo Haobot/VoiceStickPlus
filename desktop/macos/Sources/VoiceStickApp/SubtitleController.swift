@@ -4,8 +4,8 @@ import VoiceStickCore
 /// 字幕条：每设备一条 lane 纵向堆叠，7 秒无更新自动消除。
 /// 视觉与布局逐值对齐 Windows subtitle_window.h:83-115 / subtitle_window.cc：
 /// 深色毛玻璃 lane + 白色 1px 描边（alpha 32）、左侧主题色条 + 设备标签、
-/// 字号默认 64→44 自适应至 ≤2 行（`subtitle_font_size` 可调首选字号，下限等比缩放）、
-/// 整体底部居中（底边距 32）。
+/// 字号取 `subtitle_font_size`（默认 64，不随文本长度缩小）；宽度随文本伸展至
+/// 屏幕可用宽度 90%，到上限才自动换行，高度随行数自适应；整体底部居中（底边距 32）。
 final class SubtitleController {
     private struct Lane {
         var text: String
@@ -31,8 +31,7 @@ final class SubtitleController {
     private let minLaneHeight: CGFloat = 92
     private var preferredFontSize: Int = SubtitleFontSizing.defaultSize
     private let deviceFontSize: CGFloat = 14
-    private let maxWindowWidthRatio: CGFloat = 0.86
-    private let maxWindowHeightRatio: CGFloat = 0.36
+    private let maxWindowWidthRatio: CGFloat = CGFloat(SubtitleLayoutPolicy.maxWidthRatio)
     private let holdSeconds: TimeInterval = 7
 
     private let window: NSPanel
@@ -100,7 +99,7 @@ final class SubtitleController {
     }
 
     /// 字幕字号配置（subtitle_font_size）热更：与 show/render 同在主线程调用。
-    /// 新字号对当前显示的 lane 立即重排（下一帧仍按新字号自适应 ≤2 行）。
+    /// 新字号对当前显示的 lane 立即重排（均以配置字号为实际字号，换行不缩字号）。
     func setFontSize(_ size: Int) {
         let clamped = SubtitleFontSizing.clamp(size)
         guard clamped != preferredFontSize else { return }
@@ -143,7 +142,7 @@ final class SubtitleController {
     private func makeLaneView(deviceID: String, lane: Lane) -> NSView {
         let laneWidth = laneWidth(for: lane.text)
         let textWidth = max(1, laneWidth - textLeftInset - textRightInset)
-        let font = fittedFont(for: lane.text, width: textWidth)
+        let font = preferredFont
         let laneHeight = self.laneHeight(for: lane.text, width: laneWidth, font: font)
 
         // 深色毛玻璃 lane（对齐 Windows 玻璃 + 白色 1px 描边 alpha 32）。
@@ -178,7 +177,7 @@ final class SubtitleController {
         textLabel.font = font
         textLabel.textColor = .white
         textLabel.alignment = .center
-        textLabel.maximumNumberOfLines = 2
+        textLabel.maximumNumberOfLines = 0  // 不限行数：宽度到 90% 屏宽后按行数自适应高度
         textLabel.lineBreakMode = .byWordWrapping
         textLabel.usesSingleLineMode = false
         textLabel.preferredMaxLayoutWidth = textWidth
@@ -222,11 +221,11 @@ final class SubtitleController {
         let visibleFrame = screen.visibleFrame
         let width = currentWindowWidth
         let measuredHeight = lanes.values.reduce(CGFloat(0)) { total, lane in
-            let textWidth = max(1, width - 2 * windowPadding - textLeftInset - textRightInset)
-            let font = fittedFont(for: lane.text, width: textWidth)
-            return total + laneHeight(for: lane.text, width: width - 2 * windowPadding, font: font)
+            total + laneHeight(for: lane.text, width: width - 2 * windowPadding, font: preferredFont)
         } + CGFloat(max(0, lanes.count - 1)) * laneGap + 2 * windowPadding
-        let height = min(measuredHeight, visibleFrame.height * maxWindowHeightRatio)
+        // 高度随实际行数增长；封顶到屏幕可用高度（保留底部边距），避免超出屏幕。
+        let maxHeight = max(minLaneHeight, visibleFrame.height - bottomScreenMargin)
+        let height = min(measuredHeight, maxHeight)
         let x = visibleFrame.midX - width / 2
         let y = visibleFrame.minY + bottomScreenMargin
         window.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
@@ -250,32 +249,13 @@ final class SubtitleController {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return 960 }
         let maxWidth = screen.visibleFrame.width * maxWindowWidthRatio - 2 * windowPadding
         let singleLine = measuredSingleLineWidth(
-            text, font: NSFont.systemFont(ofSize: CGFloat(preferredFontSize), weight: .semibold))
+            text, font: preferredFont)
         let desired = singleLine + textLeftInset + textRightInset
         return min(maxWidth, max(minLaneWidth, desired))
     }
 
-    /// 字号从首选递减到等比下限（默认 64→44），使文本在给定宽度内 ≤2 行
-    /// （对齐 Windows FitSubtitleText）。
-    private func fittedFont(for text: String, width: CGFloat) -> NSFont {
-        let maximum = CGFloat(preferredFontSize)
-        let minimum = CGFloat(SubtitleFontSizing.minimumSize(for: preferredFontSize))
-        var size = maximum
-        while size > minimum {
-            let font = NSFont.systemFont(ofSize: size, weight: .semibold)
-            if lineCount(for: text, font: font, width: width) <= 2 {
-                return font
-            }
-            size -= 2
-        }
-        return NSFont.systemFont(ofSize: minimum, weight: .semibold)
-    }
-
-    private func lineCount(for text: String, font: NSFont, width: CGFloat) -> Int {
-        let height = measuredTextHeight(text, font: font, width: width)
-        let lineHeight = ceil(font.boundingRectForFont.height)
-        guard lineHeight > 0 else { return 1 }
-        return max(1, Int((height / lineHeight).rounded()))
+    private var preferredFont: NSFont {
+        NSFont.systemFont(ofSize: CGFloat(preferredFontSize), weight: .semibold)
     }
 
     private func laneHeight(for text: String, width: CGFloat, font: NSFont) -> CGFloat {

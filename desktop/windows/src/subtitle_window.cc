@@ -29,11 +29,6 @@ struct TextLayoutSize {
     UINT32 line_count = 1;
 };
 
-struct FittedText {
-    float font_size = 0.0f;
-    TextLayoutSize metrics;
-};
-
 struct BitmapRenderTarget {
     ComPtr<IWICBitmap> bitmap;
     ComPtr<ID2D1RenderTarget> target;
@@ -149,23 +144,6 @@ TextLayoutSize MeasureText(const std::wstring& text,
         result.line_count = std::max<UINT32>(1, metrics.lineCount);
     }
     return result;
-}
-
-// Picks the largest font size in [minimum, preferred] that allows the text to
-// fit within `width` using at most two visual lines.
-FittedText FitSubtitleText(const std::wstring& text,
-                           float preferred_font_size,
-                           float minimum_font_size,
-                           float width) {
-    FittedText fitted;
-    for (float font_size = preferred_font_size; font_size >= minimum_font_size; font_size -= 1.0f) {
-        auto metrics = MeasureText(text, font_size, DWRITE_FONT_WEIGHT_NORMAL, width);
-        fitted = FittedText{font_size, metrics};
-        if (metrics.line_count <= 2 && metrics.width <= width + 1.0f) {
-            return fitted;
-        }
-    }
-    return fitted;
 }
 
 BitmapRenderTarget CreateBitmapRenderTarget(void* bits, int width, int height) {
@@ -381,7 +359,7 @@ SubtitleWindow::WindowLayout SubtitleWindow::ComputeLayout() const {
     const int chrome_width = Dp(kWindowSidePadding) * 2 +
                              Dp(kLaneTextLeftInset + kLaneTextRightInset);
     const int max_window_width = std::max(Dp(kMinLaneWidth),
-                                          static_cast<int>(screen_width * 0.86));
+                                          static_cast<int>(screen_width * kSubtitleMaxWindowWidthRatio));
     const int natural_text_budget = std::max(1, max_window_width - chrome_width);
 
     // Pass 1: determine the final window width by measuring each lane's natural
@@ -409,17 +387,18 @@ SubtitleWindow::WindowLayout SubtitleWindow::ComputeLayout() const {
         if (!first) y += Dp(kLaneGap);
         first = false;
 
-        const auto fitted = FitSubtitleText(lane.text,
-                                            DpF(font_size_),
-                                            DpF(SubtitleMinFontSizeFor(font_size_)),
-                                            static_cast<float>(text_width));
-        const int text_height = static_cast<int>(std::ceil(fitted.metrics.height));
+        // 字号固定为配置值；到 90% 屏宽上限换行，lane 高度按实际行数增长。
+        const auto metrics = MeasureText(lane.text,
+                                         DpF(font_size_),
+                                         DWRITE_FONT_WEIGHT_NORMAL,
+                                         static_cast<float>(text_width));
+        const int text_height = static_cast<int>(std::ceil(metrics.height));
         const int lane_height = std::max(min_lane_height, text_height + vertical_inset_total);
 
         LaneLayout entry;
         entry.device_id = device_id;
         entry.lane = &lane;
-        entry.font_size = fitted.font_size;
+        entry.font_size = DpF(font_size_);
         entry.x = Dp(kWindowSidePadding);
         entry.y = y;
         entry.width = window_width - Dp(kWindowSidePadding) * 2;
@@ -430,8 +409,9 @@ SubtitleWindow::WindowLayout SubtitleWindow::ComputeLayout() const {
     }
     int total_height = y + Dp(kWindowEdgePadding);
 
-    const int max_window_height = std::max(min_lane_height,
-                                           static_cast<int>(screen_height * 0.36));
+    // 高度随行数增长，封顶到屏幕可用高度（保留底部边距），避免超出屏幕。
+    const int max_window_height = std::max(
+        min_lane_height, screen_height - Dp(kBottomScreenMargin));
     total_height = std::min(total_height, max_window_height);
 
     layout.width = window_width;

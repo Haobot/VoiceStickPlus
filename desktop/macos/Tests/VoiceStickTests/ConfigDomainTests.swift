@@ -178,7 +178,7 @@ func runConfigDomainTests() {
     check(voiceEditSettingsValue([:], default: .default) == .default,
           "N1dom: voice_edit legacy 缺键回落默认")
 
-    // ---- subtitle_font_size：字幕字号（双端同名同默认；20...120 钳位；等比下限）----
+    // ---- subtitle_font_size：字幕字号（双端同名同默认；20...120 钳位）----
     checkEqual(AppConfig.defaults.subtitleFontSize, 64, "N1dom: subtitle_font_size 默认 64")
     checkEqual(AppConfig.parse(text: "subtitle_font_size = 40\n").subtitleFontSize, 40,
                "N1dom: subtitle_font_size 解析 40")
@@ -188,14 +188,8 @@ func runConfigDomainTests() {
                "N1dom: subtitle_font_size 上界钳位 120")
     checkEqual(AppConfig.parse(text: "").subtitleFontSize, 64,
                "N1dom: subtitle_font_size 缺键回落默认")
-    checkEqual(SubtitleFontSizing.minimumSize(for: 64), 44,
-               "N1dom: 默认字号 64 下限沿用 44")
-    checkEqual(SubtitleFontSizing.minimumSize(for: 40), 28,
-               "N1dom: 字号 40 下限等比缩放 28")
-    checkEqual(SubtitleFontSizing.minimumSize(for: 120), 83,
-               "N1dom: 字号 120 下限等比缩放 83")
-    checkEqual(SubtitleFontSizing.minimumSize(for: 20), 14,
-               "N1dom: 字号 20 下限等比缩放 14")
+    checkEqual(SubtitleLayoutPolicy.maxWidthRatio, 0.90,
+               "N1dom: 字幕宽度上限 90% 屏幕可用宽度（到上限才换行）")
     var subtitleFontRoundTrip = AppConfig.defaults
     subtitleFontRoundTrip.subtitleFontSize = 40
     let subtitleFontText = subtitleFontRoundTrip.serializedText()
