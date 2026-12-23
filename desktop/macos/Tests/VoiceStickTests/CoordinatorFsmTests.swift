@@ -2211,4 +2211,44 @@ func runRemoteVoiceEditCoordinatorTests() {
           "远控 targeted: 替换成功 toast")
     check(!h.sink.timedMessages.contains("voiceTargetedVerifyUnavailable"),
           "远控 targeted: 不再 verify_unavailable")
+
+    // 2026-12-23 三轮：远控选区 → 说「删除」→ 走 selectionDeleteEligible 的删选区
+    // 分支（一次 Backspace；不是先 Cmd+A 探全字段把选区毁掉）。
+    var hs = makeVoiceEditHarness()
+    hs.coordinator.frontmostAppBundleID = { "com.youqu.todesk.mac" }
+    hs.asr.onFinal?("你好世界")
+    pumpMainRunLoop(0.1)
+    hs.field.state = nil
+    var selectionProbeCalls = 0
+    hs.coordinator.probeRemoteFocusedFieldState = {
+        selectionProbeCalls += 1
+        return RemoteDesktopClipboard.selectedFieldState(text: "世界")
+    }
+    hs.input.sentKeyCombos.removeAll()
+    hs.sink.timedMessages.removeAll()
+    hs.asr.onFinal?("删除")
+    pumpMainRunLoop(0.4)
+    checkEqual(hs.input.sentKeyCombos, voiceEditBackspaces(1),
+               "远控选区：删除走删选区一次退格")
+    check(hs.sink.timedMessages.contains("voiceEditDeletedSelection"),
+          "远控选区：删选区成功 toast")
+    checkEqual(selectionProbeCalls, 1, "远控选区：探针一次（选区快路径）")
+
+    // 普通新文本：不调探针；选区保留给 Cmd+V 自然覆盖。
+    var ht = makeVoiceEditHarness()
+    ht.coordinator.frontmostAppBundleID = { "com.youqu.todesk.mac" }
+    ht.asr.onFinal?("你好世界")
+    pumpMainRunLoop(0.1)
+    ht.field.state = nil
+    var normalProbeCalls = 0
+    ht.coordinator.probeRemoteFocusedFieldState = {
+        normalProbeCalls += 1
+        return RemoteDesktopClipboard.selectedFieldState(text: "世界")
+    }
+    ht.input.pastedTexts.removeAll()
+    ht.asr.onFinal?("新的内容")
+    pumpMainRunLoop(0.1)
+    checkEqual(ht.input.pastedTexts.last, "新的内容",
+               "远控选区：新文本照常粘贴（Cmd+V 自然覆盖选区）")
+    checkEqual(normalProbeCalls, 0, "远控选区：普通文本输入不调探针，不毁选区")
 }

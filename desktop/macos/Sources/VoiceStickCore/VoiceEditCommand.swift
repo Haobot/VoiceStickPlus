@@ -218,6 +218,17 @@ public enum VoiceEditParser {
         "把刚才输入的删掉", "把本次输入删掉", "把这次输入删掉"
     ]
 
+    /// 选区删除短语白名单（2026-12-23）：与裸「删除」同一 action——有选区时由
+    /// selectionDeleteEligible 先走「删选区」分支；无选区回落 defaultChars 尾删。
+    private static let selectionDeleteForms: Set<String> = [
+        "删除选中", "删除选中内容", "删除选中的", "删除选中的内容", "删除选中的文字",
+        "删除选中文字", "删掉选中", "删掉选中内容", "删掉选中的", "删掉选中的内容",
+        "删掉选中的文字", "选中删除", "选中删除内容", "选中删掉", "选中删除掉",
+        "删除所选", "删除所选内容", "删掉所选", "删掉所选内容", "删除选区",
+        "把选中的删掉", "把选中的删除", "把选中的内容删掉", "把选中的内容删除",
+        "把选中内容删掉", "把选中内容删除", "把选中内容删除掉"
+    ]
+
     /// WIN命令整句白名单（2026-12-10 F13；与 Windows ParseWinCommand 逐字对齐）：
     /// 命中返回指令，否则 nil（调用方按原链路当普通文本处理）。归一化口径与
     /// parse 一致（去空白/尾标点、剥一层礼貌前缀与语气尾），必须**整句**命中，
@@ -295,6 +306,11 @@ public enum VoiceEditParser {
         // 1) 单独「删除/删掉/去掉」→ default_chars（D1：默认 1）。
         let bare = String(chars)
         if bareDeleteForms.contains(bare) {
+            return VoiceEditCommand(action: .deleteLastChars(defaultCount), source: .defaultCount)
+        }
+        // 1b) 选区删除短语（2026-12-23）：「删除选中内容」等整句 → 同裸删除 action；
+        // 有选区时 selectionDeleteEligible 会在调用方先命中（一次退格删整段选区）。
+        if selectionDeleteForms.contains(bare) {
             return VoiceEditCommand(action: .deleteLastChars(defaultCount), source: .defaultCount)
         }
         // 2) 整段删除白名单（撤销/撤回/清空/删除本次输入…）。

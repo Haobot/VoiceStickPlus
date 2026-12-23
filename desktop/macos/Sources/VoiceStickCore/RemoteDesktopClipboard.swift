@@ -65,4 +65,12 @@ public enum RemoteDesktopClipboard {
     public static func probedFieldState(text: String) -> FocusedFieldState {
         FocusedFieldState(text: text, caretUTF16: text.utf16.count, selectionLength: 0)
     }
+
+    /// 远控选区探针（只 Cmd+C 拿回选中文字）合成的 state：selectionLength>0，
+    /// 让 VoiceEditPlanner.selectionDeleteEligible 命中 → 走既有「删选区」分支；
+    /// 此时不要打扰原选区（Cmd+C 本身不取消选中）。text=选中片段，caret=选区尾。
+    public static func selectedFieldState(text: String) -> FocusedFieldState {
+        let units = text.utf16.count
+        return FocusedFieldState(text: text, caretUTF16: units, selectionLength: units)
+    }
 }

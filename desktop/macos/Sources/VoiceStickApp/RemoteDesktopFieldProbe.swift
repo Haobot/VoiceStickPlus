@@ -31,11 +31,22 @@ final class RemoteDesktopFieldProbe {
     init(injector: any VoiceStickInputServing) { self.injector = injector }
 
     func probeState() -> FocusedFieldState? {
+        let t0 = Date()
+        // 0) 选区优先（2026-12-23 三轮）——绝不先 Cmd+A，那会毁掉用户鼠标选中的内容。
+        //    只发一次 Cmd+C：有选区 → 被控端复制 → 本机剪贴板 changeCount 变（实测
+        //    ~27ms）；无选区 → Windows 记事本 Ctrl+C 无动作（不改剪贴板）。命中即返回
+        //    selection state；上层 selectionDeleteEligible 先走「删选区」分支。
+        //    普通文本输入不走 probe（选区留给 Cmd+V 自然替换）。
+        if let selected = copyCurrentSelection() {
+            let units = selected.utf16.count
+            NSLog("RemoteDesktopFieldProbe selection ok sel_len=%d ms=%d",
+                  units, Int(Date().timeIntervalSince(t0) * 1000))
+            return RemoteDesktopClipboard.selectedFieldState(text: selected)
+        }
         guard let selectAll = KeySpec.parse("win+a"),
               let copy = KeySpec.parse("win+c"),
               let toEnd = KeySpec.parse("win+end") else { return nil }
 
-        let t0 = Date()
         let changeBefore = pasteboard.changeCount
         injector.sendKeyCombo(selectAll)
         Thread.sleep(forTimeInterval: selectionSettle)
@@ -56,6 +67,26 @@ final class RemoteDesktopFieldProbe {
     /// targeted 远控整字段重写前全选（依 InputInjector.sendKeyCombo 的真实 modifier 键序列）。
     func selectAll() {
         if let spec = KeySpec.parse("win+a") { injector.sendKeyCombo(spec) }
+    }
+
+    /// 选区探针等待：实测有选区时 Cmd+C → 剪贴板 ~27ms 回来；给 0.1s 余量。
+    /// 无选区时每次语音编辑命令会多等这 0.1s（换来不破坏选区的正确性）。
+    private let selectionCopyWait: TimeInterval = 0.1
+
+    /// 只发 Cmd+C（不 Cmd+A）：有选区才返回选中文本，无选区返回 nil。
+    private func copyCurrentSelection() -> String? {
+        guard let copy = KeySpec.parse("win+c") else { return nil }
+        let before = pasteboard.changeCount
+        injector.sendKeyCombo(copy)
+        let deadline = Date().addingTimeInterval(selectionCopyWait)
+        while Date() < deadline {
+            if pasteboard.changeCount != before,
+               let text = pasteboard.string(forType: .string), !text.isEmpty {
+                return text
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return nil
     }
 
     private func waitForClipboardText(changeBefore: Int) -> String? {

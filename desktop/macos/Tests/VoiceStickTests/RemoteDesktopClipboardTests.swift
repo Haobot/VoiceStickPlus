@@ -74,4 +74,19 @@ func runRemoteDesktopClipboardTests() {
     } else {
         check(false, "探针 state 回归：应出 plan 而非 verify_unavailable")
     }
+
+    // 2026-12-23 三轮：远控选区（只 Cmd+C 拿到选中文字）→ selection state
+    let selState = RemoteDesktopClipboard.selectedFieldState(text: "北京")
+    checkEqual(selState.selectionLength, 2, "选区 state：selectionLength=选中长度")
+    checkEqual(selState.caretUTF16, 2, "选区 state：caret=选区尾")
+    check(VoiceEditPlanner.selectionDeleteEligible(selState), "选区 state：命中删选区资格")
+    check(!VoiceEditPlanner.selectionDeleteEligible(RemoteDesktopClipboard.probedFieldState(text: "北京")),
+          "全文探针 state：非选区")
+    // 选区删除短语（自然说法）→ 与裸删除同 action（有选区时上游先走删选区分支）
+    for phrase in ["删除选中内容。", "选中删除内容。", "删除选中的内容", "删掉选中的文字",
+                   "把选中的内容删掉。", "删除选中", "删掉所选内容"] {
+        checkEqual(VoiceEditParser.parse(phrase)?.action, .deleteLastChars(1),
+                   "选区删除短语 → 删除动作: \(phrase)")
+    }
+    checkEqual(VoiceEditParser.parse("删除")?.action, .deleteLastChars(1), "裸删除仍识别")
 }

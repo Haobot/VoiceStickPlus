@@ -129,3 +129,19 @@ InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 res
 - `swift run --arch arm64 --scratch-path .build-arm64 VoiceStickTests` → 2669/2669 通过；release 134.66s；自签安装 `/Applications/VoiceStick.app` 并重启（08:30 PID 8828，已重连 VS-53A8）。**真机复测待用户确认。**
 - 代价：远控语音编辑后本机剪贴板变成字段全文（不再还原；普通输入粘贴的 0.5s/1.0s 逻辑没变）。
 - 仍：只有 ToDesk 实测；「撤回/撤销」未适配；探针把光标视为文末。
+
+---
+
+## 追加三（2026-12-23 09:1x）：鼠标选区 → 说「删除」删选区 / 输入新文本直接替换
+
+用户：「如果我鼠标选中了某一个字符或者那一句话，我输入新内容要直接替换，如果我说删除，就要把选中内容给删掉。」
+
+- 原状：`selectionDeleteEligible(state)` 的本地选区删分支早已存在（state.selectionLength>0 → 走一次 Backspace）；但远控 `probeState()` 一上来就 Cmd+A 全选再 Cmd+C → 用户鼠标选区被毁、selectionLength 恒 0 → 「删除」走尾删/失败。日志 08:48:04「选中删除内容。」/ 08:48:12「删除选中内容。」两句 parser 也都不认（被当普通文本 / targeted align）。
+- 实测：**先 Cmd+C（不 Cmd+A）**——有选区 → 被控端复制 → 本机 NSPasteboard changeCount 变，实测 ~27ms（57 bytes / 19 字）；无选区（先 click 清空选区）→ Ctrl+C 无动作，剪贴板保持 sentinel 17B 不变。所以可以非破坏性地判选区。
+- 修：
+  1. `RemoteDesktopFieldProbe.probeState()` 第一步 `copyCurrentSelection()`：sendKeyCombo(win+c) → poll changeCount（10ms、0.1s timeout）→ 非空 string → `RemoteDesktopClipboard.selectedFieldState(text:)`（text=选区，caret=utf16 count，selectionLength=count）→ `selectionDeleteEligible` 命中 → 原「删选区」分支 → 1 次 Backspace 删掉整段选区。不碰远控 AX。
+  2. 没有选区：timeout 后照旧 Cmd+A→Cmd+C→Cmd+End probe 全字段（每次语音编辑命令多花 ~0.1s）。
+  3. 「输入新内容直接替换」：普通文本路径本来就不会调任何 remote probe（`handleVoiceEdit...` parse nil 就 return false，不读 state；`applyMidlinePeriodStrip` 的 state 读也不带 allowRemoteProbe）。新增测试锁住：普通文本输入时 probe 调用 0 次，选区留给 Cmd+V 自然覆盖。无需额外改。
+  4. Parser 新增 `selectionDeleteForms` 白名单（删除选中内容 / 选中删除内容 / 删掉选中的文字 / 把选中的内容删掉… → 同裸删除 action `.deleteLastChars(defaultCount)`）：有选区 → 上游 selectionDeleteEligible 先命中；无选区 → 依旧默认尾删。用户 08:48 说过的两条现可识别。
+- 验证：`cd desktop/macos && swift run --arch arm64 --scratch-path .build VoiceStickTests` → **2715/2715**（新增 `selectedFieldState` 资格、选区短语解析；CoordinatorFsmTests 远控选区 → `voiceEditDeletedSelection` + 1 Backspace、普通文本 0 probe）。release 132.52s，自签安装并重启（09:19 PID 63285，已重连 VS-53A8）。**真机等用户复测。**
+- 边界：只 ToDesk 实测；若目标应用 Ctrl+C 无选区会复制别的东西，可能误判为选区（Windows 记事本没有）；无选区命令多 ~100ms。
