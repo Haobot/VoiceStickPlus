@@ -2229,7 +2229,13 @@ public final class VoiceStickCoordinator {
     /// - Parameter allowTargetedAlign: 本轮是否还允许 targeted 本地对齐兜底。对齐
     ///   NONE/失败后回退重入本函数时必须传 false——否则门控未命中会再次触发对齐，
     ///   形成「吞轮→对齐→回退→再对齐」循环（对齐每轮至多一次）。
-    private func finishWithFinalText(_ text: String, allowTargetedAlign: Bool = true) {
+    private func finishWithFinalText(_ rawText: String, allowTargetedAlign: Bool = true) {
+        // 2026-12-23：短句/短语（≤12 grapheme）去掉 ASR 尾随自动标点 ——「上海。」→「上海」。
+        let text = ShortUtterancePunctuation.strippingTrailingPunctuation(rawText)
+        if text != rawText {
+            NSLog("short utterance punctuation stripped raw_len=%d out_len=%d",
+                  rawText.utf8.count, text.utf8.count)
+        }
         debugAudioRecorder.updateLastSidecar(finalText: text)
         guard !pastedFinalText else { return }
         // 批次 2 交付 B：追问「第几个」的序数应答最优先（早于旧解析器与 targeted

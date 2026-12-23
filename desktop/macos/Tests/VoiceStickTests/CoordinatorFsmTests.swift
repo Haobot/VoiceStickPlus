@@ -1879,7 +1879,7 @@ func runVoiceTargetedAlignCoordinatorTests() {
         h.coordinator.updateConfig(cfg)
     }
 
-    // A. 对齐成功：注入「我要去北京看升旗。」→「把分析改成吃烤鸭。」（分析不在注入中）
+    // A. 对齐成功：注入「我要去北京看升旗。」→「把分析改成吃烤鸭」（分析不在注入中）
     //    → 模型对齐「升旗」→ 按 targeted 替换执行，字段=「我要去北京看吃烤鸭。」。
     var h = makeTargetedHarness()
     enableAlign(h)
@@ -1894,9 +1894,9 @@ func runVoiceTargetedAlignCoordinatorTests() {
     h.field.selectionLocation = 9
     h.field.selectionLength = 0
     h.ops.clear()
-    h.asr.onFinal?("把分析改成吃烤鸭。")
+    h.asr.onFinal?("把分析改成吃烤鸭")
     pumpMainRunLoop(0.6)
-    check(!h.input.pastedTexts.contains("把分析改成吃烤鸭。"), "align: 对齐成功不粘贴指令文本")
+    check(!h.input.pastedTexts.contains("把分析改成吃烤鸭"), "align: 对齐成功不粘贴指令文本")
     checkEqual(h.ops.list,
                ["state", "state", "select(6,2)", "selected", "paste", "select(10,0)", "state"],
                "align: 对齐接管完整调用顺序（目标=升旗；首个 state=整框存在性门控读）")
@@ -1914,11 +1914,11 @@ func runVoiceTargetedAlignCoordinatorTests() {
     h.field.selectionLocation = 9
     h.field.selectionLength = 0
     h.ops.clear()
-    h.asr.onFinal?("把分析改成吃烤鸭。")
+    h.asr.onFinal?("把分析改成吃烤鸭")
     pumpMainRunLoop(0.6)
-    checkEqual(h.ops.list, ["state", "state", "state", "paste"],
+    checkEqual(h.ops.list, ["state", "state", "paste"],
                "align: NONE 回退普通文本（state=门控读+回退重入门控读+句号预检读）")
-    check(h.input.pastedTexts.contains("把分析改成吃烤鸭。"), "align: NONE 时指令按普通文本上屏")
+    check(h.input.pastedTexts.contains("把分析改成吃烤鸭"), "align: NONE 时指令按普通文本上屏")
 
     // C. 模型失败/超时（nil）：同样回退普通文本。
     h = makeTargetedHarness()
@@ -1930,10 +1930,10 @@ func runVoiceTargetedAlignCoordinatorTests() {
     h.field.selectionLocation = 9
     h.field.selectionLength = 0
     h.ops.clear()
-    h.asr.onFinal?("把分析改成吃烤鸭。")
+    h.asr.onFinal?("把分析改成吃烤鸭")
     pumpMainRunLoop(0.6)
-    checkEqual(h.ops.list, ["state", "state", "state", "paste"], "align: 失败回退普通文本")
-    check(h.input.pastedTexts.contains("把分析改成吃烤鸭。"), "align: 失败时指令按普通文本上屏")
+    checkEqual(h.ops.list, ["state", "state", "paste"], "align: 失败回退普通文本")
+    check(h.input.pastedTexts.contains("把分析改成吃烤鸭"), "align: 失败时指令按普通文本上屏")
 
     // D. 未启用（local_align_enabled=false）：闭包在场也不走对齐，直接回退。
     h = makeTargetedHarness()
@@ -1944,10 +1944,10 @@ func runVoiceTargetedAlignCoordinatorTests() {
     h.field.selectionLocation = 9
     h.field.selectionLength = 0
     h.ops.clear()
-    h.asr.onFinal?("把分析改成吃烤鸭。")
+    h.asr.onFinal?("把分析改成吃烤鸭")
     pumpMainRunLoop(0.3)
-    checkEqual(h.ops.list, ["state", "state", "paste"], "align: 未启用直接回退（门控读+句号预检读）")
-    check(h.input.pastedTexts.contains("把分析改成吃烤鸭。"), "align: 未启用时普通文本上屏")
+    checkEqual(h.ops.list, ["state", "paste"], "align: 未启用直接回退")
+    check(h.input.pastedTexts.contains("把分析改成吃烤鸭"), "align: 未启用时普通文本上屏")
 
     // E. 对齐目标不在候选内（模型逃逸）：拒绝接管，回退普通文本。
     h = makeTargetedHarness()
@@ -1959,10 +1959,10 @@ func runVoiceTargetedAlignCoordinatorTests() {
     h.field.selectionLocation = 9
     h.field.selectionLength = 0
     h.ops.clear()
-    h.asr.onFinal?("把分析改成吃烤鸭。")
+    h.asr.onFinal?("把分析改成吃烤鸭")
     pumpMainRunLoop(0.6)
-    checkEqual(h.ops.list, ["state", "state", "state", "paste"], "align: 枚举外答案拒绝接管回退")
-    checkEqual(h.field.text, "我要去北京看升旗。把分析改成吃烤鸭。\n", "align: 逃逸时字段=原文+指令（auto_enter）")
+    checkEqual(h.ops.list, ["state", "state", "paste"], "align: 枚举外答案拒绝接管回退")
+    checkEqual(h.field.text, "我要去北京看升旗。把分析改成吃烤鸭\n", "align: 逃逸时字段=原文+指令（auto_enter）")
 }
 
 // ---- 语音编辑批次 1：字段内定位（锚定）协调器级用例 ----
@@ -2040,24 +2040,26 @@ func runVoiceEditAnchorCoordinatorTests() {
     checkEqual(h.sink.timedMessages.last, "voiceEditAnchorAmbiguous",
                "anchor T5b: field_scope=false 保持 anchor_ambiguous toast")
 
-    // T13 句中句号剥离注入点三处一致：注入「今天很好。」到句中（光标后同一逻辑
-    // 行还有「尾」）→ 剥成「今天很好」；粘贴文本 / lastInjection / 历史库 injected
+    // T13 句中句号剥离注入点三处一致：注入「今天的天气真是好极了，我们出去玩吧。」到句中（光标后同一逻辑
+    // 行还有「尾」）→ 剥成「今天的天气真是好极了，我们出去玩吧」；粘贴文本 / lastInjection / 历史库 injected
     // 三处一致；后续尾删按剥离后记录工作。
     var he = makeVoiceEditHarness()
-    he.coordinator.updateConfig(noEnter)  // autoEnter=false：聚焦注入文本本身
+    var noRefine = noEnter
+    noRefine.refineEnabled = false  // 长文本会进精修；本轮只测 midline，关掉精修
+    he.coordinator.updateConfig(noRefine)  // autoEnter=false：聚焦注入文本本身
     // 会话历史：装配指向临时文件的 store（不触真实用户库）。
     let historyURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("voicestick_midline_history_\(UUID().uuidString).sqlite")
     let store = SessionHistoryStore(url: historyURL)
     he.coordinator.makeSessionHistoryStore = { _ in store }
     he.field.state = FocusedFieldState(text: "序尾", caretUTF16: 1, selectionLength: 0)
-    he.asr.onFinal?("今天很好。")
+    he.asr.onFinal?("今天的天气真是好极了，我们出去玩吧。")
     pumpMainRunLoop(0.3)
-    checkEqual(he.input.pastedTexts.last, "今天很好", "midline: 句中注入剥掉句号")
-    checkEqual(lastInjectedTextFromHistory(dbURL: historyURL), "今天很好",
+    checkEqual(he.input.pastedTexts.last, "今天的天气真是好极了，我们出去玩吧", "midline: 句中注入剥掉句号")
+    checkEqual(lastInjectedTextFromHistory(dbURL: historyURL), "今天的天气真是好极了，我们出去玩吧",
                "midline: 历史库 injected 为剥离后文本")
-    // lastInjection 一致：尾删 2 字按剥离后记录工作（字段=序+今天很好+尾，光标段尾）。
-    he.field.state = FocusedFieldState(text: "序今天很好尾", caretUTF16: 5, selectionLength: 0)
+    // lastInjection 一致：尾删 2 字按剥离后记录工作（字段=序+今天的天气真是好极了，我们出去玩吧+尾，光标段尾）。
+    he.field.state = FocusedFieldState(text: "序今天的天气真是好极了，我们出去玩吧尾", caretUTF16: 18, selectionLength: 0)
     he.input.sentKeyCombos.removeAll()
     he.asr.onFinal?("删除最后两个字")
     pumpMainRunLoop(0.3)
@@ -2066,29 +2068,29 @@ func runVoiceEditAnchorCoordinatorTests() {
 
     // 非句中（光标在字段末尾）→ 不剥。
     he = makeVoiceEditHarness()
-    he.coordinator.updateConfig(noEnter)
+    he.coordinator.updateConfig(noRefine)
     he.field.state = FocusedFieldState(text: "序", caretUTF16: 1, selectionLength: 0)
-    he.asr.onFinal?("今天很好。")
+    he.asr.onFinal?("今天的天气真是好极了，我们出去玩吧。")
     pumpMainRunLoop(0.3)
-    checkEqual(he.input.pastedTexts.last, "今天很好。", "midline: 非句中不剥句号")
+    checkEqual(he.input.pastedTexts.last, "今天的天气真是好极了，我们出去玩吧。", "midline: 非句中不剥句号")
 
     // 读不到字段（不可验证应用）→ 原样注入，不处理。
     he = makeVoiceEditHarness()
-    he.coordinator.updateConfig(noEnter)
+    he.coordinator.updateConfig(noRefine)
     he.field.state = nil
-    he.asr.onFinal?("今天很好。")
+    he.asr.onFinal?("今天的天气真是好极了，我们出去玩吧。")
     pumpMainRunLoop(0.3)
-    checkEqual(he.input.pastedTexts.last, "今天很好。", "midline: 字段不可读原样注入")
+    checkEqual(he.input.pastedTexts.last, "今天的天气真是好极了，我们出去玩吧。", "midline: 字段不可读原样注入")
 
     // 配置关闭（midline_strip_period=false）→ 原样注入。
     he = makeVoiceEditHarness()
-    var stripOff = noEnter
+    var stripOff = noRefine
     stripOff.midlineStripPeriod = false
     he.coordinator.updateConfig(stripOff)
     he.field.state = FocusedFieldState(text: "序尾", caretUTF16: 1, selectionLength: 0)
-    he.asr.onFinal?("今天很好。")
+    he.asr.onFinal?("今天的天气真是好极了，我们出去玩吧。")
     pumpMainRunLoop(0.3)
-    checkEqual(he.input.pastedTexts.last, "今天很好。", "midline: 配置关闭不剥")
+    checkEqual(he.input.pastedTexts.last, "今天的天气真是好极了，我们出去玩吧。", "midline: 配置关闭不剥")
 
     // 裸句号句中注入不剥（与标点独词输入的交叉修复：单独说「句号」→ 注入文本恰为
     // 「。」）：句中位置（光标后同一逻辑行还有「尾」）、配置开，句号之前无实际内容
@@ -2357,4 +2359,24 @@ func runVoiceEditFieldScopeKeyboardTests() {
     pumpMainRunLoop(0.2)
     checkEqual(h5.field.text, "ABC", "fieldScope: 取消后不删")
     checkEqual(h5.sink.timedMessages.last, "voiceEditFieldClearCancelled", "fieldScope: 取消 toast")
+}
+
+func runShortUtterancePunctuationTests() {
+    // 2026-12-23：短句/短语不带尾随标点（上海。→上海）。
+    checkEqual(ShortUtterancePunctuation.strippingTrailingPunctuation("上海。"), "上海", "短句：去句号")
+    checkEqual(ShortUtterancePunctuation.strippingTrailingPunctuation("上海"), "上海", "短句：无标点不变")
+    checkEqual(ShortUtterancePunctuation.strippingTrailingPunctuation("你好！"), "你好", "短句：去叹号")
+    checkEqual(ShortUtterancePunctuation.strippingTrailingPunctuation("hello."), "hello", "短句：英文句号")
+    checkEqual(ShortUtterancePunctuation.strippingTrailingPunctuation("上海……"), "上海", "短句：去省略号")
+    checkEqual(ShortUtterancePunctuation.strippingTrailingPunctuation("。"), "。", "单标点独词保留")
+    checkEqual(ShortUtterancePunctuation.strippingTrailingPunctuation("？！"), "？！", "标点串保留")
+    let long = "这是一句超过十二个字的长句子，末尾应该保留句号。"
+    checkEqual(ShortUtterancePunctuation.strippingTrailingPunctuation(long), long, "长句不剥句号")
+    checkEqual(ShortUtterancePunctuation.strippingTrailingPunctuation("上海。天气"), "上海。天气",
+               "末尾不是标点 → 不动内部句号")
+
+    var h = makeVoiceEditHarness()
+    h.asr.onFinal?("上海。")
+    pumpMainRunLoop(0.1)
+    checkEqual(h.input.pastedTexts.last, "上海", "短句自动化：ASR final 上海。 注入 上海")
 }

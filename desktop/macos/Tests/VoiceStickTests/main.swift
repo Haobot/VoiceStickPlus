@@ -70,6 +70,7 @@ runVoiceEditCaretFallbackCoordinatorTests()
 runVoiceEditUndoCoordinatorTests()
 runRemoteVoiceEditCoordinatorTests()
 runVoiceEditFieldScopeKeyboardTests()
+runShortUtterancePunctuationTests()
 runRemoteDesktopClipboardTests()
 runMenuRebuildGateTests()
 

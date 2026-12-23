@@ -162,3 +162,13 @@ InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 res
   5. 新 L10n：voiceEditDeletedLeadingSentence(s), voiceEditFieldClearConfirm/Cleared/Cancelled。
 - 验证：`swift run --arch arm64 --scratch-path .build VoiceStickTests` → **2742/2742**（新增 runVoiceEditFieldScopeKeyboardTests：parser 100字/前面3句、field planner 边界、无记录连续删除、100字、前面3句、删除全部→确认/取消）。release 149.63s；11:28 安装 PID 28354 已重连 VS-53A8。**真机待用户复测。**
 - 边界：Windows 端未改；只测 macOS；「删除全部」以外的 deleteAll 短语（删除刚才的等）保持旧语义。
+
+---
+
+## 追加五（2026-12-23 11:3x）：短句/短语不带尾随标点
+
+用户：「当我在说短句或者短语的时候，不要后面带标点符号。例如我单独说，上海，单独的词语、短语和字后面就不应该再出现标点。」
+
+- 证据：11:07:19 说「上海」→ DebugAudio sidecar finalText=「上海。」（9 bytes）→ `Enter pending confirmation text_len=9` → 注入「上海。」。ASR final 自带标点；旧逻辑只在 <12 字跳过 LLM 精修，没处理尾标点。
+- 修：新 `VoiceStickCore/ShortUtterancePunctuation.swift`（≤12 grapheme 去掉末尾 。．.！!？?；;，,、：:…～~ 的连续标点；整串标点/「句号」独词不剥；长句不动）。`finishWithFinalText(_ rawText:)` 入口先 `let text = ...strippingTrailingPunctuation(rawText)` 再走 voice edit/精修/翻译/粘贴；日志 `short utterance punctuation stripped raw_len=… out_len=…`。阈值与既有 `kRefineMinChars=12` 一致。
+- 验证：`swift run ... VoiceStickTests` → **2752/2752**（新增短句标点测试；既有 midline/align 用例的短文本改为 >12 字并关精修，保持原测试意图）。release 128.63s；11:41 安装 PID 39202 已重连 VS-53A8。真机待测。
