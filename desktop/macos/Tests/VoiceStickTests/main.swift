@@ -70,6 +70,7 @@ runVoiceEditCaretFallbackCoordinatorTests()
 runVoiceEditUndoCoordinatorTests()
 runRemoteVoiceEditCoordinatorTests()
 runRemoteDesktopClipboardTests()
+runMenuRebuildGateTests()
 
 let passed = totalChecks - failedChecks
 print("PASSED \(passed)/\(totalChecks) (golden fixtures: \(goldenChecked) session(s))")

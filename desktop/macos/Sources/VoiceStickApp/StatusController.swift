@@ -1,7 +1,7 @@
 import AppKit
 import VoiceStickCore
 
-final class StatusController {
+final class StatusController: NSObject, NSMenuDelegate {
     private enum AppStatus {
         case needsPairing
         case listening
@@ -80,6 +80,7 @@ final class StatusController {
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
+    private var rebuildGate = MenuRebuildGate()
     private var overlays: [String: OverlayController] = [:]
     private var visibleOverlayKeys: Set<String> = []
 
@@ -177,6 +178,8 @@ final class StatusController {
         self.glassStyle = Self.loadGlassStyle()
         self.glassTintAlpha = Self.loadGlassTintAlpha()
         self.needsPairing = pairedDeviceIDs.isEmpty
+        super.init()
+        menu.delegate = self
         updateStatusButton(.ready)
         rebuildMenu()
     }
@@ -286,7 +289,13 @@ final class StatusController {
         rebuildMenu()
     }
 
+    /// 状态更新后请求重建托盘菜单：菜单打开期间只记 pending（菜单跟踪中改 item 树
+    /// 会把正在显示的子菜单留在屏幕上且无法再点击）。
     private func rebuildMenu() {
+        if rebuildGate.requestRebuild() { rebuildMenuNow() }
+    }
+
+    private func rebuildMenuNow() {
         menu.removeAllItems()
         if hasRecoverableInput {
             menu.addItem(makeMenuItem(
@@ -338,6 +347,21 @@ final class StatusController {
         ))
 
         statusItem.menu = menu
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        rebuildGate.menuWillOpen()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        rebuildGate.menuDidClose()
+        // AppKit 在 menuDidClose 之后才回调被选中项的 action；等这一轮（含 action）
+        // 结束的主队列回合再重建，避免在菜单跟踪/派发过程中 removeAllItems 留下
+        // 一个悬浮但点不动的子菜单窗口。
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.rebuildGate.flushAfterMenuClose() else { return }
+            self.rebuildMenuNow()
+        }
     }
 
     private func addInputItems() {
