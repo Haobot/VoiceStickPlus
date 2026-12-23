@@ -65,6 +65,13 @@ N=50 的 p50/p95 更可信；host 仍有 2 个长尾（311.0、656.8ms），p95 
 同批样本补算 p99：init_i2s 1887µs、init_codec 29967µs、init_opus 1739µs、first_frame 69867µs、host 656.8ms
 （n=50 时 p99 取到最大值，只能提示突发长尾，不能估计长期发生率）。`firmware_latency_bench.py` 的 summary 已加 p99 字段。
 
+**最终 380 行 `main.c` 构建 post-flash smoke（2026-12-23 08:27，-O2，bin 0x1cd4b0）**
+
+- boot→广播 996ms
+- init_i2s 1312µs / init_codec 28448µs / init_opus 1590µs / first_frame 63179µs
+- host remote_button_down→first audio_tx 89.8ms
+- 1 个 boot 样本 + 1 个 remote audio session，smoke 通过（非统计基线）
+
 ## 2. 可重复采集的设备端/主机端日志点
 
 | 指标 | 日志特征（举例） | 代码 |
