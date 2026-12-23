@@ -2,6 +2,7 @@
 
 #include "app_config.h"
 #include "glass_backdrop_window.h"
+#include "subtitle_font_size.h"
 
 #include <Windows.h>
 
@@ -19,6 +20,8 @@ public:
 
     void ShowSubtitle(const std::string& text, const std::string& device_id, OverlayThemeColor color);
     void HideAll();
+    // 字幕字号配置（subtitle_font_size）热更；重排当前显示的 lane。
+    void SetFontSize(int font_size);
 
 private:
     struct Lane {
@@ -71,6 +74,7 @@ private:
     RECT last_backdrop_bounds_{};
     bool backdrop_bounds_valid_ = false;
     UINT dpi_ = 96;
+    int font_size_ = kSubtitleFontSizeDefault;
     std::map<std::string, Lane> lanes_;
     int generation_ = 0;
     HDC frame_dc_ = nullptr;
@@ -107,8 +111,6 @@ private:
     // Lane sizing bounds and font sizes.
     static constexpr int kMinLaneWidth = 520;
     static constexpr int kMinLaneHeight = 92;
-    static constexpr int kTextFontSize = 64;
-    static constexpr int kMinTextFontSize = 44;
     static constexpr int kDeviceFontSize = 14;
     static constexpr BYTE kLaneScrimAlpha = 0;
     static constexpr BYTE kLaneBorderAlpha = 32;

@@ -112,8 +112,10 @@ private final class FakeInput: VoiceStickInputServing {
 }
 
 private final class FakeSubtitle: VoiceStickSubtitleServing {
+    var fontSizes: [Int] = []
     func show(text: String, deviceID: String, color: OverlayThemeColor) {}
     func hideAll() {}
+    func setFontSize(_ size: Int) { fontSizes.append(size) }
 }
 
 private final class FakeRecorder: VoiceStickDebugRecordServing {
@@ -186,6 +188,7 @@ func runCoordinatorFsmTests() {
     let sink = FakeStatusSink()
     let fakeBle = FakeBleServing()
     let fakeInput = FakeInput()
+    let fakeSubtitle = FakeSubtitle()
     let coordinator = VoiceStickCoordinator(
         config: .defaults,
         statusController: sink,
@@ -194,9 +197,10 @@ func runCoordinatorFsmTests() {
         makeTranslator: { _ in FakeTranslator() },
         makeRefiner: { _ in FakeRefiner() },
         inputInjector: fakeInput,
-        subtitleController: FakeSubtitle(),
+        subtitleController: fakeSubtitle,
         makeDebugRecorder: { _ in FakeRecorder() }
     )
+    checkEqual(fakeSubtitle.fontSizes.last, 64, "N1fsm: 初始 subtitle 字号配置抵达字幕出口")
     // 测试隔离：用户数据文件（纠错对/热词候选）写入会话级临时目录。
     coordinator.userDataDirectoryOverride = FileManager.default.temporaryDirectory
         .appendingPathComponent("voicestick_fsm_userdata_1")
@@ -208,6 +212,11 @@ func runCoordinatorFsmTests() {
     let snap2 = coordinator.fsmSnapshot
     check(snap2.contains("main=ready"), "N1fsm: updateConfig 往返仍 ready")
     check(snap2.contains("subtitleCycles=0"), "N1fsm: 往返后仍无字幕周期")
+    var subtitleFontConfig = AppConfig.defaults
+    subtitleFontConfig.subtitleFontSize = 40
+    coordinator.updateConfig(subtitleFontConfig)
+    checkEqual(fakeSubtitle.fontSizes.last, 40, "N1fsm: updateConfig 热更 subtitle 字号")
+    coordinator.updateConfig(.defaults)
 
     // 事件链：start() 才装配 ble 闭包（公共注册 API；副作用=fake ble + 异步 manifest 尝试
     // + 刷新定时器 deinit 复位，测试进程即退不等异步）——随后直调捕获的连接闭包。

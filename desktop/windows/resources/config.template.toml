@@ -73,6 +73,9 @@ paired_device_ids = ""
 # ---- 文本输出 ----
 # 输出目标：focused_app | subtitle | wechat_input_method
 output_target = "focused_app"
+# 字幕字号（20~120，默认 64）：字幕输出时的首选字号；超长自动缩到 ≤2 行
+#（自动下限 = 首选 × 44/64，默认 64 即既有 64→44 版式）
+subtitle_font_size = 64
 # 文本变换：original | translate
 text_transform = "original"
 # 翻译目标语言（如 en、ja），留空不翻译

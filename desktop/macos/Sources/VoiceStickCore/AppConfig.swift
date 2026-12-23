@@ -91,6 +91,9 @@ public struct AppConfig {
     public var voiceEdit: VoiceEditSettings
     /// [local_asr] 本地离线 ASR（SenseVoice；默认关，键名与 Windows 同名）。
     public var localAsr: LocalAsrSettings
+    /// 字幕字号（`subtitle_font_size`，双端同名同默认）：字幕窗口的首选字号，
+    /// 超长文本自动在 [首选×44/64, 首选] 内缩小到 ≤2 行；默认 64 = 既有版式。
+    public var subtitleFontSize: Int = SubtitleFontSizing.defaultSize
 
     public static var configDirectory: URL {
         FileManager.default
@@ -216,7 +219,8 @@ public struct AppConfig {
             airMouse: .default,
             deviceButtonsSettings: [:],
             voiceEdit: .default,
-            localAsr: .default
+            localAsr: .default,
+            subtitleFontSize: SubtitleFontSizing.defaultSize
         )
     }
 
@@ -334,7 +338,8 @@ public struct AppConfig {
             ),
             deviceButtonsSettings: deviceButtonsSettingsMap(file.device),
             voiceEdit: voiceEditSettingsValue(file.voice_edit, default: defaults.voiceEdit),
-            localAsr: localAsrSettingsValue(file.local_asr, default: defaults.localAsr)
+            localAsr: localAsrSettingsValue(file.local_asr, default: defaults.localAsr),
+            subtitleFontSize: SubtitleFontSizing.clamp(file.subtitle_font_size ?? defaults.subtitleFontSize)
         )
         // 根 [buttons] 全局键位表（网关模式）；缺段回落默认。
         config.globalButtonsSettings = file.buttons.map {
@@ -420,6 +425,7 @@ public struct AppConfig {
         launch_at_login = \(launchAtLogin.tomlValue)
         developer_mode = \(developerMode.tomlValue)
         show_imu_debug = \(showIMUDebug.tomlValue)
+        subtitle_font_size = \(subtitleFontSize)
         imu_wake_sensitivity = "\(interactionSettings.imuWakeSensitivity.rawValue)"
         tap_to_arrow = \(interactionSettings.tapToArrow.tomlValue)
         tap_sensitivity = \(interactionSettings.tapSensitivity)
@@ -579,7 +585,9 @@ public struct AppConfig {
             ),
             deviceButtonsSettings: [:],
             voiceEdit: voiceEditSettingsValue(values, default: defaults.voiceEdit),
-            localAsr: localAsrSettingsValue(AppConfig.localAsrValues(values), default: defaults.localAsr)
+            localAsr: localAsrSettingsValue(AppConfig.localAsrValues(values), default: defaults.localAsr),
+            subtitleFontSize: SubtitleFontSizing.clamp(
+                Int(values["subtitle_font_size"] ?? "") ?? defaults.subtitleFontSize)
         )
         recoverTencentSecretID(&config)
         return config

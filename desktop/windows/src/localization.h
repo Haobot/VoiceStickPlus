@@ -680,6 +680,8 @@ enum class StringId {
     kFeedbackFailed,
     // 回车命令（2026-12-22：「回车 / 换行」→ 一次 Return）；只能在末尾追加。
     kVoiceEnterCommandSent,
+    // 字幕字号（subtitle_font_size）：设置页输出区「字幕字号」下拉；只能在末尾追加。
+    kSettingsSubtitleFontSize,
 };
 
 // 返回 UTF-8 本地化文本

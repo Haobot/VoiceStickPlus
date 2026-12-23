@@ -442,6 +442,7 @@ public final class VoiceStickCoordinator {
         self.makeRefiner = makeRefiner
         self.inputInjector = inputInjector
         self.subtitleController = subtitleController
+        subtitleController.setFontSize(config.subtitleFontSize)
         self.makeDebugRecorder = makeDebugRecorder
         self.asr = makeAsr(config)
         self.translator = makeTranslator(config)
@@ -572,6 +573,7 @@ public final class VoiceStickCoordinator {
         }
 
         self.config = config
+        subtitleController.setFontSize(config.subtitleFontSize)
         // 配置变化清追问 pending 与撤销锚点（批次 2 交付 B/E：任何 updateConfig 都
         // 使等待/撤销上下文失效）。
         pendingClarification = nil

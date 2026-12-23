@@ -276,6 +276,13 @@ void SubtitleWindow::HideAll() {
     backdrop_bounds_valid_ = false;
 }
 
+void SubtitleWindow::SetFontSize(int font_size) {
+    const int clamped = SubtitleFontSizeClamp(font_size);
+    if (clamped == font_size_) return;
+    font_size_ = clamped;
+    if (hwnd_ && !lanes_.empty()) Render();
+}
+
 LRESULT CALLBACK SubtitleWindow::WndProc(HWND hwnd, UINT message, WPARAM w_param, LPARAM l_param) {
     auto* self = reinterpret_cast<SubtitleWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (message == WM_NCCREATE) {
@@ -382,7 +389,7 @@ SubtitleWindow::WindowLayout SubtitleWindow::ComputeLayout() const {
     int window_width = Dp(kMinLaneWidth);
     for (const auto& [_, lane] : lanes_) {
         const auto natural = MeasureText(lane.text,
-                                         DpF(kTextFontSize),
+                                         DpF(font_size_),
                                          DWRITE_FONT_WEIGHT_NORMAL,
                                          static_cast<float>(natural_text_budget));
         const int needed = static_cast<int>(std::ceil(natural.width)) + chrome_width;
@@ -403,8 +410,8 @@ SubtitleWindow::WindowLayout SubtitleWindow::ComputeLayout() const {
         first = false;
 
         const auto fitted = FitSubtitleText(lane.text,
-                                            DpF(kTextFontSize),
-                                            DpF(kMinTextFontSize),
+                                            DpF(font_size_),
+                                            DpF(SubtitleMinFontSizeFor(font_size_)),
                                             static_cast<float>(text_width));
         const int text_height = static_cast<int>(std::ceil(fitted.metrics.height));
         const int lane_height = std::max(min_lane_height, text_height + vertical_inset_total);

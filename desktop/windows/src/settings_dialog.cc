@@ -36,6 +36,11 @@ namespace voicestick {
 
 namespace {
 
+// 字幕字号下拉候选（20~120；当前配置不在表内时 Load 会补一项）。
+constexpr int kSubtitleFontSizeChoices[] = {
+    20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64, 72, 80, 96, 112, 120,
+};
+
 std::wstring Utf16(std::string_view text) {
     if (text.empty()) return {};
     const int len = MultiByteToWideChar(CP_UTF8, 0, text.data(),
@@ -712,6 +717,8 @@ INT_PTR SettingsDialog::HandleMessage(UINT message, WPARAM w_param, LPARAM l_par
         local_refine_prompt_edit_ = nullptr;
         resource_label_ = nullptr;
         output_target_combo_ = nullptr;
+        subtitle_font_size_combo_ = nullptr;
+        subtitle_font_size_choices_.clear();
         wechat_hotkey_edit_ = nullptr;
         wechat_hotkey_label_ = nullptr;
         trigger_mode_label_ = nullptr;
@@ -826,6 +833,8 @@ void SettingsDialog::DestroyControls() {
     local_refine_prompt_edit_ = nullptr;
     resource_label_ = nullptr;
     output_target_combo_ = nullptr;
+    subtitle_font_size_combo_ = nullptr;
+    subtitle_font_size_choices_.clear();
     wechat_hotkey_edit_ = nullptr;
     wechat_hotkey_label_ = nullptr;
     trigger_mode_label_ = nullptr;
@@ -1449,6 +1458,27 @@ void SettingsDialog::BuildControls() {
         }, [this]() { return developer_mode_; });
     }
     {
+        // 字幕字号（subtitle_font_size）：输出目标=字幕时显示；缺省 64（既有版式）。
+        HWND sf_label = remember_label(CreateLabel(hwnd_,
+            label_text(StringId::kSettingsSubtitleFontSize).c_str(),
+            0, 0, label_w, Dp(20), instance_));
+        subtitle_font_size_combo_ = remember(CreateCombo(
+            hwnd_, 0, 0, Dp(90), Dp(120), kIdSubtitleFontSize, instance_));
+        subtitle_font_size_choices_.assign(
+            std::begin(kSubtitleFontSizeChoices), std::end(kSubtitleFontSizeChoices));
+        for (const int size : subtitle_font_size_choices_) {
+            SendMessageW(subtitle_font_size_combo_, CB_ADDSTRING, 0,
+                         reinterpret_cast<LPARAM>(std::to_wstring(size).c_str()));
+        }
+        add(row_h + Dp(10), {
+            {sf_label, Dp(10), Dp(3), label_w, Dp(20)},
+            {subtitle_font_size_combo_, ctrl_x, 0, Dp(90), Dp(120)},
+        }, [this]() {
+            return developer_mode_ &&
+                   static_cast<int>(SendMessageW(output_target_combo_, CB_GETCURSEL, 0, 0)) == 1;
+        });
+    }
+    {
         // 第三方输入法：语音热键（与第三方输入法设置中保持一致，如 ctrl+win）。
         // 仅输出目标=第三方输入法时显示，隐藏时不占位。
         wechat_hotkey_label_ = remember_label(CreateLabel(hwnd_,
@@ -1916,6 +1946,24 @@ void SettingsDialog::LoadConfigIntoControls() {
     if (config_.default_output_profile.target == OutputTarget::kWechatInputMethod) output_target_idx = 2;
     if (config_.default_output_profile.target == OutputTarget::kVirtualMic) output_target_idx = 3;
     SendMessageW(output_target_combo_, CB_SETCURSEL, output_target_idx, 0);
+    {
+        // 字幕字号：优先选中预置候选；配置值不在候选表内则补一项原值。
+        const int font_size = SubtitleFontSizeClamp(config_.subtitle_font_size);
+        int font_idx = -1;
+        for (std::size_t i = 0; i < subtitle_font_size_choices_.size(); ++i) {
+            if (subtitle_font_size_choices_[i] == font_size) {
+                font_idx = static_cast<int>(i);
+                break;
+            }
+        }
+        if (font_idx < 0) {
+            subtitle_font_size_choices_.push_back(font_size);
+            SendMessageW(subtitle_font_size_combo_, CB_ADDSTRING, 0,
+                         reinterpret_cast<LPARAM>(std::to_wstring(font_size).c_str()));
+            font_idx = static_cast<int>(subtitle_font_size_choices_.size()) - 1;
+        }
+        SendMessageW(subtitle_font_size_combo_, CB_SETCURSEL, font_idx, 0);
+    }
     // 热键编辑框显示当前触发模式对应的热键（长按式/点按式各自记忆）。
     loaded_hotkey_mode_ = config_.wechat_input_method.trigger_mode;
     SetWindowTextW(wechat_hotkey_edit_,
@@ -2066,6 +2114,15 @@ void SettingsDialog::SaveSettings() {
         config_.default_output_profile.target = OutputTarget::kVirtualMic;
     } else {
         config_.default_output_profile.target = OutputTarget::kFocusedApp;
+    }
+    {
+        const int font_idx = static_cast<int>(
+            SendMessageW(subtitle_font_size_combo_, CB_GETCURSEL, 0, 0));
+        if (font_idx >= 0 &&
+            font_idx < static_cast<int>(subtitle_font_size_choices_.size())) {
+            config_.subtitle_font_size =
+                SubtitleFontSizeClamp(subtitle_font_size_choices_[font_idx]);
+        }
     }
     // 热键编辑框值存回当前显示模式对应的字段（长按式/点按式各自记忆）。
     const std::string edited_hotkey = Utf8(GetWindowText(wechat_hotkey_edit_));

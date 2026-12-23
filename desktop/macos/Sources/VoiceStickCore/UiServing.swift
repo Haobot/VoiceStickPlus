@@ -20,6 +20,13 @@ public protocol VoiceStickInputServing: AnyObject {
 public protocol VoiceStickSubtitleServing: AnyObject {
     func show(text: String, deviceID: String, color: OverlayThemeColor)
     func hideAll()
+    /// 字幕字号配置热更（subtitle_font_size；逻辑字号，默认 64）。
+    func setFontSize(_ size: Int)
+}
+
+public extension VoiceStickSubtitleServing {
+    /// 旧测试桩/旧实现可忽略字号热更（生产实现 SubtitleController 会重排）。
+    func setFontSize(_ size: Int) {}
 }
 
 /// 调试录音出口（对齐 DebugAudioRecorder 2 面）。

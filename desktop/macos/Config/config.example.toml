@@ -30,6 +30,9 @@ interaction_mode = "hold_to_talk"
 # ui_language：界面语言，system（默认，跟随系统）/ en / zh-Hans
 # ui_language = "system"
 # show_imu_debug = false   # 固件屏上 IMU 加速度调试浮层开关（经 control_rx 下发）
+# subtitle_font_size：字幕输出时的首选字号（20~120，默认 64；超长自动缩到 ≤2 行，
+# 自动下限 = 首选 × 44/64；默认 64 即既有 64→44 的版式）。
+subtitle_font_size = 64
 resource_id = "volc.seedasr.sauc.duration"
 asr_hotwords = "小智,VoiceStick"
 paired_device_ids = ""

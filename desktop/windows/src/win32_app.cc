@@ -1913,6 +1913,7 @@ void Win32App::SyncLocalRefiner() {
 
 void Win32App::ApplyUpdatedConfig() {
     if (coordinator_) coordinator_->UpdateConfig(config_);
+    if (subtitles_) subtitles_->SetFontSize(config_.subtitle_font_size);
     SyncF5Suppressor();
     SyncXiaomiKeymapHook();
     SyncLocalMicRuntime();
@@ -1936,6 +1937,7 @@ bool Win32App::CreateWindowInternal() {
     overlay_ = std::make_unique<OverlayWindow>(instance_, hwnd_);
     LogLine("Creating subtitle window object");
     subtitles_ = std::make_unique<SubtitleWindow>(instance_, hwnd_);
+    subtitles_->SetFontSize(config_.subtitle_font_size);
     LogLine("Creating selection hotword manager");
     selection_hotword_manager_ = std::make_unique<SelectionHotwordManager>(instance_, hwnd_);
     if (selection_hotword_manager_) {

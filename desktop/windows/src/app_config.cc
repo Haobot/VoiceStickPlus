@@ -428,6 +428,7 @@ void ApplyConfigValue(AppConfig& config, const std::string& key, const std::stri
     if (key == "global_hotkey_enabled") config.global_hotkey_enabled = BoolValue(value, config.global_hotkey_enabled);
     if (key == "global_hotkey") config.global_hotkey = value;
     if (key == "show_imu_debug") config.show_imu_debug = BoolValue(value, config.show_imu_debug);
+    if (key == "subtitle_font_size") config.subtitle_font_size = SubtitleFontSizeClamp(IntValue(value, config.subtitle_font_size));
     if (key == "imu_wake_sensitivity") config.default_interaction_settings.imu_wake_sensitivity = ImuWakeSensitivityFromName(value);
     if (key == "tap_to_arrow") config.default_interaction_settings.tap_to_arrow = BoolValue(value, config.default_interaction_settings.tap_to_arrow);
     if (key == "encoder_to_arrow") config.default_encoder_settings.to_arrow = BoolValue(value, config.default_encoder_settings.to_arrow);
@@ -939,6 +940,9 @@ AppConfig AppConfig::Load(const std::filesystem::path& path) {
         if (auto value = TomlBool(table, "global_hotkey_enabled")) config.global_hotkey_enabled = *value;
         if (auto value = TomlString(table, "global_hotkey")) config.global_hotkey = *value;
         if (auto value = TomlBool(table, "show_imu_debug")) config.show_imu_debug = *value;
+        if (auto value = TomlInt(table, "subtitle_font_size")) {
+            config.subtitle_font_size = SubtitleFontSizeClamp(static_cast<int>(*value));
+        }
         if (auto value = TomlBool(table, "xiaomi_suppress_f5")) config.xiaomi_suppress_f5 = *value;
         if (auto value = TomlInt(table, "xiaomi_gateway_repeat_interval_ms")) config.xiaomi_gateway_repeat_interval_ms = *value;
         if (auto value = TomlString(table, "imu_wake_sensitivity")) config.default_interaction_settings.imu_wake_sensitivity = ImuWakeSensitivityFromName(*value);
@@ -1174,6 +1178,7 @@ void AppConfig::WriteTo(const std::filesystem::path& path) const {
     output << "global_hotkey_enabled = " << (global_hotkey_enabled ? "true" : "false") << "\n";
     output << "global_hotkey = \"" << TomlEscape(global_hotkey) << "\"\n";
     output << "show_imu_debug = " << (show_imu_debug ? "true" : "false") << "\n";
+    output << "subtitle_font_size = " << subtitle_font_size << "\n";
     output << "xiaomi_suppress_f5 = " << (xiaomi_suppress_f5 ? "true" : "false") << "\n";
     output << "imu_wake_sensitivity = \"" << ImuWakeSensitivityName(default_interaction_settings.imu_wake_sensitivity) << "\"\n";
     output << "tap_to_arrow = " << (default_interaction_settings.tap_to_arrow ? "true" : "false") << "\n";

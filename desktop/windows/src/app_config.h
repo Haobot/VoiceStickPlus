@@ -2,6 +2,7 @@
 
 #include "air_mouse_kin.h"
 #include "voice_edit_command.h"
+#include "subtitle_font_size.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -423,6 +424,8 @@ struct AppConfig {
     bool global_hotkey_enabled = true;
     std::string global_hotkey = "Alt+X";
     bool show_imu_debug = false;
+    // 字幕字号（subtitle_font_size）：字幕窗口首选字号，20~120，默认 64。
+    int subtitle_font_size = kSubtitleFontSizeDefault;
     // 设备交互设置：default_interaction_settings 为全局默认（TOML 顶层 imu_wake_sensitivity/
     // tap_to_arrow/tap_sensitivity/air_mouse_sensitivity_x/y 键，向后兼容旧配置），
     // device_interaction_settings 为 [device.<id>.interaction] 按设备覆盖；消费点统一走

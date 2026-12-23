@@ -2074,6 +2074,38 @@ void TestAppConfig() {
     assert((hotwords == std::vector<std::string>{"小智", "VoiceStick", "豆包"}));
 }
 
+void TestSubtitleFontSizeConfig() {
+    assert(AppConfig::Defaults().subtitle_font_size == kSubtitleFontSizeDefault);
+    assert(kSubtitleFontSizeDefault == 64);
+    assert(SubtitleFontSizeClamp(-1) == kSubtitleFontSizeMin);
+    assert(SubtitleFontSizeClamp(121) == kSubtitleFontSizeMax);
+    assert(SubtitleFontSizeClamp(40) == 40);
+    assert(SubtitleMinFontSizeFor(64) == 44);
+    assert(SubtitleMinFontSizeFor(40) == 28);
+    assert(SubtitleMinFontSizeFor(120) == 83);
+    assert(SubtitleMinFontSizeFor(20) == 14);
+
+    auto temp = std::filesystem::temp_directory_path() / "voicestick_subtitle_font_size_test.toml";
+    std::filesystem::remove(temp);
+    AppConfig config = AppConfig::Defaults();
+    config.subtitle_font_size = 40;
+    config.Save(temp);
+    assert(AppConfig::Load(temp).subtitle_font_size == 40);
+
+    {
+        std::ofstream out(temp, std::ios::trunc);
+        out << "subtitle_font_size = 999\n";
+    }
+    assert(AppConfig::Load(temp).subtitle_font_size == kSubtitleFontSizeMax);
+
+    {
+        std::ofstream out(temp, std::ios::trunc);
+        out << "subtitle_font_size = 1\n";
+    }
+    assert(AppConfig::Load(temp).subtitle_font_size == kSubtitleFontSizeMin);
+    std::filesystem::remove(temp);
+}
+
 void TestLlmRefinePromptAndPayload() {
     // 内置默认精修 prompt 含三类清理要求关键词（中文）。
     const auto prompt = LLMRefinementClient::BuildRefinePrompt("");
@@ -7743,6 +7775,7 @@ int main() {
     TestTencentHotwordCharFilter();
     TestVolcengineTableIdConfigRoundTrip();
     TestAppConfig();
+    TestSubtitleFontSizeConfig();
     TestAppConfigTapSensitivityRoundTrip();
     TestLlmRefinePromptAndPayload();
     TestHotwordProcessConfig();

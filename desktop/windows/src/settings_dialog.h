@@ -214,6 +214,8 @@ private:
     HWND debug_audio_check_ = nullptr;
     HWND show_imu_debug_check_ = nullptr;
     HWND output_target_combo_ = nullptr;
+    HWND subtitle_font_size_combo_ = nullptr;
+    std::vector<int> subtitle_font_size_choices_;
     HWND wechat_hotkey_edit_ = nullptr;
     HWND wechat_hotkey_label_ = nullptr;
     HWND trigger_mode_label_ = nullptr;
@@ -322,6 +324,8 @@ private:
     static constexpr UINT kIdLocalModelCombo = 2061;
     // 腾讯引擎模型下拉（选腾讯云时显示；对齐 macOS 设置页）。
     static constexpr UINT kIdTencentEngineCombo = 2062;
+    // 字幕字号下拉（输出目标=字幕时显示，20~120）。
+    static constexpr UINT kIdSubtitleFontSize = 2063;
 };
 
 } // namespace voicestick

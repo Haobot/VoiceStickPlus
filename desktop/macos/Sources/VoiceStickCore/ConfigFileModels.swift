@@ -46,6 +46,7 @@ public struct ConfigFile: Decodable {
     public var launch_at_login: Bool?
     public var developer_mode: Bool?
     public var show_imu_debug: Bool?
+    public var subtitle_font_size: Int?
     public var imu_wake_sensitivity: String?
     public var tap_to_arrow: Bool?
     public var tap_sensitivity: Int?

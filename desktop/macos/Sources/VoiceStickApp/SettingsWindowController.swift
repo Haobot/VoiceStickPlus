@@ -43,6 +43,10 @@ final class SettingsWindowController: NSWindowController {
     private let refinePromptTextView = NSTextView()
     private let refinePromptScrollView = NSScrollView()
     private let outputTargetPopup = NSPopUpButton()
+    // 字幕字号（subtitle_font_size；开发者模式输出区，输出目标为字幕时显示）。
+    private let subtitleFontSizeStepper = NSStepper()
+    private let subtitleFontSizeValueLabel = NSTextField(labelWithString: "64")
+    private var subtitleFontSizeRow: NSStackView?
     // 语音编辑区块（方案 §9.2：开关 + 默认删除字数 + 边界说明）。
     private let voiceEditButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     private let voiceEditDefaultCharsStepper = NSStepper()
@@ -324,9 +328,31 @@ final class SettingsWindowController: NSWindowController {
             OutputTarget.focusedApp.displayName,
             OutputTarget.subtitle.displayName
         ])
+        outputTargetPopup.target = self
+        outputTargetPopup.action = #selector(outputTargetChanged)
         let outputRow = row(label: tr(.settingsOutputTarget), control: outputTargetPopup)
         self.outputRow = outputRow
         stack.addArrangedSubview(outputRow)
+        // 字幕字号：输出目标=字幕时显示；步进器调节 subtitle_font_size，缺省 64（原版式）。
+        subtitleFontSizeStepper.minValue = Double(SubtitleFontSizing.range.lowerBound)
+        subtitleFontSizeStepper.maxValue = Double(SubtitleFontSizing.range.upperBound)
+        subtitleFontSizeStepper.increment = 2
+        subtitleFontSizeStepper.valueWraps = false
+        subtitleFontSizeStepper.target = self
+        subtitleFontSizeStepper.action = #selector(subtitleFontSizeChanged)
+        subtitleFontSizeValueLabel.alignment = .center
+        subtitleFontSizeValueLabel.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        let subtitleFontSizeControl = NSStackView()
+        subtitleFontSizeControl.orientation = .horizontal
+        subtitleFontSizeControl.alignment = .centerY
+        subtitleFontSizeControl.spacing = 8
+        subtitleFontSizeControl.addArrangedSubview(subtitleFontSizeValueLabel)
+        subtitleFontSizeControl.addArrangedSubview(subtitleFontSizeStepper)
+        let subtitleFontSizeRow = row(
+            label: tr(.settingsSubtitleFontSize), control: subtitleFontSizeControl,
+            infoTip: tr(.settingsSubtitleFontSizeHint))
+        self.subtitleFontSizeRow = subtitleFontSizeRow
+        stack.addArrangedSubview(subtitleFontSizeRow)
 
         // ===== 语音编辑（Doc/Plan/voice-edit-commands.md §9.2；默认开，非开发者模式也可见）=====
         stack.addArrangedSubview(sectionTitle(
@@ -566,6 +592,8 @@ final class SettingsWindowController: NSWindowController {
             : config.refinePrompt
 
         outputTargetPopup.selectItem(withTitle: config.defaultOutputProfile.target.displayName)
+        subtitleFontSizeValueLabel.stringValue = "\(SubtitleFontSizing.clamp(config.subtitleFontSize))"
+        subtitleFontSizeStepper.intValue = Int32(SubtitleFontSizing.clamp(config.subtitleFontSize))
         voiceEditButton.state = config.voiceEdit.enabled ? .on : .off
         voiceEditDefaultCharsValueLabel.stringValue = "\(config.voiceEdit.defaultChars)"
         voiceEditDefaultCharsStepper.intValue = Int32(config.voiceEdit.defaultChars)
@@ -655,6 +683,8 @@ final class SettingsWindowController: NSWindowController {
 
         outputSectionTitle?.isHidden = !developerMode
         outputRow?.isHidden = !developerMode
+        subtitleFontSizeRow?.isHidden = !developerMode
+            || outputTargetPopup.titleOfSelectedItem != OutputTarget.subtitle.displayName
 
         systemSectionTitle?.isHidden = !developerMode
         if #available(macOS 13.0, *) {
@@ -698,6 +728,15 @@ final class SettingsWindowController: NSWindowController {
         developerMode = developerModeButton.state == .on
         updateVisibility()
         resizeWindowToFit(animated: true)
+    }
+
+    @objc private func outputTargetChanged() {
+        updateVisibility()
+        resizeWindowToFit(animated: true)
+    }
+
+    @objc private func subtitleFontSizeChanged() {
+        subtitleFontSizeValueLabel.stringValue = "\(subtitleFontSizeStepper.intValue)"
     }
 
     @objc private func voiceEditToggled() {
@@ -964,6 +1003,8 @@ final class SettingsWindowController: NSWindowController {
         updatedConfig.deviceThemeSizes = config.deviceThemeSizes
         updatedConfig.defaultOutputProfile = outputProfile
         updatedConfig.deviceOutputProfiles = config.deviceOutputProfiles
+        updatedConfig.subtitleFontSize = SubtitleFontSizing.clamp(
+            Int(subtitleFontSizeStepper.intValue))
         updatedConfig.autoEnter = config.autoEnter
         // 语音编辑：只暴露开关与默认删除字数；其余字段（max_chars/scope_seconds/
         // verify_mode/unverified_seconds）保留 config.toml 手编值。

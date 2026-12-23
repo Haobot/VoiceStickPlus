@@ -4,7 +4,8 @@ import VoiceStickCore
 /// 字幕条：每设备一条 lane 纵向堆叠，7 秒无更新自动消除。
 /// 视觉与布局逐值对齐 Windows subtitle_window.h:83-115 / subtitle_window.cc：
 /// 深色毛玻璃 lane + 白色 1px 描边（alpha 32）、左侧主题色条 + 设备标签、
-/// 字号 64→44 自适应至 ≤2 行、整体底部居中（底边距 32）。
+/// 字号默认 64→44 自适应至 ≤2 行（`subtitle_font_size` 可调首选字号，下限等比缩放）、
+/// 整体底部居中（底边距 32）。
 final class SubtitleController {
     private struct Lane {
         var text: String
@@ -28,8 +29,7 @@ final class SubtitleController {
     private let deviceLabelWidth: CGFloat = 52
     private let minLaneWidth: CGFloat = 520
     private let minLaneHeight: CGFloat = 92
-    private let maxTextFontSize: CGFloat = 64
-    private let minTextFontSize: CGFloat = 44
+    private var preferredFontSize: Int = SubtitleFontSizing.defaultSize
     private let deviceFontSize: CGFloat = 14
     private let maxWindowWidthRatio: CGFloat = 0.86
     private let maxWindowHeightRatio: CGFloat = 0.36
@@ -97,6 +97,15 @@ final class SubtitleController {
             self.lanes.removeAll()
             self.render()
         }
+    }
+
+    /// 字幕字号配置（subtitle_font_size）热更：与 show/render 同在主线程调用。
+    /// 新字号对当前显示的 lane 立即重排（下一帧仍按新字号自适应 ≤2 行）。
+    func setFontSize(_ size: Int) {
+        let clamped = SubtitleFontSizing.clamp(size)
+        guard clamped != preferredFontSize else { return }
+        preferredFontSize = clamped
+        if !lanes.isEmpty { render() }
     }
 
     private func hideLane(deviceID: String, generation: Int) {
@@ -240,22 +249,26 @@ final class SubtitleController {
     private func laneWidth(for text: String) -> CGFloat {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return 960 }
         let maxWidth = screen.visibleFrame.width * maxWindowWidthRatio - 2 * windowPadding
-        let singleLine = measuredSingleLineWidth(text, font: NSFont.systemFont(ofSize: maxTextFontSize, weight: .semibold))
+        let singleLine = measuredSingleLineWidth(
+            text, font: NSFont.systemFont(ofSize: CGFloat(preferredFontSize), weight: .semibold))
         let desired = singleLine + textLeftInset + textRightInset
         return min(maxWidth, max(minLaneWidth, desired))
     }
 
-    /// 字号从 64 递减到 44，使文本在给定宽度内 ≤2 行（对齐 Windows FitSubtitleText）。
+    /// 字号从首选递减到等比下限（默认 64→44），使文本在给定宽度内 ≤2 行
+    /// （对齐 Windows FitSubtitleText）。
     private func fittedFont(for text: String, width: CGFloat) -> NSFont {
-        var size = maxTextFontSize
-        while size > minTextFontSize {
+        let maximum = CGFloat(preferredFontSize)
+        let minimum = CGFloat(SubtitleFontSizing.minimumSize(for: preferredFontSize))
+        var size = maximum
+        while size > minimum {
             let font = NSFont.systemFont(ofSize: size, weight: .semibold)
             if lineCount(for: text, font: font, width: width) <= 2 {
                 return font
             }
             size -= 2
         }
-        return NSFont.systemFont(ofSize: minTextFontSize, weight: .semibold)
+        return NSFont.systemFont(ofSize: minimum, weight: .semibold)
     }
 
     private func lineCount(for text: String, font: NSFont, width: CGFloat) -> Int {

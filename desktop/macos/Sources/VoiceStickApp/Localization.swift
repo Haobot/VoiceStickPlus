@@ -56,7 +56,7 @@ enum L10nKey: String, CaseIterable {
     case settingsSectionHotwordCandidates, settingsHotwordCandidateAdd, settingsHotwordCandidateDismiss, settingsHotwordCandidatesHint
     case settingsSectionRefine, settingsLlmBaseUrl, settingsLlmModel
     case settingsRefineText, settingsRefinePrompt
-    case settingsSectionOutput, settingsOutputTarget
+    case settingsSectionOutput, settingsOutputTarget, settingsSubtitleFontSize, settingsSubtitleFontSizeHint
     case settingsSectionSystem, settingsLaunchAtLogin, settingsShowImuDebug
     case settingsSectionAudioFiles, settingsDebugAudio, settingsDebugDir, settingsChooseDir
     case settingsOpenConfigFolder
@@ -385,6 +385,8 @@ enum Localization {
         .settingsRefinePrompt: "Prompt",
         .settingsSectionOutput: "Output",
         .settingsOutputTarget: "Target",
+        .settingsSubtitleFontSize: "Subtitle font size",
+        .settingsSubtitleFontSizeHint: "Preferred maximum font size for subtitles (20–120, default 64). Long text shrinks to fit two lines.",
         .settingsSectionSystem: "System",
         .settingsLaunchAtLogin: "Launch at Login",
         .settingsShowImuDebug: "Show IMU Debug on Device",
@@ -745,6 +747,8 @@ enum Localization {
         .settingsRefinePrompt: "精修提示词",
         .settingsSectionOutput: "输出",
         .settingsOutputTarget: "输出目标",
+        .settingsSubtitleFontSize: "字幕字号",
+        .settingsSubtitleFontSizeHint: "字幕首选字号（20–120，默认 64）；文字过长时自动缩小以放进两行。",
         .settingsSectionSystem: "系统",
         .settingsLaunchAtLogin: "登录时自动运行 VoiceStick",
         .settingsShowImuDebug: "显示加速度调试数值",
