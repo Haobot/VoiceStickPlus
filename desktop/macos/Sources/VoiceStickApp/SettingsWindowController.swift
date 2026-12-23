@@ -328,12 +328,10 @@ final class SettingsWindowController: NSWindowController {
             OutputTarget.focusedApp.displayName,
             OutputTarget.subtitle.displayName
         ])
-        outputTargetPopup.target = self
-        outputTargetPopup.action = #selector(outputTargetChanged)
         let outputRow = row(label: tr(.settingsOutputTarget), control: outputTargetPopup)
         self.outputRow = outputRow
         stack.addArrangedSubview(outputRow)
-        // 字幕字号：输出目标=字幕时显示；步进器调节 subtitle_font_size，缺省 64（原版式）。
+        // 字幕字号：开发者模式下始终显示（同输出目标行）；步进器调节 subtitle_font_size，缺省 64（原版式）。
         subtitleFontSizeStepper.minValue = Double(SubtitleFontSizing.range.lowerBound)
         subtitleFontSizeStepper.maxValue = Double(SubtitleFontSizing.range.upperBound)
         subtitleFontSizeStepper.increment = 2
@@ -684,7 +682,6 @@ final class SettingsWindowController: NSWindowController {
         outputSectionTitle?.isHidden = !developerMode
         outputRow?.isHidden = !developerMode
         subtitleFontSizeRow?.isHidden = !developerMode
-            || outputTargetPopup.titleOfSelectedItem != OutputTarget.subtitle.displayName
 
         systemSectionTitle?.isHidden = !developerMode
         if #available(macOS 13.0, *) {
@@ -726,11 +723,6 @@ final class SettingsWindowController: NSWindowController {
 
     @objc private func developerModeToggled() {
         developerMode = developerModeButton.state == .on
-        updateVisibility()
-        resizeWindowToFit(animated: true)
-    }
-
-    @objc private func outputTargetChanged() {
         updateVisibility()
         resizeWindowToFit(animated: true)
     }

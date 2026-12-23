@@ -1458,7 +1458,7 @@ void SettingsDialog::BuildControls() {
         }, [this]() { return developer_mode_; });
     }
     {
-        // 字幕字号（subtitle_font_size）：输出目标=字幕时显示；缺省 64（既有版式）。
+        // 字幕字号（subtitle_font_size）：开发者模式下始终显示（同输出目标行）；缺省 64（既有版式）。
         HWND sf_label = remember_label(CreateLabel(hwnd_,
             label_text(StringId::kSettingsSubtitleFontSize).c_str(),
             0, 0, label_w, Dp(20), instance_));
@@ -1473,10 +1473,7 @@ void SettingsDialog::BuildControls() {
         add(row_h + Dp(10), {
             {sf_label, Dp(10), Dp(3), label_w, Dp(20)},
             {subtitle_font_size_combo_, ctrl_x, 0, Dp(90), Dp(120)},
-        }, [this]() {
-            return developer_mode_ &&
-                   static_cast<int>(SendMessageW(output_target_combo_, CB_GETCURSEL, 0, 0)) == 1;
-        });
+        }, [this]() { return developer_mode_; });
     }
     {
         // 第三方输入法：语音热键（与第三方输入法设置中保持一致，如 ctrl+win）。
