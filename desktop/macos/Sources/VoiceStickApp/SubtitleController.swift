@@ -275,8 +275,19 @@ final class SubtitleController {
     }
 
     private func measuredSingleLineWidth(_ text: String, font: NSFont) -> CGFloat {
-        let attributed = NSAttributedString(string: text.isEmpty ? " " : text, attributes: [.font: font])
-        return ceil(attributed.size().width)
+        // 必须按实际字幕 label 的 NSTextFieldCell 度量自然单行宽度：NSTextField 的文本容器
+        // 自带左右内边距，`NSAttributedString.size()` 会少算约 8pt（20~100 字号实测一致）。
+        // 用字号宽度当 textWidth 会让恰好能排一行的句子被 AppKit 提前折成两行，
+        // 看起来就是没到屏幕 90% 也换行了。
+        let label = NSTextField(labelWithString: text.isEmpty ? " " : text)
+        label.font = font
+        label.alignment = .center
+        label.maximumNumberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.usesSingleLineMode = false
+        let bounds = NSRect(x: 0, y: 0, width: 1_000_000, height: 1_000_000)
+        let size = label.cell?.cellSize(forBounds: bounds) ?? .zero
+        return ceil(size.width)
     }
 
     /// 设备主题色（对齐 Windows subtitle_window.cc ColorValue；auto 按系统外观折白/黑）。
