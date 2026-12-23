@@ -19,7 +19,7 @@
 |---|---|---|---|---|---|---|---|
 | F1 | 1 | `，。？！` 能识别；`（）——《 “”` 不能 | Bug / 能力边界 | ASR 标点、标点独词 | 2026-12-18 全量采样分层定位（裸词=映射层、破折号=引擎漂移、近音=同音表），热词注入 + 裸词成对已修，双端测试绿 | P1 | 代码已修，待真人验收 |
 | F2 | 2 前（未编号） | 可删单字、整句；不能删整行、整段 | 需求 / 澄清 | 语音删除粒度 | 动作只有 字/句/本次注入全部；行/段语义未定义 | P2 | 待澄清 |
-| F3 | 2 | AI 机器经 ToDesk 远程使用，VoiceStick 不生效 | Bug / 远控窗口注入 | 桌面端剪贴板注入 | **已复现（macOS 主控→ToDesk→Windows）：远端剪贴板异步同步，立即 Cmd+V 粘到旧剪贴板**；已加远控窗口 settle 0.5s + 还原 1.0s，真机通过；并补远控字段探针，删除/替换已单测（真机复测待） | P1 | 已修复（macOS 输入 + 删除/替换） |
+| F3 | 2 | AI 机器经 ToDesk 远程使用，VoiceStick 不生效 | Bug / 远控窗口注入 | 桌面端剪贴板注入 | **已复现（macOS 主控→ToDesk→Windows）：远端剪贴板异步同步，立即 Cmd+V 粘到旧剪贴板**；已加远控窗口 settle 0.5s + 还原 1.0s，真机通过；并补远控字段探针，删除/替换已真机基本可用；二轮（08:2x）修探针剪贴板还原竞态 + 缩短等待（效率 2.6s→~0.9s，待复测） | P1 | 已修复（macOS 输入 + 删除/替换） |
 | F4 | 3 | 多按键映射后，物理键盘方向键/回车按住只触发一次 | Bug | Windows 按键映射 LL 钩子 | **代码层实锤**：物理键被误判为遥控器键，吞掉后只补偿一次 down+up | **P0** | 已修复（待真机验收） |
 | F5 | 4 | 上下左右映射出来是小键盘数字 | Bug | Windows 按键注入 | **代码层实锤**：扩展键未带 `KEYEVENTF_EXTENDEDKEY` | **P0** | 已修复（待真机验收） |
 | F6 | 5 | 整句全选后删除，之前可用、后来不行 | Bug / 回归待查 | 语音删除选区校验 | 当前设计对非空选区明确拒绝；旧版行为需按版本复核 | P1 | 已修复（2026-12-10 选区删除） |
@@ -169,6 +169,7 @@ VoiceStick 跑在哪台机器、ToDesk 往哪个方向连，决定完全不同�
 - **未验/观察项**：语音删除/编辑（当日晚已修，见下条）；此前未验（ToDesk AX 读不到被控端字段，`voice_edit ax_manual=0 bundle=com.youqu.todesk.mac`，依赖字段校验的语音编辑预计仍会拒绝）；重连前 0.5s 延迟也曾失败，断开重连后 0.2s 起成功（疑似会话级共享剪贴板状态，未确证；若再遇先确认 ToDesk 会话工具栏「共享剪贴板」开启）；其它远控 app 未实测；Windows 版 `input_injector_win.cc` 未改。
 - **经验文档**：`Doc/Expe/todesk-remote-clipboard-async-paste-2026-12-23.md`。
 - **2026-12-23 晚追加（语音删除/替换）**：粘贴通过后，在远控记事本说「删除」「把 X 改成 Y」→ toast「当前应用无法确认光标位置，未删除」，日志 `voice_edit ... code=verify_unavailable` / `voice_targeted result=failure code=verify_unavailable`（根因：ToDesk 的 AX 只有主控窗口，读不到被控端字段/光标，`voice_edit ax_manual=0`）。修：新增 App 层 `RemoteDesktopFieldProbe`（快照剪贴板 → Cmd+A → Cmd+C → 轮询 changeCount 读回全文 → Cmd+End → 还原剪贴板）返回 `RemoteDesktopClipboard.probedFieldState(text:)`（caret=文末）；`readFocusedFieldStateForVoiceEdit(allowRemoteProbe:)` 只在语音编辑指令读点启用；删除走原 planner+Backspace；targeted 替换走整字段重写（全选→粘贴 `expectedFinalText`→复探针终验，`voice_targeted remote_rewrite=1`）；`InputInjector.sendKeyCombo` 补真实 modifier keyDown/Up（ToDesk 不认仅 flags 的组合键）。验证：swift tests **2669/2669**（新增 coordinator 回归：远控删除 + 远控替换「我去北京上班」→「我去上海上班」）；release 重编安装 02:43 PID 28914；**真机语音复测待用户确认**。边界：探针把光标移到文末；未适配「撤回/撤销」；其它远控 app 未测。
+- **2026-12-23 08:2x 二轮（效率低 + 偶发回滚）**：用户反馈「基本可用但效率低、效果不如本地输入框」→ 日志 08:14–08:17：成功 targeted `remote_rewrite→result=ok` 2.07s；失败 2 次各 4.3s（6 次探针；`still_old=1`）/ 字段 34→19 字回滚。根因：探针每轮 `restore(旧剪贴板)` → ToDesk 异步把旧值同步回被控端 → 紧接的整字段重写 Cmd+V 偶发粘回旧文本（19=旧字段全文）；外加 `writeTargetedSelection` AX 超时 ~1.8s、固定 sleep .1+.15、等 1.0s restore、6 次长节拍重试。修：探针不再 restore 剪贴板；.1→.05（Cmd+A 后）、.15→.02（Cmd+End 后）、轮询 20→10ms；selectAll 后不 extra wait；verify 提前到 Cmd+V 后 .15s；新 `finalizeRemoteTargetedEdit` 不走 AX 写选区、重试 [.1,.2,.4]。单测 2669/2669；release 134.66s，安装 08:30 PID 8828；待真机复测。代价：远控语音编辑后剪贴板为字段全文。
 
 ### F4 映射按键后物理键盘方向键/回车失去长按连发【P0】
 

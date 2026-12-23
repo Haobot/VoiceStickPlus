@@ -4253,32 +4253,70 @@ public final class VoiceStickCoordinator {
         }
         let expectedFinalText = context.fieldPrefix + plan.newRemainingText
             + (context.hasRecordedNewline ? "\n" : "") + context.textAfterAnchor
-        let insertedLength: Int
-        switch plan.action {
-        case .delete: insertedLength = 0
-        case .replace(let replacement): insertedLength = replacement.utf16.count
-        }
-        let restoreCaretUTF16 = VoiceTargetedCursorMath.restoredCaret(
-            originalCaretUTF16: context.originalCaretUTF16,
-            rangeStartUTF16: context.anchorStartUTF16 + plan.occurrence.utf16Start,
-            rangeLengthUTF16: plan.occurrence.utf16Length,
-            insertedLengthUTF16: insertedLength)
         NSLog("voice_targeted remote_rewrite=1 expected_len=%d", expectedFinalText.utf16.count)
 
+        // 2026-12-23 二轮（性能/可靠性）：
+        // - 探针不再还原旧剪贴板（见 RemoteDesktopFieldProbe 注释），并把其中 100ms/150ms
+        //   固定等待缩到 50ms/20ms → 探针 ~150ms。
+        // - 全选后不再额外等 0.15s 再调 paste（Cmd+V 本身还要等 settle 0.5s）。
+        // - 验证提前到 Cmd+V 发出后 0.15s（不等 1.0s 的剪贴板回滚；探针的 Cmd+C 会
+        //   让 InputInjector 的还原守卫自然跳过）→ 目标耗时 2.2s+ → ~0.9s。
+        // - 远控终验不走 writeTargetedSelection 的 AX 调用（写不到被控端，且 AX 超时
+        //   曾把首探针拖晚 ~1.8s，导致 6 次重试烧 4.3s）；光标由 Cmd+End 保证在文末。
         selectAll()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+        inputInjector.paste(text: expectedFinalText, pressEnter: false)
+        let verifyDelay = RemoteDesktopClipboard.remoteDesktopSettleDelay + 0.15
+        DispatchQueue.main.asyncAfter(deadline: .now() + verifyDelay) { [weak self] in
             guard let self, generation == self.voiceEditGeneration else { return }
-            self.inputInjector.paste(text: expectedFinalText, pressEnter: false)
-            let verifyDelay = RemoteDesktopClipboard.remoteDesktopSettleDelay
-                + RemoteDesktopClipboard.remoteDesktopRestoreDelay + 0.2
-            DispatchQueue.main.asyncAfter(deadline: .now() + verifyDelay) { [weak self] in
-                guard let self, generation == self.voiceEditGeneration else { return }
-                self.finalizeTargetedEdit(
-                    expectedFinalText: expectedFinalText, preActionText: context.preActionText,
-                    plan: plan, restoreCaretUTF16: restoreCaretUTF16, context: context,
-                    command: command, generation: generation, attempt: 0)
-            }
+            self.finalizeRemoteTargetedEdit(
+                expectedFinalText: expectedFinalText, preActionText: context.preActionText,
+                plan: plan, context: context, command: command,
+                generation: generation, attempt: 0)
         }
+    }
+
+    private let kVoiceTargetedRemoteVerifyPollDelays: [TimeInterval] = [0.1, 0.2, 0.4]
+
+    /// 远控 targeted 终验（2026-12-23 二轮）：不走 AX 写选区，只以探针读回字段文本
+    /// 是否等于 expectedFinalText 为成功判据（光标已由探针 Cmd+End 放文末）。
+    /// 失败分类与原 finalizeTargetedEdit 同：仍为动作前旧文本 → 记录保留（同命令可
+    /// 重试）；变成第三种文本 → 记录失效。重试节拍比本机版短（[0.1,0.2,0.4]）。
+    private func finalizeRemoteTargetedEdit(
+        expectedFinalText: String, preActionText: String, plan: VoiceTargetedPlan,
+        context: VoiceTargetedEditContext, command: VoiceTargetedCommand,
+        generation: Int, attempt: Int
+    ) {
+        guard generation == voiceEditGeneration else { return }
+        let state = readFocusedFieldStateForVoiceEdit(allowRemoteProbe: true)
+        if state?.text == expectedFinalText {
+            applyTargetedRecordMaintenance(context: context, plan: plan)
+            recordTargetedUndo(command: command, plan: plan, context: context,
+                               postEditFieldText: expectedFinalText)
+            NSLog("voice_targeted result=ok target_len=\(plan.targetLength)")
+            showVoiceTargetedSuccessToast(plan: plan)
+            return
+        }
+        if attempt < kVoiceTargetedRemoteVerifyPollDelays.count {
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + kVoiceTargetedRemoteVerifyPollDelays[attempt]
+            ) { [weak self] in
+                self?.finalizeRemoteTargetedEdit(
+                    expectedFinalText: expectedFinalText, preActionText: preActionText,
+                    plan: plan, context: context, command: command,
+                    generation: generation, attempt: attempt + 1)
+            }
+            return
+        }
+        let stillOld = state?.text == preActionText
+        NSLog("voice_targeted verify unconfirmed expected_len=\(expectedFinalText.utf8.count) actual_len=\(state?.text.utf8.count ?? -1) still_old=\(stillOld ? 1 : 0)")
+        if stillOld {
+            logVoiceEditFailure(stage: "field_text", code: VoiceTargetedFailureCode.resultUnconfirmed.rawValue)
+            showVoiceTargetedFailureToast(.resultUnconfirmed)
+            return
+        }
+        invalidateVoiceTargetedRecord(generation: generation)
+        logVoiceEditFailure(stage: "field_text", code: VoiceTargetedFailureCode.resultUnconfirmed.rawValue)
+        showVoiceTargetedFailureToast(.resultUnconfirmed)
     }
 
     /// 步骤 2（读回确认，可重试）+ 步骤 3（执行单次动作）+ 步骤 4/5 排程。

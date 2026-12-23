@@ -96,3 +96,36 @@ InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 res
   5. `InputInjector.sendKeyCombo` 补真实 modifier keyDown→主键→modifier keyUp（修饰键：control 0x3B / option 0x3A / shift 0x38 / command 0x37）。
 - 验证：`swift run --arch arm64 --scratch-path .build-arm64 VoiceStickTests` → **2669/2669**（新增 probedFieldState/planner 回归 + CoordinatorFsmTests 两条：远控删除出 `voiceEditDeletedChars`；远控 targeted 替换「我去北京上班」→「我去上海上班」并弹 `voiceTargetedReplaced`，均不再 verify_unavailable）。release 构建 142.66s，自签安装 `/Applications/VoiceStick.app` 并重启（02:43 PID 28914，已重连 VS-53A8）。**真机语音复测待用户确认。**
 - 边界：探针用 Cmd+End 把光标视为文末（用户把光标移到中间后再下语音编辑命令会被挪到末尾）；「撤回/撤销」的既有 AX 选区链未适配；其它远控 app 未测。
+
+---
+
+## 追加二（2026-12-23 08:2x）：效率低 + 偶发「回滚到旧文本」——剪贴板还原竞态 / 多处固定等待
+
+用户反馈：「可以实现基本的删除、替换，但是执行效率低，且执行效果不如本地输入框」。
+
+### 日志（08:14–08:17，PID 35450）
+
+- 成功 targeted：08:15:47.492 `voice_targeted remote_rewrite=1` → .646 `InputInjector paste` → 49.718 `voice_edit remote_probe=1` + `voice_targeted result=ok`，rewrite→ok **2.07s**（按钮松手起 ~2.6s）。组成 = .15 selectAll 等待 + .5 settle + 1.0 restore + .2 + 探针 ~.37。
+- 失败 targeted 2 次，各烧 4.3s：6 次终验探针（每次 .3–1.3s）后才 `voice_targeted verify unconfirmed`：
+  - 08:14:56 「把北京改成上海。」（初文「我要去北京吃炸鸡。」）：6 次 field_len=9 都是旧文 → `still_old=1` → `code=result_unconfirmed`（字段没变）。
+  - 08:17:21 「把南京改成北京。」：field 34 字 → 6 次 field_len=19 → `actual_len=57` 字节 `still_old=0` → result_unconfirmed；**字段从 34 字变回 19 字**（08:16:51 时的旧内容，回滚）。
+  - 失败例的第一个终验 probe 出现在 `InputInjector paste` 后 3.93s（正常 2.07s），多出的 ~1.8s 疑似 `finalizeTargetedEdit` 里 `writeTargetedSelection` 的 AX 调用对 ToDesk 主控窗口超时；随后还要等 [0.1,0.2,0.4,0.8,1.0] 重试节拍 + 每次 probe。
+- 探针固定等待：Cmd+A 后 .1s、Cmd+End 后 .15s、poll 20ms、timeout 1s。
+
+### 根因
+
+1. **偶发回滚 = 探针 restore 旧剪贴板与 ToDesk 异步同步的竞态**：每轮 probe 结束 `restore(saved)` 把旧剪贴板写回本地 → ToDesk 异步把旧值同步到被控端 → 紧接着整字段重写 `set clipboard=expected` 后隔 .5s 才 Cmd+V，可能被前一个旧值覆盖 → 粘回旧文本（19 字正是之前某轮 probe Cmd+C 读过的字段全文）。成功为主、偶发失败。
+2. **慢 = 固定等待 + 等 restore 完成 + 终验 AX 超时 + 6 次长节拍重试**。
+
+### 修（2026-12-23 二轮）
+
+- `RemoteDesktopFieldProbe`：不再 snapshot/restore 剪贴板（探针结束剪贴板留字段全文）；Cmd+A 后 .1→.05s（实测 0ms 复制还是旧剪贴板、50ms 成功）；Cmd+C 轮询 20→10ms、timeout 1→0.6s（实测跨机剪贴板回落 ~27ms）；Cmd+End 后 .15→.02s（事件保序）。日志 `RemoteDesktopFieldProbe probe ok field_len=… ms=…`；探针 ~370→~150ms。
+- `executeRemoteVoiceTargetedEdit`：selectAll 后不再等 .15s 直接 `inputInjector.paste(expectedFinalText)`；verifyDelay 1.7→`settle(0.5)+0.15`；新增 `finalizeRemoteTargetedEdit` **不再调用 `writeTargetedSelection` 的 AX**，只以探针读回 text==expected 判成功；重试节拍 `[0.1,0.2,0.4]`（旧 [0.1,…,1.0]）。成功后的 record maintenance / undo record / toast / 失败分类与原 finalize 相同。
+- 验证提前后，探针 Cmd+C 改 changeCount，InputInjector 原定 1.5s 的剪贴板 restore 被守卫跳过（不会再把旧内容写回）。
+- 结果（单测 harness）：remote targeted `remote_rewrite`→`result=ok` 1.88s→0.68s；预计真机 targeted 2.6s→~0.9s；删除命令探针 ~.15s。
+
+### 验证 / 代价
+
+- `swift run --arch arm64 --scratch-path .build-arm64 VoiceStickTests` → 2669/2669 通过；release 134.66s；自签安装 `/Applications/VoiceStick.app` 并重启（08:30 PID 8828，已重连 VS-53A8）。**真机复测待用户确认。**
+- 代价：远控语音编辑后本机剪贴板变成字段全文（不再还原；普通输入粘贴的 0.5s/1.0s 逻辑没变）。
+- 仍：只有 ToDesk 实测；「撤回/撤销」未适配；探针把光标视为文末。
