@@ -1,0 +1,9 @@
+{
+  "hardware": "stick_s3",
+  "version": "2.6.0",
+  "min_version": "0.3.0",
+  "ota_url": "https://haobot.github.io/VoiceStickPlus/ota_staging/voicestick-firmware-sticks3-ota-2.6.0.bin",
+  "ota_url_fallback": "https://ghproxy.net/https://raw.githubusercontent.com/Haobot/VoiceStickPlus/wifi-ota-staging-20261223/ota_staging/voicestick-firmware-sticks3-ota-2.6.0.bin",
+  "ota_sha256": "ba9705fc7df9f4b227f4b3ae2e37a7e6f9bb3d93d7cf9c715da7509b04b4f5ef",
+  "ota_size": 1891888
+}
