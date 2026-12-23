@@ -1335,17 +1335,20 @@ void TestVoiceEditCoordinatorSelectionDeleteRecordLifecycle() {
     assert(harness.RunCommand("删除", 113));  // 记录仍在 → 按记录删 1 字
     assert(harness.input().sent_key_combos.size() == 2);
 
-    // (b) 选中并删掉了注入文本本身 → 记录作废 → 后续删除零注入 + no_injection。
+    // (b) 选中并删掉了注入文本本身 → 记录作废 → 2026-12-23 起 field_scope 字段级尾删兜底。
     harness.focus().state = VerifiedField("别的内容", true, /*collapsed=*/false);
     assert(harness.RunCommand("删除", 114));
     assert(harness.input().sent_key_combos.size() == 3);
     harness.focus().state = VerifiedField("别的内容");
     const std::size_t toasts_before = harness.ui().timed_messages.size();
     assert(harness.RunCommand("删除", 115));
-    assert(harness.input().sent_key_combos.size() == 3);  // 零退格
+    assert(harness.input().sent_key_combos.size() == 4);  // 字段级尾删 1 字（不再 no_injection）
     assert(harness.ui().timed_messages.size() == toasts_before + 1);
-    assert(harness.ui().timed_messages.back() ==
-           WithToastDuration(Tr(StringId::kVoiceEditNoTarget, harness.language())));
+    std::string expected_one = Tr(StringId::kVoiceEditDeletedChars, harness.language());
+    const auto one_marker = expected_one.find("%d");
+    assert(one_marker != std::string::npos);
+    expected_one.replace(one_marker, 2, "1");
+    assert(harness.ui().timed_messages.back() == WithToastDuration(expected_one));
 }
 
 // 2026-12-10「不要时限」的另一半：默认 unverified_seconds=0 → auto 读不到字段
