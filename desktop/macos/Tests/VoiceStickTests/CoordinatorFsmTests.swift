@@ -1797,11 +1797,12 @@ func runVoiceTargetedFieldScopeCoordinatorTests() {
     h.asr.onFinal?("把上班了改成完毕")
     pumpMainRunLoop(0.6)
     checkEqual(h.field.text, "我去完毕", "fieldScope: 跨界整框替换执行")
-    // 记录已作废：尾删「删除」→ no_injection（整框域不适用旧通道）。
+    // 记录已作废：2026-12-23 起 field_scope 字段级删除兜底（「删除」= 删光标前 1 字），
+    // 不再报 no_injection（键盘平替需求）。
     h.asr.onFinal?("删除")
     pumpMainRunLoop(0.3)
-    checkEqual(h.sink.timedMessages.last, "voiceEditNoInjection",
-               "fieldScope: invalidate 后旧通道 no_injection")
+    checkEqual(h.sink.timedMessages.last, "voiceEditDeletedChars",
+               "fieldScope: invalidate 后字段级尾删兜底")
 
     // 6) 整框追问应答：无记录、字段 2 处 → 追问（wholeField）→「第二个」执行第 2 处；
     //    应答前字段变化（计数 3）→ 拒绝重说。
@@ -2251,4 +2252,109 @@ func runRemoteVoiceEditCoordinatorTests() {
     checkEqual(ht.input.pastedTexts.last, "新的内容",
                "远控选区：新文本照常粘贴（Cmd+V 自然覆盖选区）")
     checkEqual(normalProbeCalls, 0, "远控选区：普通文本输入不调探针，不毁选区")
+}
+
+func runVoiceEditFieldScopeKeyboardTests() {
+    // ---- 2026-12-23 键盘平替：字数量放开、前面 N 句、整框删除确认 ----
+    checkEqual(VoiceEditParser.parse("删除100个字", maxChars: 999)?.action,
+               .deleteLastChars(100), "fieldScope: 100 字显式数量放开")
+    check(VoiceEditParser.parse("删除100个字", maxChars: 20) == nil,
+          "fieldScope: 普通 maxChars=20 仍拒绝")
+    checkEqual(VoiceEditParser.parse("删除前面三句话")?.action,
+               .deleteFirstSentences(3), "fieldScope: 删除前面三句话")
+    checkEqual(VoiceEditParser.parse("把前面三句话删掉")?.action,
+               .deleteFirstSentences(3), "fieldScope: 把前面三句话删掉")
+    checkEqual(VoiceEditParser.parse("删除最后三句话")?.action,
+               .deleteLastSentences(3), "fieldScope: 最后三句话不受影响")
+    check(VoiceEditParser.isWholeFieldClearPhrase("删除全部"), "fieldScope: 删除全部是整框清除")
+    checkEqual(VoiceEditParser.parse("清空全部")?.action, .deleteAll, "fieldScope: 清空全部也识别为 deleteAll")
+    check(!VoiceEditParser.isWholeFieldClearPhrase("删除刚才的"), "fieldScope: 删除刚才的 不是整框清除")
+    check(VoiceEditParser.isFieldClearConfirmPhrase("确认"), "fieldScope: 确认短语")
+    check(VoiceEditParser.isFieldClearCancelPhrase("取消"), "fieldScope: 取消短语")
+    checkEqual(VoiceEditParser.leadingSentenceGraphemeCount("你好。世界！再见", sentences: 2), 6,
+               "fieldScope: 开头 2 句 grapheme 数")
+
+    let four = "第一句。第二句。第三句。第四句。"
+    let lead = VoiceEditFieldScopePlanner.plan(action: .deleteFirstSentences(3),
+        fieldText: four, caretUTF16: four.utf16.count, maxChars: 999)
+    checkEqual(lead?.charCount, 12, "fieldScope: 开头 3 句=12 grapheme")
+    checkEqual(lead?.newFieldText, "第四句。", "fieldScope: 开头 3 句后剩第四句")
+    checkEqual(lead?.backspaceCount, 0, "fieldScope: 开头句删除不走退格")
+    let tail100 = VoiceEditFieldScopePlanner.plan(action: .deleteLastChars(100),
+        fieldText: String(repeating: "字", count: 150), caretUTF16: 150, maxChars: 999)
+    checkEqual(tail100?.backspaceCount, 100, "fieldScope: 100 字计划 100 退格")
+    checkEqual(tail100?.newFieldText, String(repeating: "字", count: 50), "fieldScope: 100 字后余 50")
+    let mid = VoiceEditFieldScopePlanner.plan(action: .deleteLastChars(2),
+        fieldText: "abcde", caretUTF16: 3, maxChars: 999)
+    checkEqual(mid?.newFieldText, "ade", "fieldScope: 光标前 2 字（不删光标后）")
+
+    // 1) 无 lastInjection：字段级尾删（「删除两个字」），可连续「删除」不再 noInjection。
+    var h = makeTargetedHarness()
+    h.field.text = "一二三四五"
+    h.field.selectionLocation = 5
+    h.field.selectionLength = 0
+    h.asr.onFinal?("删除两个字")
+    pumpMainRunLoop(0.5)
+    checkEqual(h.field.text, "一二三", "fieldScope: 无记录删两个字生效")
+    checkEqual(h.sink.timedMessages.last, "voiceEditDeletedChars", "fieldScope: 字删成功 toast")
+    h.asr.onFinal?("删除")
+    pumpMainRunLoop(0.5)
+    checkEqual(h.field.text, "一二", "fieldScope: 记录清空后再说删除仍删字段末字")
+
+    // 2) 删除 100 个字（超过旧 max_chars=20）：field_scope 放开到字段。
+    var h2 = makeTargetedHarness()
+    h2.field.text = String(repeating: "字", count: 150)
+    h2.field.selectionLocation = 150
+    h2.field.selectionLength = 0
+    h2.asr.onFinal?("删除100个字")
+    pumpMainRunLoop(2.0)
+    checkEqual(h2.field.text.count, 50, "fieldScope: 删除100个字后余 50")
+    checkEqual(h2.input.sentKeyCombos.count, 100, "fieldScope: 100 个字发 100 退格")
+
+    // 3) 删除前面三句话：全选 → 粘贴新字段文本 → 读回验证。
+    var h3 = makeTargetedHarness()
+    h3.field.text = four
+    h3.field.selectionLocation = four.utf16.count
+    h3.field.selectionLength = 0
+    let f3 = h3.field
+    h3.coordinator.selectAllRemoteFocusedField = {
+        f3.selectionLocation = 0
+        f3.selectionLength = f3.text.utf16.count
+    }
+    h3.asr.onFinal?("删除前面三句话")
+    pumpMainRunLoop(1.0)
+    checkEqual(h3.field.text, "第四句。", "fieldScope: 删除前面三句话执行")
+    checkEqual(h3.sink.timedMessages.last, "voiceEditDeletedLeadingSentences",
+               "fieldScope: 开头句删除 toast")
+
+    // 4) 删除全部 → 只挂起确认，不删除；说「确认」→ 全选退格清空。
+    var h4 = makeTargetedHarness()
+    h4.field.text = "全部内容。"
+    h4.field.selectionLocation = h4.field.text.utf16.count
+    h4.field.selectionLength = 0
+    let f4 = h4.field
+    h4.coordinator.selectAllRemoteFocusedField = {
+        f4.selectionLocation = 0
+        f4.selectionLength = f4.text.utf16.count
+    }
+    h4.asr.onFinal?("删除全部")
+    pumpMainRunLoop(0.2)
+    checkEqual(h4.field.text, "全部内容。", "fieldScope: 删除全部先不删")
+    checkEqual(h4.sink.timedMessages.last, "voiceEditFieldClearConfirm", "fieldScope: 删除全部要求确认")
+    h4.asr.onFinal?("确认")
+    pumpMainRunLoop(0.4)
+    checkEqual(h4.field.text, "", "fieldScope: 确认后清空整框")
+    checkEqual(h4.sink.timedMessages.last, "voiceEditFieldCleared", "fieldScope: 清空成功 toast")
+
+    // 5) 删除全部 → 取消 → 不删。
+    var h5 = makeTargetedHarness()
+    h5.field.text = "ABC"
+    h5.field.selectionLocation = 3
+    h5.field.selectionLength = 0
+    h5.asr.onFinal?("删除全部")
+    pumpMainRunLoop(0.2)
+    h5.asr.onFinal?("取消")
+    pumpMainRunLoop(0.2)
+    checkEqual(h5.field.text, "ABC", "fieldScope: 取消后不删")
+    checkEqual(h5.sink.timedMessages.last, "voiceEditFieldClearCancelled", "fieldScope: 取消 toast")
 }

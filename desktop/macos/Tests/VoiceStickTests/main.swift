@@ -69,6 +69,7 @@ runVoiceTargetedFieldScopeCoordinatorTests()
 runVoiceEditCaretFallbackCoordinatorTests()
 runVoiceEditUndoCoordinatorTests()
 runRemoteVoiceEditCoordinatorTests()
+runVoiceEditFieldScopeKeyboardTests()
 runRemoteDesktopClipboardTests()
 runMenuRebuildGateTests()
 

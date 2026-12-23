@@ -249,6 +249,15 @@ public final class VoiceStickCoordinator {
     private var pendingClarification: PendingVoiceEditClarification?
     /// 追问有效窗（秒）：用户看到提示后开口说「第二个」的余量。
     private let kVoiceEditClarificationTimeout: TimeInterval = 20
+
+    /// 2026-12-23：「删除全部」→ 挂起等「确认」。只说删除全部绝不直接清框。
+    private struct PendingFieldClear {
+        let appBundleID: String?
+        let createdAt: Date
+        let generation: Int
+    }
+    private var pendingFieldClear: PendingFieldClear?
+    private let kFieldClearConfirmTimeout: TimeInterval = 20
     /// 批次 2 交付 E：上下文撤销记录——最近一次成功语音编辑（targeted 替换/删除、
     /// 尾删）的编辑后字段快照与还原区间。「撤销/撤回(刚才的)」在 30 秒内、同前台
     /// 应用、且当前字段全文 == postEditFieldText（严格相等，宁拒勿错）时执行还原；
@@ -2225,6 +2234,8 @@ public final class VoiceStickCoordinator {
         guard !pastedFinalText else { return }
         // 批次 2 交付 B：追问「第几个」的序数应答最优先（早于旧解析器与 targeted
         // 拦截；非应答一律放行，标点独词路径不受影响——收口仍在 finishWithRefinedText）。
+        // 2026-12-23：「删除全部」的「确认」应答最优先（早于旧解析器与 targeted 拦截）。
+        if handlePendingFieldClearIfMatched(text) { return }
         if handlePendingClarificationIfMatched(text) { return }
         // 语音编辑指令拦截（方案 §5.6/§4 关键原则 1）：必须在 beginSessionHistory /
         // 精修 / 翻译 / 粘贴之前判定；命中即整轮按命令处理并 return（不粘贴、不写历史）。
@@ -3154,8 +3165,10 @@ public final class VoiceStickCoordinator {
         guard settings.enabled else { return false }
         // 仅 focused_app 生效（决策点 D7）：字幕/微信输入法模式按原链路处理，不拦截。
         guard outputProfile(for: activeDeviceID).target == .focusedApp else { return false }
+        // 2026-12-23：field_scope（键盘平替）放开显式数量到 999（「删除100个字」）。
+        let parseMaxChars = settings.fieldScope ? max(settings.maxChars, 999) : settings.maxChars
         guard let command = VoiceEditParser.parse(
-            text, defaultChars: settings.defaultChars, maxChars: settings.maxChars
+            text, defaultChars: settings.defaultChars, maxChars: parseMaxChars
         ) else { return false }
 
         // 批次 2 交付 E：「撤销/撤回(刚才的)」按上下文分流——有可用撤销记录时优先
@@ -3220,9 +3233,68 @@ public final class VoiceStickCoordinator {
             return true
         }
 
+        // 2026-12-23：整框「删除全部」→ 只说口令不直接删，先挂起等「确认」。
+        if command.action == .deleteAll, VoiceEditParser.isWholeFieldClearPhrase(text) {
+            pendingFieldClear = PendingFieldClear(
+                appBundleID: frontmostAppBundleID?(), createdAt: Date(),
+                generation: voiceEditGeneration)
+            pendingClarification = nil
+            finishVoiceEditCommandRound()
+            NSLog("voice_edit command=field_clear_pending field_len=%d", fieldState?.text.utf16.count ?? -1)
+            statusController.showTimedMessage(
+                voiceEditText("voiceEditFieldClearConfirm"), duration: 2.5,
+                deviceID: activeDeviceID)
+            return true
+        }
+
+        // 2026-12-23 键盘平替：field_scope 开且字段可读 → 不依赖 lastInjection 的
+        // 字段级删除（删除100个字 / 删除前面三句话 / 记录用完后继续删除）。
+        // 既有 anchor 通道优先；只有它必败/不够时才走新 planner：
+        //   - 新增的 deleteFirstSentences；
+        //   - 显式数量超过 maxChars（100 个字）或超过剩余 remainingText 长度；
+        //   - lastInjection 不存在 / remaining 已空；
+        //   - evaluateVoiceEditCommand 返回可降级的 failure 时。
+        let fieldScopeCap = max(settings.maxChars, 999)
+        var fieldScopePlan: VoiceEditFieldScopePlan?
+        if settings.fieldScope, let state = fieldState,
+           (state.selectionLength ?? 0) == 0, let caret = state.caretUTF16 {
+            fieldScopePlan = VoiceEditFieldScopePlanner.plan(
+                action: command.action, fieldText: state.text, caretUTF16: caret,
+                maxChars: fieldScopeCap)
+        }
+        let mustUseFieldScope: Bool = {
+            if case .deleteFirstSentences = command.action { return true }
+            if lastInjection == nil || lastInjection?.remainingText.isEmpty == true { return true }
+            if case .deleteLastChars(let n) = command.action, n > settings.maxChars { return true }
+            if case .deleteLastChars(let n) = command.action,
+               n > (lastInjection?.remainingText.count ?? 0) { return true }
+            return false
+        }()
+        if mustUseFieldScope, let fieldScopePlan {
+            finishVoiceEditCommandRound()
+            NSLog("voice_edit field_scope action=%@ char_count=%d backspace=%d new_len=%d",
+                  describeVoiceEditCommand(command), fieldScopePlan.charCount,
+                  fieldScopePlan.backspaceCount, fieldScopePlan.newFieldText.utf16.count)
+            executeVoiceEditFieldScopePlan(fieldScopePlan, command: command,
+                                           generation: voiceEditGeneration)
+            return true
+        }
+
         let result = evaluateVoiceEditCommand(
             command, settings: settings, fieldState: fieldState)
         let commandDescription = describeVoiceEditCommand(command)
+
+        // 旧锚定通道失败时，再给 field_scope 字段级删除一次机会（键盘平替）。
+        if case .failure(let code) = result, let fieldScopePlan,
+           [.noInjection, .fieldMismatch, .anchorAmbiguous, .verifyUnavailable].contains(code) {
+            finishVoiceEditCommandRound()
+            NSLog("voice_edit field_scope action=%@ char_count=%d backspace=%d new_len=%d (fallback from %@)",
+                  describeVoiceEditCommand(command), fieldScopePlan.charCount,
+                  fieldScopePlan.backspaceCount, fieldScopePlan.newFieldText.utf16.count, code.rawValue)
+            executeVoiceEditFieldScopePlan(fieldScopePlan, command: command,
+                                           generation: voiceEditGeneration)
+            return true
+        }
 
         // 收尾先做（命令轮不新增状态，方案 §8.1）：计划/记录已在上面算好；
         // toast 必须在收尾之后，避免被 hideOverlay 吞掉。
@@ -3573,6 +3645,7 @@ public final class VoiceStickCoordinator {
         switch command.action {
         case .deleteLastChars(let count): return "deleteLastChars(\(count))"
         case .deleteLastSentences(let count): return "deleteLastSentences(\(count))"
+        case .deleteFirstSentences(let count): return "deleteFirstSentences(\(count))"
         case .deleteAll: return "deleteAll"
         }
     }
@@ -3615,6 +3688,10 @@ public final class VoiceStickCoordinator {
             message = count == 1
                 ? voiceEditText("voiceEditDeletedSentenceOne")
                 : voiceEditText("voiceEditDeletedSentences", count: count)
+        case .deleteFirstSentences(let count):
+            message = count == 1
+                ? voiceEditText("voiceEditDeletedLeadingSentenceOne")
+                : voiceEditText("voiceEditDeletedLeadingSentences", count: count)
         case .deleteAll:
             message = voiceEditText("voiceEditDeletedAll")
         }
@@ -3787,6 +3864,171 @@ public final class VoiceStickCoordinator {
     private func voiceEditTextCountText(_ key: String, _ count: Int, _ text: String) -> String {
         let format = trText?(key) ?? key
         return String(format: format, count, text)
+    }
+
+    // ---- 2026-12-23 键盘平替：整框删除确认 + field_scope 删除 ----
+
+    /// 「删除全部」后挂起；下一句「确认」→ 清空输入框；「取消」/超时/换应用/其他话 → 放弃。
+    private func handlePendingFieldClearIfMatched(_ text: String) -> Bool {
+        guard let pending = pendingFieldClear else { return false }
+        let expired = Date().timeIntervalSince(pending.createdAt) > kFieldClearConfirmTimeout
+        let appChanged = frontmostAppBundleID?() != pending.appBundleID
+        let staleGeneration = pending.generation != voiceEditGeneration
+        if expired || appChanged || staleGeneration {
+            pendingFieldClear = nil
+            return false
+        }
+        if VoiceEditParser.isFieldClearConfirmPhrase(text) {
+            pendingFieldClear = nil
+            pastedFinalText = true
+            pendingClarification = nil
+            finishEditTracking(status: EditTrackingStatus.skipped, editedSpan: nil)
+            cancelStreamingRefinement()
+            finishVoiceEditCommandRound()
+            NSLog("voice_edit field_clear confirm")
+            executeFieldClearAll(generation: pending.generation)
+            return true
+        }
+        if VoiceEditParser.isFieldClearCancelPhrase(text) {
+            pendingFieldClear = nil
+            pastedFinalText = true
+            pendingClarification = nil
+            finishEditTracking(status: EditTrackingStatus.skipped, editedSpan: nil)
+            cancelStreamingRefinement()
+            finishVoiceEditCommandRound()
+            NSLog("voice_edit field_clear cancelled")
+            statusController.showTimedMessage(
+                voiceEditText("voiceEditFieldClearCancelled"), duration: 2.0,
+                deviceID: activeDeviceID)
+            return true
+        }
+        pendingFieldClear = nil   // 不是应答：清挂起，放行本轮正常链路
+        return false
+    }
+
+    /// 确认后清空整个字段：Cmd+A（真实 modifier 事件）→ 0.05s → Backspace。
+    private func executeFieldClearAll(generation: Int) {
+        guard generation == voiceEditGeneration else { return }
+        guard isProcessTrusted?() ?? false else {
+            logVoiceEditFailure(stage: "focused_element", code: VoiceEditFailureCode.accessibilityDenied.rawValue)
+            showVoiceEditFailureToast(.accessibilityDenied)
+            return
+        }
+        guard let selectAll = selectAllRemoteFocusedField,
+              let backspace = KeySpec.parse("backspace") else {
+            logVoiceEditFailure(stage: "focused_element", code: VoiceEditFailureCode.verifyUnavailable.rawValue)
+            showVoiceEditFailureToast(.verifyUnavailable)
+            return
+        }
+        selectAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, generation == self.voiceEditGeneration else { return }
+            self.inputInjector.sendKeyCombo(backspace)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self, generation == self.voiceEditGeneration else { return }
+                self.lastInjection = nil
+                self.lastVoiceEdit = nil
+                self.voiceEditGeneration += 1
+                NSLog("voice_edit field_clear result=ok")
+                self.statusController.showTimedMessage(
+                    self.voiceEditText("voiceEditFieldCleared"), duration: 2.0,
+                    deviceID: self.activeDeviceID)
+            }
+        }
+    }
+
+    /// field_scope 删除的落点：尾删计数 >0 直接连发退格；否则（删开头句）整框重写。
+    private func executeVoiceEditFieldScopePlan(
+        _ plan: VoiceEditFieldScopePlan, command: VoiceEditCommand, generation: Int
+    ) {
+        guard generation == voiceEditGeneration else { return }
+        guard isProcessTrusted?() ?? false else {
+            logVoiceEditFailure(stage: "focused_element", code: VoiceEditFailureCode.accessibilityDenied.rawValue)
+            showVoiceEditFailureToast(.accessibilityDenied)
+            return
+        }
+        if plan.backspaceCount > 0 {
+            injectVoiceEditBackspaces(plan.backspaceCount) { [weak self] in
+                guard let self else { return }
+                self.lastInjection = nil
+                self.lastVoiceEdit = nil
+                self.voiceEditGeneration += 1
+                NSLog("voice_edit field_scope result=ok action=%@ char_count=%d backspace=%d",
+                      self.describeVoiceEditCommand(command), plan.charCount, plan.backspaceCount)
+                self.showVoiceEditFieldScopeSuccessToast(command: command, charCount: plan.charCount)
+            }
+            return
+        }
+        executeVoiceEditFieldRewrite(plan, command: command, generation: generation)
+    }
+
+    private let kVoiceEditFieldRewriteVerifyDelays: [TimeInterval] = [0.1, 0.2, 0.4]
+
+    /// 删开头 N 句：全选 → paste 新字段文本 → 探针读回确认。
+    private func executeVoiceEditFieldRewrite(
+        _ plan: VoiceEditFieldScopePlan, command: VoiceEditCommand, generation: Int
+    ) {
+        guard let selectAll = selectAllRemoteFocusedField else {
+            logVoiceEditFailure(stage: "focused_element", code: VoiceEditFailureCode.verifyUnavailable.rawValue)
+            showVoiceEditFailureToast(.verifyUnavailable)
+            return
+        }
+        selectAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self, generation == self.voiceEditGeneration else { return }
+            self.inputInjector.paste(text: plan.newFieldText, pressEnter: false)
+            let settle = RemoteDesktopClipboard.settleDelay(for: self.frontmostAppBundleID?())
+            DispatchQueue.main.asyncAfter(deadline: .now() + settle + 0.15) { [weak self] in
+                self?.finalizeVoiceEditFieldRewrite(plan, command: command,
+                                                    generation: generation, attempt: 0)
+            }
+        }
+    }
+
+    private func finalizeVoiceEditFieldRewrite(
+        _ plan: VoiceEditFieldScopePlan, command: VoiceEditCommand, generation: Int, attempt: Int
+    ) {
+        guard generation == voiceEditGeneration else { return }
+        let state = readFocusedFieldStateForVoiceEdit(allowRemoteProbe: true)
+        if state?.text == plan.newFieldText {
+            lastInjection = nil
+            lastVoiceEdit = nil
+            voiceEditGeneration += 1
+            NSLog("voice_edit field_scope result=ok action=%@ char_count=%d",
+                  describeVoiceEditCommand(command), plan.charCount)
+            showVoiceEditFieldScopeSuccessToast(command: command, charCount: plan.charCount)
+            return
+        }
+        if attempt < kVoiceEditFieldRewriteVerifyDelays.count {
+            DispatchQueue.main.asyncAfter(deadline: .now() + kVoiceEditFieldRewriteVerifyDelays[attempt]) { [weak self] in
+                self?.finalizeVoiceEditFieldRewrite(plan, command: command,
+                                                    generation: generation, attempt: attempt + 1)
+            }
+            return
+        }
+        NSLog("voice_edit field_scope verify unconfirmed expected_len=%d actual_len=%d",
+              plan.newFieldText.utf8.count, state?.text.utf8.count ?? -1)
+        logVoiceEditFailure(stage: "field_text", code: VoiceEditFailureCode.fieldMismatch.rawValue)
+        showVoiceEditFailureToast(.fieldMismatch)
+    }
+
+    private func showVoiceEditFieldScopeSuccessToast(command: VoiceEditCommand, charCount: Int) {
+        let message: String
+        switch command.action {
+        case .deleteLastChars:
+            message = voiceEditText("voiceEditDeletedChars", count: charCount)
+        case .deleteLastSentences(let count):
+            message = count == 1
+                ? voiceEditText("voiceEditDeletedSentenceOne")
+                : voiceEditText("voiceEditDeletedSentences", count: count)
+        case .deleteFirstSentences(let count):
+            message = count == 1
+                ? voiceEditText("voiceEditDeletedLeadingSentenceOne")
+                : voiceEditText("voiceEditDeletedLeadingSentences", count: count)
+        case .deleteAll:
+            message = voiceEditText("voiceEditFieldCleared")
+        }
+        statusController.showTimedMessage(message, duration: 2.0, deviceID: activeDeviceID)
     }
 
     // ---- 批次 2 交付 B：追问「第几个」状态机 ----

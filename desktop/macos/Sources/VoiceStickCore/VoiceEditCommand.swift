@@ -28,6 +28,8 @@ public enum VoiceEditAction: Equatable {
     case deleteLastChars(Int)
     /// 删除最后 N 句（句子边界见哨兵集合）。
     case deleteLastSentences(Int)
+    /// 删除最前面 N 句（2026-12-23：键盘平替——「删除前面三句话」）。
+    case deleteFirstSentences(Int)
     /// 删除本次注入剩余的整段文本。
     case deleteAll
 }
@@ -180,6 +182,8 @@ public enum VoiceEditParser {
     ]
     /// 兜底动词（末尾动词句式）不含「删」以外的特殊限制；「删」同样要求显式数量。
     private static let positionWords: [String] = ["最后", "末尾", "结尾", "后面"]
+    /// 开头位置词（2026-12-23）：命中 → 句级动作为 deleteFirstSentences。
+    private static let leadingPositionWords: [String] = ["最前面", "最开始", "开头", "前面", "前边", "前"]
     private static let demonstratives: [String] = ["这", "那"]
     private static let classifiers: [String] = ["个"]
     private static let charUnits: [String] = ["字符", "汉字", "文字", "字"]
@@ -313,6 +317,11 @@ public enum VoiceEditParser {
         if selectionDeleteForms.contains(bare) {
             return VoiceEditCommand(action: .deleteLastChars(defaultCount), source: .defaultCount)
         }
+        // 1c) 2026-12-23 整框清空短语（「清空全部」「删除所有内容」等）→ 同 deleteAll；
+        // coordinator 用 isWholeFieldClearPhrase 另起确认流程（不在该白名单的 deleteAll 不变）。
+        if wholeFieldClearForms.contains(bare) {
+            return VoiceEditCommand(action: .deleteAll, source: .all)
+        }
         // 2) 整段删除白名单（撤销/撤回/清空/删除本次输入…）。
         if deleteAllForms.contains(bare) {
             return VoiceEditCommand(action: .deleteAll, source: .all)
@@ -361,6 +370,22 @@ public enum VoiceEditParser {
         return chars.count - start
     }
 
+    /// 开头 N 句的 grapheme 数（2026-12-23「删除前面三句话」）：从文首逐句消费，
+    /// 每句 = 内容 + 连续句末分隔符；句数超出时返回全文长度。
+    public static func leadingSentenceGraphemeCount(_ text: String, sentences: Int) -> Int {
+        guard sentences > 0 else { return 0 }
+        let chars = Array(text)
+        guard !chars.isEmpty else { return 0 }
+        var index = 0
+        var taken = 0
+        while index < chars.count, taken < sentences {
+            while index < chars.count, !sentenceTerminators.contains(chars[index]) { index += 1 }
+            while index < chars.count, sentenceTerminators.contains(chars[index]) { index += 1 }
+            taken += 1
+        }
+        return index
+    }
+
     // ---- 语法组合 ----
 
     /// 动宾式：VERB [POS] [DEMON] [QTY] [个] UNIT（整句消费完）。
@@ -396,21 +421,22 @@ public enum VoiceEditParser {
 
     /// 解析 [POS] [DEMON] [QTY] [个] UNIT；数量对「字」类单位必填、对「句」类可缺省 1。
     private static func parseObject(_ chars: [Character], _ index: inout Int, limit: Int) -> ObjectMatch? {
-        _ = matchFirstToken(chars, &index, positionWords)
+        let leading = matchFirstToken(chars, &index, leadingPositionWords) != nil
+        if !leading { _ = matchFirstToken(chars, &index, positionWords) }
         _ = matchFirstToken(chars, &index, demonstratives)
         let quantity = parseNumber(chars, &index)
         _ = matchFirstToken(chars, &index, classifiers)
         let hadQuantity = quantity != nil
 
         if matchFirstToken(chars, &index, charUnits) != nil {
-            guard let quantity, (1...limit).contains(quantity) else { return nil }
+            guard !leading, let quantity, (1...limit).contains(quantity) else { return nil }
             return ObjectMatch(action: .deleteLastChars(quantity), source: .explicitCount,
                                hadQuantity: true)
         }
         if matchFirstToken(chars, &index, sentenceUnits) != nil {
             let count = quantity ?? 1
             guard (1...limit).contains(count) else { return nil }
-            return ObjectMatch(action: .deleteLastSentences(count),
+            return ObjectMatch(action: leading ? .deleteFirstSentences(count) : .deleteLastSentences(count),
                                source: hadQuantity ? .explicitCount : .defaultCount,
                                hadQuantity: hadQuantity)
         }
@@ -665,6 +691,10 @@ public enum VoiceEditPlanner {
                 effectiveText, sentences: max(0, count))
         case .deleteAll:
             targetChars = effectiveChars.count
+        case .deleteFirstSentences:
+            // 「删除前面 N 句」是 field_scope 专用（coordinator 已前置路由，按文首算），
+            // 不走 remaining 锚定/尾删通道。
+            return .failure(.fieldMismatch)
         }
         // 不越过注入边界：N 永远 clamp 到 effectiveText 的 grapheme 数。
         let deleteChars = min(targetChars, effectiveChars.count)
@@ -702,6 +732,8 @@ public enum VoiceEditPlanner {
                 String(remaining), sentences: max(0, count))
         case .deleteAll:
             targetChars = remaining.count
+        case .deleteFirstSentences:
+            return .failure(.fieldMismatch)
         }
         let deleteChars = min(targetChars, remaining.count)
         guard deleteChars > 0 else { return .failure(.noInjection) }
@@ -738,6 +770,8 @@ public enum VoiceEditPlanner {
                 prefix, sentences: max(0, count))
         case .deleteAll:
             return .failure(fallbackFailure)   // 不降级（调用方已过滤，防御）
+        case .deleteFirstSentences:
+            return .failure(fallbackFailure)
         }
         let deleteChars = min(targetChars, prefix.count)
         guard deleteChars > 0 else { return .failure(fallbackFailure) }
@@ -752,5 +786,92 @@ public enum VoiceEditPlanner {
             needsCaretMove: false,
             caretFallback: true
         ))
+    }
+}
+
+// ---- 2026-12-23 键盘平替：不依赖 LastInjection 的字段级删除计划 ----
+
+/// 字段级删除计划（field_scope 开启 + 字段可读 + 无选区时使用）。
+/// 与 VoiceEditDeletionPlan 不同：它不锚定 lastInjection 的 remainingText，素材就是
+/// 整个当前字段（`fieldText`）与光标（`caretUTF16`）。
+public struct VoiceEditFieldScopePlan: Equatable {
+    public let action: VoiceEditAction
+    public let charCount: Int
+    public let newFieldText: String
+    /// >0：可直接在光标前连发 N 次退格（尾删字/句）。
+    /// 0：不能用退格（删开头句）→ 协调器整框重写。
+    public let backspaceCount: Int
+
+    public init(action: VoiceEditAction, charCount: Int, newFieldText: String, backspaceCount: Int) {
+        self.action = action
+        self.charCount = charCount
+        self.newFieldText = newFieldText
+        self.backspaceCount = backspaceCount
+    }
+}
+
+public enum VoiceEditFieldScopePlanner {
+    /// 从字段全文 + 光标计算删除计划；nil = 当前动作不适用/没得删。
+    /// - deleteLastChars / deleteLastSentences：删光标前 N 字/句（按 grapheme，
+    ///   clamp 到光标前文本；maxChars 由调用方按 field_scope 放宽）。
+    /// - deleteFirstSentences：删文首 N 句（`backspaceCount=0`，走整框重写）。
+    /// - deleteAll：由确认后的全选删除单独处理，不走此函数。
+    public static func plan(action: VoiceEditAction, fieldText: String, caretUTF16: Int, maxChars: Int) -> VoiceEditFieldScopePlan? {
+        let utf16 = Array(fieldText.utf16)
+        let clamped = min(max(0, caretUTF16), utf16.count)
+        let prefix = String(decoding: utf16[0..<clamped], as: UTF16.self)
+        let suffix = String(decoding: utf16[clamped...], as: UTF16.self)
+        let cap = max(1, maxChars)
+        switch action {
+        case .deleteLastChars(let count):
+            let take = min(min(max(0, count), cap), prefix.count)
+            guard take > 0 else { return nil }
+            return VoiceEditFieldScopePlan(action: action, charCount: take,
+                newFieldText: String(prefix.dropLast(take)) + suffix, backspaceCount: take)
+        case .deleteLastSentences(let count):
+            let take = VoiceEditParser.trailingSentenceGraphemeCount(prefix, sentences: max(0, count))
+            guard take > 0 else { return nil }
+            return VoiceEditFieldScopePlan(action: action, charCount: take,
+                newFieldText: String(prefix.dropLast(take)) + suffix, backspaceCount: take)
+        case .deleteFirstSentences(let count):
+            let take = VoiceEditParser.leadingSentenceGraphemeCount(fieldText, sentences: max(0, count))
+            guard take > 0 else { return nil }
+            return VoiceEditFieldScopePlan(action: action, charCount: take,
+                newFieldText: String(fieldText.dropFirst(take)), backspaceCount: 0)
+        case .deleteAll:
+            return nil
+        }
+    }
+}
+
+extension VoiceEditParser {
+    private static let wholeFieldClearForms: Set<String> = [
+        "删除全部", "删除全部内容", "全部删除", "全部删掉", "删除所有", "删除所有内容",
+        "全部清空", "清空全部", "清空所有", "清空所有内容", "清空内容", "清空",
+        "清除全部", "全部清除", "全部清掉", "清除所有内容", "删除全部文字"
+    ]
+
+    /// 与 parse 同口径：去尾标点/空白/全角数字，再剥礼貌前缀与语气尾。
+    private static func stripPoliteness(_ text: String) -> String {
+        var s = normalize(text)
+        if let prefix = politePrefixes.first(where: { s.hasPrefix($0) }) {
+            s.removeFirst(prefix.count)
+        }
+        while let last = s.last, trailingParticles.contains(last) { s.removeLast() }
+        return s
+    }
+
+    /// 「删除全部」→ 清空当前输入框全部内容（2026-12-23，需再说「确认」）。
+    public static func isWholeFieldClearPhrase(_ text: String) -> Bool {
+        wholeFieldClearForms.contains(stripPoliteness(text))
+    }
+
+    /// 清空确认/取消应答（整句）。
+    public static func isFieldClearConfirmPhrase(_ text: String) -> Bool {
+        ["确认", "确定", "确认删除", "确认删除全部", "确认清空", "确认清除", "是的", "是", "对"].contains(stripPoliteness(text))
+    }
+
+    public static func isFieldClearCancelPhrase(_ text: String) -> Bool {
+        ["取消", "取消删除", "算了", "不删了", "不要", "不用了"].contains(stripPoliteness(text))
     }
 }

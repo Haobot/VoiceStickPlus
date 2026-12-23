@@ -145,3 +145,20 @@ InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 res
   4. Parser 新增 `selectionDeleteForms` 白名单（删除选中内容 / 选中删除内容 / 删掉选中的文字 / 把选中的内容删掉… → 同裸删除 action `.deleteLastChars(defaultCount)`）：有选区 → 上游 selectionDeleteEligible 先命中；无选区 → 依旧默认尾删。用户 08:48 说过的两条现可识别。
 - 验证：`cd desktop/macos && swift run --arch arm64 --scratch-path .build VoiceStickTests` → **2715/2715**（新增 `selectedFieldState` 资格、选区短语解析；CoordinatorFsmTests 远控选区 → `voiceEditDeletedSelection` + 1 Backspace、普通文本 0 probe）。release 132.52s，自签安装并重启（09:19 PID 63285，已重连 VS-53A8）。**真机等用户复测。**
 - 边界：只 ToDesk 实测；若目标应用 Ctrl+C 无选区会复制别的东西，可能误判为选区（Windows 记事本没有）；无选区命令多 ~100ms。
+
+---
+
+## 追加四（2026-12-23 11:2x）：键盘平替——字段级删除 / 删除全部需确认 / 100 字 / 前面 N 句
+
+用户：「想要继续来删除的时候，会提示没有可删除的语音输入…当作键盘的平替…说删除全部就删掉输入框全部内容，但多一个提示，说确认之后再删除。还可以删除100个字、删除前面三句话」。
+
+- 日志证据：11:05 连续「删除/删掉句子」可删到 field_len=23；11:05:45 `voice_edit command=deleteLastChars(1) result=failure code=no_injection`（lastInjection.remainingText 用完后旧 L0 记录闸直接拒）。
+- 根因：`evaluateVoiceEditCommand` 第一条 guard 要 lastInjection.remainingText 非空；field_scope 只做「锚定失败」的 caretFallback，上次被 invalidate 后不会拿字段全文来删。`max_chars` 默认 20 还把「100 个字」解析拒了；parser 只有「最后/末尾/后面」没有「前面」。
+- 修（macOS）：
+  1. 新 `VoiceEditFieldScopePlanner.plan(action:fieldText:caretUTF16:maxChars:)`：不依赖 lastInjection，按整字段 + 光标算计划。尾删字/句 → backspaceCount（在光标前）；`deleteFirstSentences` → 从文首数句（新 `leadingSentenceGraphemeCount`）→ backspaceCount=0，走整框重写。
+  2. `handleVoiceEditCommandIfMatched`：field_scope 开启且字段可读/无选区时，若 `deleteFirstSentences`、`deleteLastChars(n)` 的 n>maxChars 或 n>remainingText.count、lastInjection 为空/remaining 空、或 evaluate 返回 noInjection/fieldMismatch/anchorAmbiguous/verifyUnavailable → 用 field-scope 计划。field_scope 下 parse 的 maxChars 提到 999（「删除100个字」）；成功清 lastInjection，下一次「删除」仍走 field state 可续删。
+  3. 「删除全部」：新 `wholeFieldClearForms`（删除全部/清空全部/删除所有内容…，parse → deleteAll）+ coordinator `pendingFieldClear`（20s、同应用、同 generation）：先 toast「将删除输入框里的全部内容，请说确认」；「确认」→ Cmd+A→0.05s→Backspace；「取消」→取消；其它话→清挂起放行。`删除刚才的` 不算整框清除。
+  4. `deleteFirstSentences` 的整框重写：selectAll → 0.05s → inputInjector.paste(newFieldText) → settle+0.15s → 探针读回 == newFieldText（重试 [0.1,0.2,0.4]）。tail field-scope 直接 injectVoiceEditBackspaces(n)（100 字 = 100×12ms ≈1.2s）。
+  5. 新 L10n：voiceEditDeletedLeadingSentence(s), voiceEditFieldClearConfirm/Cleared/Cancelled。
+- 验证：`swift run --arch arm64 --scratch-path .build VoiceStickTests` → **2742/2742**（新增 runVoiceEditFieldScopeKeyboardTests：parser 100字/前面3句、field planner 边界、无记录连续删除、100字、前面3句、删除全部→确认/取消）。release 149.63s；11:28 安装 PID 28354 已重连 VS-53A8。**真机待用户复测。**
+- 边界：Windows 端未改；只测 macOS；「删除全部」以外的 deleteAll 短语（删除刚才的等）保持旧语义。

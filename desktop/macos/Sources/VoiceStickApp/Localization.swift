@@ -151,6 +151,9 @@ enum L10nKey: String, CaseIterable {
     case settingsVoiceEditHint
     case voiceEditDeletedChars, voiceEditDeletedSentences, voiceEditDeletedSentenceOne
     case voiceEditDeletedAll, voiceEditUnverifiedSuffix
+    // 2026-12-23 键盘平替：整框清空确认 + 开头句删除。
+    case voiceEditDeletedLeadingSentences, voiceEditDeletedLeadingSentenceOne
+    case voiceEditFieldClearConfirm, voiceEditFieldCleared, voiceEditFieldClearCancelled
     case voiceEditNoInjection, voiceEditScopeExpired, voiceEditAppChanged, voiceEditFieldMismatch
     case voiceEditCaretNotEnd, voiceEditSelectionPresent, voiceEditVerifyUnavailable
     // 选区删除（2026-12-10「鼠标选中的内容可以删除」）。
@@ -557,6 +560,11 @@ enum Localization {
         .voiceEditDeletedSentences: "Deleted the last %d sentences",
         .voiceEditDeletedSentenceOne: "Deleted the last sentence",
         .voiceEditDeletedAll: "Deleted this dictation",
+        .voiceEditDeletedLeadingSentences: "Deleted the first %d sentences",
+        .voiceEditDeletedLeadingSentenceOne: "Deleted the first sentence",
+        .voiceEditFieldClearConfirm: "Clear the whole field? Say “confirm” to delete it all",
+        .voiceEditFieldCleared: "Cleared the whole field",
+        .voiceEditFieldClearCancelled: "Cancelled",
         .voiceEditUnverifiedSuffix: " (cursor unverified)",
         .voiceEditNoInjection: "No voice input to delete",
         .voiceEditScopeExpired: "The last dictation expired; nothing deleted",
@@ -919,6 +927,11 @@ enum Localization {
         .voiceEditDeletedSentences: "已删除最后 %d 句",
         .voiceEditDeletedSentenceOne: "已删除最后一句",
         .voiceEditDeletedAll: "已删除本次输入",
+        .voiceEditDeletedLeadingSentences: "已删除前面 %d 句",
+        .voiceEditDeletedLeadingSentenceOne: "已删除前面的一句",
+        .voiceEditFieldClearConfirm: "将删除输入框里的全部内容，请说「确认」",
+        .voiceEditFieldCleared: "已删除输入框里的全部内容",
+        .voiceEditFieldClearCancelled: "已取消删除",
         .voiceEditUnverifiedSuffix: "（未校验光标）",
         .voiceEditNoInjection: "没有可删除的语音输入",
         .voiceEditScopeExpired: "最近一次语音输入已过期，未删除",
