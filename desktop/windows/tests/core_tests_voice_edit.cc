@@ -21,6 +21,7 @@
 
 #include "voice_edit_anchor.h"
 #include "feedback_wake.h"
+#include "short_utterance_punctuation.h"
 #include "voice_targeted_domain.h"
 #include "voice_targeted_edit.h"
 
@@ -1115,6 +1116,7 @@ public:
     FakeInputInjector& input() { return input_; }
     VoiceEditFakeForegroundProbe& probe() { return *probe_; }
     VoiceEditFakeFocusReader& focus() { return *focus_; }
+    VoiceStickCoordinator& coordinator() { return *coordinator_; }
     UiLanguage language() const { return EffectiveUiLanguage(config_.ui_language); }
 
     bool PumpOnce() {
@@ -2642,6 +2644,63 @@ void TestTargetedCoordinatorLongDocLengtheningReplace() {
 // 与 macOS Tests/VoiceStickTests/VoiceTargetedEditTests.swift 使用同一张向量表
 //（VoiceTargetedEdit.swift <-> voice_targeted_edit.cc 语法表逐字一致）。
 
+// 2026-12-23 macOS 短句去尾标点的 Windows 同向量（与 Swift 的 11 条用例一致）。
+void TestShortUtterancePunctuation() {
+    using voicestick::StripTrailingPunctuationForShortUtterance;
+    assert(StripTrailingPunctuationForShortUtterance("上海。") == "上海");
+    assert(StripTrailingPunctuationForShortUtterance("上海") == "上海");
+    assert(StripTrailingPunctuationForShortUtterance("你好！") == "你好");
+    assert(StripTrailingPunctuationForShortUtterance("hello.") == "hello");
+    assert(StripTrailingPunctuationForShortUtterance("上海……") == "上海");
+    assert(StripTrailingPunctuationForShortUtterance("。") == "。");
+    assert(StripTrailingPunctuationForShortUtterance("？！") == "？！");
+    const std::string long_text = "这是一句超过十二个字的长句子，末尾应该保留句号。";
+    assert(StripTrailingPunctuationForShortUtterance(long_text) == long_text);
+    assert(StripTrailingPunctuationForShortUtterance("上海。天气") == "上海。天气");
+    assert(StripTrailingPunctuationForShortUtterance("  上海。  ") == "上海");
+    assert(StripTrailingPunctuationForShortUtterance("句号") == "句号");
+}
+
+// 2026-12-23 macOS 键盘平替：字段级删除计划/开头 N 句/整框清空确认词表。
+void TestVoiceEditFieldScopeKeyboardLogic() {
+    const auto c100 = ParseVoiceEditCommand("删除100个字", 1, 999);
+    assert(c100 && c100->action == VoiceEditAction::kDeleteLastChars && c100->count == 100);
+    assert(!ParseVoiceEditCommand("删除100个字", 1, 20).has_value());
+    const auto leading = ParseVoiceEditCommand("删除前面三句话", 1, 999);
+    assert(leading && leading->action == VoiceEditAction::kDeleteFirstSentences &&
+           leading->count == 3);
+    const auto trailing = ParseVoiceEditCommand("把前面三句话删掉", 1, 999);
+    assert(trailing && trailing->action == VoiceEditAction::kDeleteFirstSentences &&
+           trailing->count == 3);
+    const auto last = ParseVoiceEditCommand("删除最后三句话", 1, 999);
+    assert(last && last->action == VoiceEditAction::kDeleteLastSentences && last->count == 3);
+
+    assert(IsWholeFieldClearPhrase("删除全部"));
+    assert(IsWholeFieldClearPhrase("清空全部"));
+    assert(!IsWholeFieldClearPhrase("删除刚才的"));
+    assert(IsFieldClearConfirmPhrase("确认"));
+    assert(IsFieldClearCancelPhrase("取消"));
+    assert(LeadingSentenceGraphemeCount("你好。世界！再见", 2) == 6);
+
+    const std::string four = "第一句。第二句。第三句。第四句。";
+    const auto lead_plan = PlanVoiceEditFieldScope(
+        VoiceEditCommand{VoiceEditAction::kDeleteFirstSentences, 3,
+                         VoiceEditCommandSource::kExplicitCount},
+        four, four.size(), 999);
+    assert(lead_plan && lead_plan->char_count == 12);
+    assert(lead_plan->new_field_text == "第四句。");
+    assert(lead_plan->backspace_count == 0);
+
+    std::string hundred_fifty;
+    for (int i = 0; i < 150; ++i) hundred_fifty += "字";
+    const auto tail100 = PlanVoiceEditFieldScope(
+        VoiceEditCommand{VoiceEditAction::kDeleteLastChars, 100,
+                         VoiceEditCommandSource::kExplicitCount},
+        hundred_fifty, 150, 999);
+    assert(tail100 && tail100->char_count == 100 && tail100->backspace_count == 100);
+    assert(tail100->new_field_text == hundred_fifty.substr(0, 50 * 3));
+}
+
 void ExpectTargetedCommand(std::string_view text, VoiceTargetedActionKind kind,
                            std::string_view target, std::string_view replacement,
                            VoiceTargetedPosition pos, const char* name,
@@ -3294,6 +3353,31 @@ void TestFeedbackWakeCoordinatorRequestsDraft() {
     assert(harness.PasteText("我要求反馈一下这个问题", 302));
     assert(harness.input().pasted_text == "我要求反馈一下这个问题");
 }
+
+// 2026-12-24：Wi-Fi 配网 + Wi-Fi OTA 的 Windows 协调器接线（方法/默认 manifest URL）。
+void TestWifiProvisionAndOtaCoordinator() {
+    VoiceEditHarness harness(AppConfig::Defaults());
+    harness.coordinator().ProvisionWifi("5A74", "newhome_iot", "s3cret\"\\pw");
+    assert(harness.ble().sent_wifi_provisions.size() == 1);
+    assert(std::get<0>(harness.ble().sent_wifi_provisions[0]) == "newhome_iot");
+    assert(std::get<1>(harness.ble().sent_wifi_provisions[0]) == "s3cret\"\\pw");
+    assert(std::get<2>(harness.ble().sent_wifi_provisions[0]).value() == "5A74");
+    // 凭据控制帧必须能经 cJSON 解析回来（含引号/反斜杠也不破帧）。
+    const auto provision_json = BleProtocol::WifiProvisionPayload(
+        std::get<0>(harness.ble().sent_wifi_provisions[0]),
+        std::get<1>(harness.ble().sent_wifi_provisions[0]));
+    assert(std::string(provision_json.begin(), provision_json.end()).find("s3cret") !=
+           std::string::npos);
+
+    harness.coordinator().UpdateFirmwareViaWifi("5A74");
+    assert(harness.ble().sent_wifi_otas.size() == 1);
+    assert(harness.ble().sent_wifi_otas[0].first ==
+           std::string(BleProtocol::kDefaultWifiManifestUrl));
+    assert(harness.ble().sent_wifi_otas[0].second.value() == "5A74");
+    harness.coordinator().UpdateFirmwareViaWifi("5A74", "https://example.test/m.json");
+    assert(harness.ble().sent_wifi_otas.size() == 2);
+    assert(harness.ble().sent_wifi_otas[1].first == "https://example.test/m.json");
+}
 #endif
 
 }  // namespace
@@ -3314,6 +3398,8 @@ void RunVoiceEditTests() {
     TestEnterCommandParser();
     TestFeedbackWakeMatcher();
     TestFeedbackDraftChoiceAndClamp();
+    TestShortUtterancePunctuation();
+    TestVoiceEditFieldScopeKeyboardLogic();
     TestVoiceEditSelectionDeleteAndWindow();
     TestVoiceEditAnchorLocator();
     TestVoiceEditAnchorPlanner();
@@ -3342,6 +3428,7 @@ void RunVoiceEditTests() {
     TestWinCommandCoordinatorInjectsShortcut();
     TestEnterCommandCoordinatorInjectsReturn();
     TestFeedbackWakeCoordinatorRequestsDraft();
+    TestWifiProvisionAndOtaCoordinator();
     TestVoiceEditCoordinatorStrictRejectsUnreadable();
     TestVoiceEditCoordinatorDisabledPastesNormally();
     TestVoiceEditCoordinatorElevatedForegroundSkipsPaste();

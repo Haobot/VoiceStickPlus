@@ -77,6 +77,7 @@
 #include <bcrypt.h>
 #include <thread>
 #include <utility>
+#include <tuple>
 #include <cassert>
 #include <condition_variable>
 #include <cstdio>
@@ -188,6 +189,14 @@ public:
                               const std::optional<std::string>& device_id) override {
         sent_gateway_keymap_sets.push_back(SentGatewayKeymapSet{key, software, device_id});
     }
+    void SendWifiProvision(const std::string& ssid, const std::string& password,
+                           const std::optional<std::string>& device_id) override {
+        sent_wifi_provisions.push_back(std::tuple{ssid, password, device_id});
+    }
+    void SendWifiOta(const std::string& manifest_url,
+                     const std::optional<std::string>& device_id) override {
+        sent_wifi_otas.push_back(std::pair{manifest_url, device_id});
+    }
     void SendRawControl(const std::string& json,
                         const std::optional<std::string>& device_id) override {
         sent_raw_controls.push_back(std::pair{json, device_id});
@@ -240,6 +249,10 @@ public:
     std::vector<SentGatewayKeymapSet> sent_gateway_keymap_sets;
     // 调试/自动化：原始控制帧下发（json, device_id）。
     std::vector<std::pair<std::string, std::optional<std::string>>> sent_raw_controls;
+    // Wi-Fi 配网 + Wi-Fi OTA（ssid, password, device_id）/（manifest_url, device_id）。
+    std::vector<std::tuple<std::string, std::string, std::optional<std::string>>>
+        sent_wifi_provisions;
+    std::vector<std::pair<std::string, std::optional<std::string>>> sent_wifi_otas;
 };
 
 class FakeAsrClient : public AsrClient {

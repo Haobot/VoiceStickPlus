@@ -2,6 +2,14 @@
 
 namespace voicestick {
 
+std::string_view XiaomiAtvvProtocol::RemoteKeyButtonName(std::uint8_t key) {
+    switch (key) {
+        case remote_key_mark: return "ok";
+        case remote_key_stop: return "back";
+        default: return {};
+    }
+}
+
 ByteVector XiaomiAtvvProtocol::GetCapsCommand() {
     return ByteVector{0x0A, 0x01, 0x00, 0x00, 0x03, 0x03};
 }

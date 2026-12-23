@@ -3,6 +3,7 @@
 #include "encoder_speed.h"
 #include "localization.h"
 #include "log.h"
+#include "short_utterance_punctuation.h"
 #include "spoken_punctuation.h"
 #include "voice_edit_command.h"
 #include "xiaomi_buttons.h"
@@ -359,6 +360,21 @@ void VoiceStickCoordinator::PushGatewayKeymapRoutesFor(const std::string& device
 void VoiceStickCoordinator::SendRawControl(const std::string& json) {
     LogCoordinatorLine("raw control -> " + json);
     ble_->SendRawControl(json, std::nullopt);
+}
+
+void VoiceStickCoordinator::ProvisionWifi(const std::string& device_id,
+                                          const std::string& ssid,
+                                          const std::string& password) {
+    // 凭据绝不写日志（含 SSID 也不落）；只记录已下发。
+    LogCoordinatorLine("wifi provision -> dev=VS-" + device_id);
+    ble_->SendWifiProvision(ssid, password, device_id);
+}
+
+void VoiceStickCoordinator::UpdateFirmwareViaWifi(const std::string& device_id,
+                                                   std::string_view manifest_url) {
+    LogCoordinatorLine("wifi ota -> dev=VS-" + device_id + " manifest=" +
+                       std::string(manifest_url));
+    ble_->SendWifiOta(std::string(manifest_url), device_id);
 }
 
 void VoiceStickCoordinator::ReconnectPairedDevices() {
@@ -747,6 +763,22 @@ void VoiceStickCoordinator::HandleStateEvent(const StateEvent& event, const std:
                 ui_->OnGatewayKeymapReport(keymap_report_routes_);
             }
         }
+    } else if (event.event == "wifi_status") {
+        std::string line = "wifi status dev=" + device_id + " state=" + event.wifi_state +
+                          " ssid=" + event.wifi_ssid + " ip=" + event.wifi_ip +
+                          " last_error=" + event.wifi_last_error;
+        if (event.wifi_rssi.has_value()) line += " rssi=" + std::to_string(*event.wifi_rssi);
+        if (event.wifi_radio_on.has_value())
+            line += std::string(" radio_on=") + (*event.wifi_radio_on ? "true" : "false");
+        if (event.wifi_pending.has_value())
+            line += std::string(" pending=") + (*event.wifi_pending ? "true" : "false");
+        LogCoordinatorLine(line);
+    } else if (event.event == "wifi_ota_status") {
+        LogCoordinatorLine("wifi ota status dev=" + device_id + " state=" +
+                           event.wifi_ota_state + " pct=" +
+                           std::to_string(event.wifi_ota_pct.value_or(-1)) +
+                           " version=" + event.wifi_ota_version + " error=" +
+                           event.wifi_ota_error);
     } else if (event.event == "button_down") {
         if (event.button == "primary" && event.source == "encoder") {
             HandleEncoderButtonDown(event, device_id);
@@ -2478,9 +2510,18 @@ void VoiceStickCoordinator::CancelShortRecording() {
     EnterReady("short_recording");
 }
 
-void VoiceStickCoordinator::FinishWithFinalText(const std::string& text) {
+void VoiceStickCoordinator::FinishWithFinalText(const std::string& raw_text) {
+    // 2026-12-23：短句/短语（≤12 grapheme）去掉 ASR 尾随自动标点——「上海。」→「上海」。
+    const std::string text = StripTrailingPunctuationForShortUtterance(raw_text);
+    if (text != raw_text) {
+        LogCoordinatorLine("short utterance punctuation stripped raw_len=" +
+                           std::to_string(raw_text.size()) + " out_len=" +
+                           std::to_string(text.size()));
+    }
     if (pasted_final_text_) return;
     pasted_final_text_ = true;
+    // 2026-12-23：「删除全部」的「确认」应答最优先（早于旧解析器与 targeted 拦截）。
+    if (HandlePendingFieldClearIfMatched(text)) return;
     // 批次 2 交付 B：追问「第几个」的序数应答最优先（早于旧解析器与 targeted
     // 拦截；非应答一律清 pending 放行正常链路）。
     if (HandlePendingClarificationIfMatched(text)) return;

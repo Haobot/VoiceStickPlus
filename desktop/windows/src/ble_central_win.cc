@@ -675,6 +675,63 @@ void BleCentralWin::SendGatewayKeymapSet(const std::string& key, bool software,
     }
 }
 
+void BleCentralWin::SendWifiProvision(const std::string& ssid,
+                                      const std::string& password,
+                                      const std::optional<std::string>& device_id) {
+    auto payload = BleProtocol::WifiProvisionPayload(ssid, password);
+    std::vector<std::shared_ptr<DeviceSession>> targets;
+    {
+        std::lock_guard lock(mutex_);
+        if (device_id.has_value()) {
+            auto it = sessions_by_device_id_.find(*device_id);
+            if (it != sessions_by_device_id_.end() && it->second->ready &&
+                it->second->device_class == DeviceClass::kStickS3) {
+                targets.push_back(it->second);
+            }
+        } else {
+            for (const auto& [_, session] : sessions_by_device_id_) {
+                if (session->ready && session->device_class == DeviceClass::kStickS3)
+                    targets.push_back(session);
+            }
+        }
+    }
+    if (targets.empty()) {
+        LogBleLine("wifi provision dropped: no ready StickS3 session");
+        return;
+    }
+    for (auto& session : targets) {
+        WriteControlPayloadAsync(std::move(session), payload);
+    }
+}
+
+void BleCentralWin::SendWifiOta(const std::string& manifest_url,
+                                const std::optional<std::string>& device_id) {
+    auto payload = BleProtocol::WifiOtaPayload(manifest_url);
+    std::vector<std::shared_ptr<DeviceSession>> targets;
+    {
+        std::lock_guard lock(mutex_);
+        if (device_id.has_value()) {
+            auto it = sessions_by_device_id_.find(*device_id);
+            if (it != sessions_by_device_id_.end() && it->second->ready &&
+                it->second->device_class == DeviceClass::kStickS3) {
+                targets.push_back(it->second);
+            }
+        } else {
+            for (const auto& [_, session] : sessions_by_device_id_) {
+                if (session->ready && session->device_class == DeviceClass::kStickS3)
+                    targets.push_back(session);
+            }
+        }
+    }
+    if (targets.empty()) {
+        LogBleLine("wifi ota dropped: no ready StickS3 session");
+        return;
+    }
+    for (auto& session : targets) {
+        WriteControlPayloadAsync(std::move(session), payload);
+    }
+}
+
 void BleCentralWin::SendRawControl(const std::string& json,
                                     const std::optional<std::string>& device_id) {
     if (json.empty()) return;

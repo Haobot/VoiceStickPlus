@@ -177,6 +177,19 @@ std::vector<XiaomiAtvvAction> XiaomiAtvvSession::HandleControlCommand(
             }
             break;
         }
+        case XiaomiAtvvProtocol::control_key: {
+            // 搜狗 E1 的 Mark/Stop 键（0x0E <key> <pressed>）：与语音按键状态机解耦，
+            // 直接合成 gateway_key 事件交给协调器既有按键映射/长按连发链路。
+            if (data.size() < 3) break;
+            const std::string_view name = XiaomiAtvvProtocol::RemoteKeyButtonName(data[1]);
+            if (name.empty()) break;
+            StateEvent gateway_event;
+            gateway_event.event = "gateway_key";
+            gateway_event.gateway_key = std::string(name);
+            gateway_event.gateway_pressed = data[2] != 0;
+            actions.push_back(XiaomiAtvvStateEvent{std::move(gateway_event)});
+            break;
+        }
         default:
             break;
     }

@@ -684,6 +684,26 @@ enum class StringId {
     kSettingsSubtitleFontSize,
     // 语音「我要反馈」唤醒后，LLM 梳理摘要期间的浮窗提示；只能在末尾追加。
     kFeedbackSummarizing,
+    // Wi-Fi 配网 + Wi-Fi OTA（protocol.md「Wi-Fi Provisioning & COS OTA」）；
+    // 只能在末尾追加，kStringCount 哨兵与中英双表同步更新。
+    kMenuWifiProvision,
+    kMenuWifiOta,
+    kWifiProvisionTitle,
+    kWifiProvisionMessage,
+    kWifiSsidLabel,
+    kWifiPasswordLabel,
+    kWifiProvisionEmptySsid,
+    kWifiProvisionInvalid,
+    kWifiOtaConfirmTitle,
+    kWifiOtaConfirmMessage,
+    kWifiProvisionSent,
+    kWifiOtaStarted,
+    // 2026-12-23 语音删除键盘平替（开头 N 句 + 整框清空确认）；只能在末尾追加。
+    kVoiceEditDeletedLeadingSentenceOne,
+    kVoiceEditDeletedLeadingSentences,
+    kVoiceEditFieldClearConfirm,
+    kVoiceEditFieldCleared,
+    kVoiceEditFieldClearCancelled,
 };
 
 // 返回 UTF-8 本地化文本

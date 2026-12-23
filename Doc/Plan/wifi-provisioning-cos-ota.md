@@ -98,6 +98,11 @@ voice_ble/control_cmd.c  ──(纯解析)──▶ main.c execute_control_cmd
 - `desktop/macos/Sources/VoiceStickApp/{StatusController,AppDelegate,Localization}.swift`：
   设备子菜单新增「Wi-Fi 配网...」「通过 Wi-Fi 更新固件...」；NSAlert 输入 SSID/密码
   （NSSecureTextField，浏览器不落日志）、确认 OTA；中英文文案齐全。
+- `desktop/windows/src/{win32_app,win32_app_prefs,wifi_provision_dialog,voice_stick_coordinator,ble_central_win}.*`：
+  Windows 端对齐——已连接 StickS3 的设备子菜单同样加入「Wi-Fi 配网...」「通过 Wi-Fi 更新固件...」；
+  Wi-Fi 配网模态框（SSID/密码，`ES_PASSWORD`、长度校验，凭据不写日志）→ `wifi_provision`；
+  Wi-Fi OTA 确认框 → `wifi_ota`（默认 COS manifest）；coordinator 统一日志补 `wifi_status` /
+  `wifi_ota_status`。
 
 ## 4. 状态机与关键时序
 
@@ -246,7 +251,8 @@ after manifest 83783 → fetch_headers 59255，余量充足。曾试 `SPIRAM_TRY
 3. 失败恢复验收：传错密码看 `wifi_status.state=="error"/last_error=="auth_failed"`，再传正确凭据
    能恢复连接；让 `wifi_ota` 的 manifest 给错 `ota_size` 看 `failed/ota_size_mismatch`，旧版本
    仍能启动并再次 `wifi_ota` 成功。测试时不要把 VoiceStick.app 留在运行中（会占用 BLE 控制链）。
-4. Windows 无 UI 入口时可用既有 `--control` 透传，例如：
+4. Windows 端也可从托盘设备子菜单「Wi-Fi 配网...」「通过 Wi-Fi 更新固件...」操作；
+   自动化仍可用既有 `--control` 透传，例如：
    `VoiceStick.exe --control "{\"event\":\"wifi_provision\",\"ssid\":\"SSID\",\"password\":\"PWD\"}"`，
    随后 `VoiceStick.exe --control "{\"event\":\"wifi_ota\",\"manifest_url\":\"https://dl.davenger.cloud/firmware/latest/manifest.json\"}"`。
 
@@ -255,8 +261,8 @@ after manifest 83783 → fetch_headers 59255，余量充足。曾试 `SPIRAM_TRY
 - SNTP 需要能解析/访问 `ntp.aliyun.com`；完全离线局域网需改服务器（当前硬编码），否则 HTTPS 证书
   有效期检查失败会报 `time_sync_failed`（不会绕过 TLS 校验）。
 - `wifi_status` 不包含目标分区 label（为守 240B 预算省略）；`wifi_ota_status` 不带 URL。
-- Windows 端目前只有既有 `--control <json>` 透传入口与 `BleProtocol` 构建器/解析器，尚未
-  加托盘 UI（macOS 已加设备子菜单入口）；两端的状态日志都来自 coordinator 的统一日志。
+- Windows 端已与 macOS 对齐：设备子菜单入口、配网模态框与 OTA 确认框均已加入，
+  coordinator 同样把 `wifi_status` / `wifi_ota_status` 落到统一日志；`--control <json>` 透传仍保留。
 - WPA3-SAE 已重新开启，但现场只有 transition AP 且 forcing threshold 碰到 211，实际 SAE
   握手未验；WPA2-PSK 路径已验证。企业级(WPA-Enterprise)、SoftAP 关闭（本功能只用 STA）。
   **WPA3-SAE 补测 2026-12-23 暂缓（不阻塞 OTA）；恢复条件：有 WPA3-only AP 的 SSID/密码。**

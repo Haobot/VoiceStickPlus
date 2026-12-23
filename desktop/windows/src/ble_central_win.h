@@ -56,6 +56,10 @@ public:
                                   const std::optional<std::string>& device_id) override;
     void SendGatewayKeymapSet(const std::string& key, bool software,
                               const std::optional<std::string>& device_id) override;
+    void SendWifiProvision(const std::string& ssid, const std::string& password,
+                           const std::optional<std::string>& device_id) override;
+    void SendWifiOta(const std::string& manifest_url,
+                     const std::optional<std::string>& device_id) override;
     // 原始控制帧（调试/自动化；不做语义校验，直接写 control_rx）。
     void SendRawControl(const std::string& json,
                         const std::optional<std::string>& device_id) override;

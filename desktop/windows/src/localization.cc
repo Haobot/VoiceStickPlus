@@ -10,7 +10,7 @@ namespace voicestick {
 namespace {
 
 constexpr std::size_t kStringCount =
-    static_cast<std::size_t>(StringId::kFeedbackSummarizing) + 1;
+    static_cast<std::size_t>(StringId::kVoiceEditFieldClearCancelled) + 1;
 
 using StringTable = std::array<std::string_view, kStringCount>;
 
@@ -65,6 +65,23 @@ constexpr StringTable EnglishStrings() {
     table[Index(StringId::kSettingsOutputTargetVirtualMic)] = "Virtual Microphone (app recognition)";
     table[Index(StringId::kSettingsSubtitleFontSize)] = "Subtitle font size (20-120)";
     table[Index(StringId::kFeedbackSummarizing)] = "Organizing your feedback...";
+    table[Index(StringId::kMenuWifiProvision)] = "Provision Wi-Fi...";
+    table[Index(StringId::kMenuWifiOta)] = "Update Firmware via Wi-Fi...";
+    table[Index(StringId::kWifiProvisionTitle)] = "Provision Wi-Fi";
+    table[Index(StringId::kWifiProvisionMessage)] = "Enter the SSID and password for the Stick S3. The credentials are sent over BLE and stored on the device; they are never written to the app log.";
+    table[Index(StringId::kWifiSsidLabel)] = "SSID";
+    table[Index(StringId::kWifiPasswordLabel)] = "Password";
+    table[Index(StringId::kWifiProvisionEmptySsid)] = "SSID cannot be empty.";
+    table[Index(StringId::kWifiProvisionInvalid)] = "SSID must be 1–32 bytes and the password at most 63 bytes.";
+    table[Index(StringId::kWifiOtaConfirmTitle)] = "Update Firmware via Wi-Fi";
+    table[Index(StringId::kWifiOtaConfirmMessage)] = "The Stick S3 will fetch the latest COS firmware manifest over Wi-Fi, download and verify the image, install it, then reboot. Keep the device powered during the update.";
+    table[Index(StringId::kWifiProvisionSent)] = "Wi-Fi provisioning sent";
+    table[Index(StringId::kWifiOtaStarted)] = "Wi-Fi OTA started";
+    table[Index(StringId::kVoiceEditDeletedLeadingSentenceOne)] = "Deleted the first sentence";
+    table[Index(StringId::kVoiceEditDeletedLeadingSentences)] = "Deleted the first %d sentences";
+    table[Index(StringId::kVoiceEditFieldClearConfirm)] = "Clear the whole field? Say “confirm” to delete it all";
+    table[Index(StringId::kVoiceEditFieldCleared)] = "Cleared the whole field";
+    table[Index(StringId::kVoiceEditFieldClearCancelled)] = "Cancelled";
     table[Index(StringId::kSettingsWechatHotkey)] = "Voice Hotkey";
     table[Index(StringId::kSettingsWechatVirtualMic)] = "Virtual Microphone Playback Name";
     table[Index(StringId::kSettingsWechatAutoSwitch)] = "Auto-switch default recording device during recording";
@@ -776,6 +793,23 @@ constexpr StringTable ChineseStrings() {
     table[Index(StringId::kSettingsOutputTargetVirtualMic)] = "虚拟麦克风（应用内识别）";
     table[Index(StringId::kSettingsSubtitleFontSize)] = "字幕字号（20-120）";
     table[Index(StringId::kFeedbackSummarizing)] = "正在梳理反馈…";
+    table[Index(StringId::kMenuWifiProvision)] = "Wi-Fi 配网...";
+    table[Index(StringId::kMenuWifiOta)] = "通过 Wi-Fi 更新固件...";
+    table[Index(StringId::kWifiProvisionTitle)] = "Wi-Fi 配网";
+    table[Index(StringId::kWifiProvisionMessage)] = "输入 Stick S3 要连接的 Wi-Fi 名称和密码。凭据经 BLE 下发并保存在设备上，不会写入应用日志。";
+    table[Index(StringId::kWifiSsidLabel)] = "Wi-Fi 名称";
+    table[Index(StringId::kWifiPasswordLabel)] = "密码";
+    table[Index(StringId::kWifiProvisionEmptySsid)] = "Wi-Fi 名称不能为空。";
+    table[Index(StringId::kWifiProvisionInvalid)] = "Wi-Fi 名称必须为 1–32 字节，密码最多 63 字节。";
+    table[Index(StringId::kWifiOtaConfirmTitle)] = "通过 Wi-Fi 更新固件";
+    table[Index(StringId::kWifiOtaConfirmMessage)] = "Stick S3 将经 Wi-Fi 获取 COS 最新固件清单，下载并校验固件、写入后重启。升级期间请保持供电。";
+    table[Index(StringId::kWifiProvisionSent)] = "Wi-Fi 配网已发送";
+    table[Index(StringId::kWifiOtaStarted)] = "已开始通过 Wi-Fi 更新固件";
+    table[Index(StringId::kVoiceEditDeletedLeadingSentenceOne)] = "已删除前面的一句";
+    table[Index(StringId::kVoiceEditDeletedLeadingSentences)] = "已删除前面 %d 句";
+    table[Index(StringId::kVoiceEditFieldClearConfirm)] = "将删除输入框里的全部内容，请说「确认」";
+    table[Index(StringId::kVoiceEditFieldCleared)] = "已删除输入框里的全部内容";
+    table[Index(StringId::kVoiceEditFieldClearCancelled)] = "已取消删除";
     table[Index(StringId::kSettingsWechatHotkey)] = "语音热键";
     table[Index(StringId::kSettingsWechatVirtualMic)] = "虚拟麦克风播放端名称";
     table[Index(StringId::kSettingsWechatAutoSwitch)] = "录音时自动切换默认录音设备";

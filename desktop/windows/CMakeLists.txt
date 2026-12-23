@@ -169,6 +169,7 @@ add_library(voicestick_core STATIC
     # 语音编辑指令（Doc/Plan/voice-edit-commands.md）：纯逻辑解析/删除计划（零 Win32）
     # + UIA 焦点字段读取（focus_text_reader）。
     src/voice_edit_command.cc
+    src/short_utterance_punctuation.cc
     # 语音「我要反馈」唤醒（四字关键词匹配/去唤醒词 + 摘要失败回退的纯逻辑）。
     src/feedback_wake.cc
     src/focus_text_reader.cc
@@ -372,6 +373,7 @@ add_executable(VoiceStickApp WIN32
     src/air_mouse_tuning_window.cc
     src/hotkey_settings_dialog.cc
     src/feedback_dialog.cc
+    src/wifi_provision_dialog.cc
     src/selection_hotword_manager.cc
     src/hotword_activity_dialog.cc
     src/selection_correction.cc

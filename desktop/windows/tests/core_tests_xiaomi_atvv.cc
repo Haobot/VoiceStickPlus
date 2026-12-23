@@ -625,6 +625,30 @@ void TestXiaomiAtvvServiceUuidAd() {
     assert(!BleProtocol::HasXiaomiAtvvServiceUuid(ByteVector{0x11, 0x06, 0x64}));
 }
 
+// 搜狗 E1 的 Mark/Stop 键：ATVV Control 0x0E 帧转 gateway_key（与 macOS 同向量）。
+void TestXiaomiAtvvE1ControlKey() {
+    XiaomiAtvvSession session;
+    assert(session.Start(0).size() == 1);
+    auto actions = session.HandleControlCommand(ByteVector{0x0E, 0x01, 0x01}, 5);
+    auto* event = FindAtvvEvent(actions, "gateway_key");
+    assert(event != nullptr && event->gateway_key == "ok");
+    assert(event->gateway_pressed.has_value() && *event->gateway_pressed);
+    assert(session.state() == XiaomiAtvvSessionState::kCapsRequested);
+
+    actions = session.HandleControlCommand(ByteVector{0x0E, 0x01, 0x00}, 60);
+    event = FindAtvvEvent(actions, "gateway_key");
+    assert(event != nullptr && event->gateway_key == "ok");
+    assert(event->gateway_pressed.has_value() && !*event->gateway_pressed);
+
+    session.HandleControlCommand(ByteVector{0x0B, 0x01, 0x00, 0x02, 0x03, 0x00, 0x78}, 70);
+    actions = session.HandleControlCommand(ByteVector{0x0E, 0x02, 0x01}, 100);
+    event = FindAtvvEvent(actions, "gateway_key");
+    assert(event != nullptr && event->gateway_key == "back");
+    assert(event->gateway_pressed.has_value() && *event->gateway_pressed);
+    assert(session.HandleControlCommand(ByteVector{0x0E, 0x7F, 0x01}, 120).empty());
+    assert(session.HandleControlCommand(ByteVector{0x0E, 0x01}, 121).empty());
+    assert(session.state() == XiaomiAtvvSessionState::kReady);
+}
 
 
 // Suite entry: core_tests.cc main() calls this once.
@@ -637,5 +661,5 @@ void RunXiaomiAtvvBatchTests() {
     TestXiaomiAtvvStreamStartOpensSession();
     TestXiaomiAtvvSessionEncoderResetPerSession();
     TestXiaomiAtvvServiceUuidAd();
+    TestXiaomiAtvvE1ControlKey();
 }
-

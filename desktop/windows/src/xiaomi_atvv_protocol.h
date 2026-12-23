@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
 
 namespace voicestick {
 
@@ -25,6 +26,13 @@ public:
     static constexpr std::uint8_t control_mic_open = 0x08;     // 语音键按下（请求开麦）
     static constexpr std::uint8_t control_audio_sync = 0x0a;   // ADPCM 解码器同步
     static constexpr std::uint8_t control_caps = 0x0b;         // GET_CAPS 应答
+    // 笔端（搜狗 E1）扩展：Mark/Stop 键的按下/抬起帧。布局 0E <key> <pressed>。
+    // 当作网关键消费：Mark→ok（Enter），Stop→back（Backspace，长按由按键映射连发）。
+    static constexpr std::uint8_t control_key = 0x0e;
+    static constexpr std::uint8_t remote_key_mark = 0x01;
+    static constexpr std::uint8_t remote_key_stop = 0x02;
+    // control_key 键标识 → 宿主 RemoteButton 名称（ok/back）；未知键返回空串。
+    static std::string_view RemoteKeyButtonName(std::uint8_t key);
 
     // codec 位掩码（CAPS 应答 bytes[3]，或旧版布局 bytes[4]）。
     static constexpr std::uint8_t codec_mask_8khz = 0x01;

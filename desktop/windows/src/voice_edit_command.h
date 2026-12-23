@@ -23,6 +23,7 @@ namespace voicestick {
 enum class VoiceEditAction {
     kDeleteLastChars,
     kDeleteLastSentences,
+    kDeleteFirstSentences,  // 2026-12-23 键盘平替：删除最前面 N 句
     kDeleteAll,
 };
 
@@ -108,6 +109,8 @@ std::string NormalizeVoiceEditLineBreaks(std::string_view text);
 // 句子切分（句末标点 。！？； + ASCII !?; 与换行，标点归前句；末尾残句算一句）。
 // 返回每句的 grapheme 数，长度和恒等于 GraphemeCount(归一化后的 text)。
 std::vector<std::size_t> VoiceEditSentenceGraphemes(std::string_view text);
+// 文首前 N 句的 grapheme 数（2026-12-23「删除前面三句话」）；句数超出返回全文长度。
+std::size_t LeadingSentenceGraphemeCount(std::string_view text, int sentences);
 
 // ---- L1 目标校验与删除计划 ----
 
@@ -211,6 +214,27 @@ VoiceEditPlan PlanVoiceEdit(std::string_view remaining_text, bool pressed_enter,
                             VoiceEditVerifyMode verify_mode,
                             bool unverified_allowed,
                             bool field_scope_enabled = false);
+
+// ---- 2026-12-23 键盘平替：不依赖 LastInjection 的字段级删除计划 ----
+struct VoiceEditFieldScopePlan {
+    VoiceEditAction action = VoiceEditAction::kDeleteLastChars;
+    int char_count = 0;
+    std::string new_field_text;
+    int backspace_count = 0;  // >0 直接在光标前退格；0 = 删开头句，整框重写。
+};
+
+// 从字段全文 + 光标（UTF-16 码元）计算删除计划；nullopt = 不适用/没得删。
+// deleteLastChars/deleteLastSentences 删光标前 N 字/句（clamp 到光标前文本）；
+// deleteFirstSentences 删文首 N 句（backspaceCount=0，整框重写）；deleteAll 不走此函数。
+std::optional<VoiceEditFieldScopePlan> PlanVoiceEditFieldScope(
+    const VoiceEditCommand& command, std::string_view field_text,
+    std::size_t caret_utf16, int max_chars);
+
+// 整框清空短语（「删除全部 / 清空全部 / 删除所有内容」）→ 协调器先挂起，
+// 等下一句「确认」才执行，不直接删。与 macOS VoiceEditParser 同词表。
+bool IsWholeFieldClearPhrase(std::string_view text);
+bool IsFieldClearConfirmPhrase(std::string_view text);
+bool IsFieldClearCancelPhrase(std::string_view text);
 
 // 批次 2（交付 E）：上下文撤销短语白名单（撤销/撤回/撤销刚才的/撤回刚才的）。
 bool IsVoiceEditUndoPhrase(std::string_view text);

@@ -95,6 +95,7 @@ std::string VoiceEditActionName(VoiceEditAction action) {
     switch (action) {
         case VoiceEditAction::kDeleteLastChars: return "chars";
         case VoiceEditAction::kDeleteLastSentences: return "sentences";
+        case VoiceEditAction::kDeleteFirstSentences: return "first_sentences";
         case VoiceEditAction::kDeleteAll: return "all";
     }
     return "unknown";
@@ -112,6 +113,12 @@ std::string VoiceEditResultMessage(const VoiceEditCommand& command,
             }
             return ReplaceFirstDecimal(Tr(StringId::kVoiceEditDeletedSentences, language),
                                        plan.deleted_sentences);
+        case VoiceEditAction::kDeleteFirstSentences:
+            return plan.deleted_sentences <= 1
+                       ? Tr(StringId::kVoiceEditDeletedLeadingSentenceOne, language)
+                       : ReplaceFirstDecimal(
+                             Tr(StringId::kVoiceEditDeletedLeadingSentences, language),
+                             plan.deleted_sentences);
         case VoiceEditAction::kDeleteAll:
             return Tr(StringId::kVoiceEditDeletedAll, language);
     }
@@ -988,6 +995,215 @@ void VoiceStickCoordinator::StartVoiceEditSelectionDelete(std::uint64_t generati
     }).detach();
 }
 
+
+// ================== 2026-12-23 键盘平替：field_scope 字段级删除 + 整框清空确认 ==================
+
+std::string VoiceStickCoordinator::VoiceEditFieldScopeSuccessMessage(
+    const VoiceEditCommand& command, int char_count, UiLanguage language) const {
+    switch (command.action) {
+        case VoiceEditAction::kDeleteLastChars:
+            return ReplaceFirstDecimal(Tr(StringId::kVoiceEditDeletedChars, language),
+                                       char_count);
+        case VoiceEditAction::kDeleteLastSentences:
+            return command.count <= 1
+                       ? Tr(StringId::kVoiceEditDeletedSentence, language)
+                       : ReplaceFirstDecimal(
+                             Tr(StringId::kVoiceEditDeletedSentences, language),
+                             command.count);
+        case VoiceEditAction::kDeleteFirstSentences:
+            return command.count <= 1
+                       ? Tr(StringId::kVoiceEditDeletedLeadingSentenceOne, language)
+                       : ReplaceFirstDecimal(
+                             Tr(StringId::kVoiceEditDeletedLeadingSentences, language),
+                             command.count);
+        case VoiceEditAction::kDeleteAll:
+            return Tr(StringId::kVoiceEditFieldCleared, language);
+    }
+    return {};
+}
+
+void VoiceStickCoordinator::ExecuteVoiceEditFieldScopePlan(
+    const VoiceEditFieldScopePlan& plan, const VoiceEditCommand& command,
+    std::uint64_t generation) {
+    if (generation != voice_edit_generation_) return;
+    const UiLanguage language = EffectiveUiLanguage(ConfigSnapshot()->ui_language);
+    const std::string message = VoiceEditFieldScopeSuccessMessage(command, plan.char_count, language);
+    if (plan.backspace_count > 0) {
+        StartVoiceEditFieldScopeBackspaces(plan.backspace_count, command, plan.char_count,
+                                           generation, message);
+        return;
+    }
+    ExecuteVoiceEditFieldRewrite(plan, command, generation);
+}
+
+void VoiceStickCoordinator::StartVoiceEditFieldScopeBackspaces(
+    int count, const VoiceEditCommand& command, int char_count,
+    std::uint64_t generation, std::string message) {
+    if (count <= 0) return;
+    const auto parsed = ParseKeySpec("backspace");
+    if (!parsed.has_value()) return;
+    const KeySpec backspace = *parsed;
+    const auto alive = alive_;
+    const std::string action_name = VoiceEditActionName(command.action);
+    std::thread([this, alive, count, generation, backspace, message,
+                 action_name, char_count]() {
+        for (int i = 0; i < count; ++i) {
+            if (!alive->load()) return;
+            input_injector_->SendKeyCombo(backspace);
+            if (i + 1 < count) {
+                std::this_thread::sleep_for(
+                    std::chrono::milliseconds(kVoiceEditBackspaceIntervalMs));
+            }
+        }
+        RunOnUiThread([this, alive, generation, message, action_name, char_count]() {
+            if (!alive->load()) return;
+            if (generation != voice_edit_generation_) return;
+            last_injection_.reset();
+            last_voice_edit_.reset();
+            ++voice_edit_generation_;
+            LogCoordinatorLine("voice edit field_scope result=ok action=" + action_name +
+                               " char_count=" + std::to_string(char_count));
+            ui_->ShowTimedMessage(message, kVoiceEditToastMs);
+        });
+    }).detach();
+}
+
+void VoiceStickCoordinator::ExecuteVoiceEditFieldRewrite(
+    const VoiceEditFieldScopePlan& plan, const VoiceEditCommand& command,
+    std::uint64_t generation) {
+    if (generation != voice_edit_generation_) return;
+    if (input_injector_ == nullptr) {
+        LogVoiceEditFailure("focused_element", "verify_unavailable");
+        ui_->ShowTimedMessage(
+            Tr(VoiceEditRejectMessageId(VoiceEditRejectReason::kFieldUnreadable),
+               EffectiveUiLanguage(ConfigSnapshot()->ui_language)),
+            kVoiceEditToastMs);
+        return;
+    }
+    input_injector_->ReplaceAllWithPaste(plan.new_field_text);
+    LogCoordinatorLine("voice edit field_scope rewrite action=" +
+                       VoiceEditActionName(command.action) + " chars=" +
+                       std::to_string(plan.char_count));
+    const auto alive = alive_;
+    std::thread([this, alive, plan, command, generation]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (!alive->load()) return;
+        RunOnUiThread([this, alive, plan, command, generation]() {
+            if (!alive->load()) return;
+            FinalizeVoiceEditFieldRewrite(plan, command, generation, 0);
+        });
+    }).detach();
+}
+
+void VoiceStickCoordinator::FinalizeVoiceEditFieldRewrite(
+    const VoiceEditFieldScopePlan& plan, const VoiceEditCommand& command,
+    std::uint64_t generation, int attempt) {
+    if (generation != voice_edit_generation_) return;
+    VoiceEditFieldState actual_state;
+    const bool read = ReadFieldFullTextWithFallback(&actual_state) && actual_state.readable;
+    const std::string expected = NormalizeVoiceEditLineBreaks(plan.new_field_text);
+    const std::string actual =
+        read ? NormalizeVoiceEditLineBreaks(actual_state.full_text) : std::string();
+    if (read && actual == expected) {
+        last_injection_.reset();
+        last_voice_edit_.reset();
+        ++voice_edit_generation_;
+        LogCoordinatorLine("voice edit field_scope result=ok action=" +
+                           VoiceEditActionName(command.action) + " chars=" +
+                           std::to_string(plan.char_count));
+        ui_->ShowTimedMessage(
+            VoiceEditFieldScopeSuccessMessage(command, plan.char_count,
+                                               EffectiveUiLanguage(ConfigSnapshot()->ui_language)),
+            kVoiceEditToastMs);
+        return;
+    }
+    static constexpr std::chrono::milliseconds kRewriteVerifyDelays[] = {
+        std::chrono::milliseconds(100), std::chrono::milliseconds(200),
+        std::chrono::milliseconds(400)};
+    static constexpr int kRewriteVerifyAttempts =
+        static_cast<int>(sizeof(kRewriteVerifyDelays) / sizeof(kRewriteVerifyDelays[0]));
+    if (attempt < kRewriteVerifyAttempts) {
+        const auto alive = alive_;
+        std::thread([this, alive, plan, command, generation, attempt]() {
+            std::this_thread::sleep_for(kRewriteVerifyDelays[attempt]);
+            if (!alive->load()) return;
+            RunOnUiThread([this, alive, plan, command, generation, attempt]() {
+                if (!alive->load()) return;
+                FinalizeVoiceEditFieldRewrite(plan, command, generation, attempt + 1);
+            });
+        }).detach();
+        return;
+    }
+    LogCoordinatorLine("voice edit field_scope verify unconfirmed expected_len=" +
+                       std::to_string(plan.new_field_text.size()) +
+                       " actual_len=" + std::to_string(actual.size()));
+    LogVoiceEditFailure("field_text", "field_mismatch");
+    ui_->ShowTimedMessage(
+        Tr(VoiceEditRejectMessageId(VoiceEditRejectReason::kTextMismatch),
+           EffectiveUiLanguage(ConfigSnapshot()->ui_language)),
+        kVoiceEditToastMs);
+}
+
+void VoiceStickCoordinator::ExecuteFieldClearAll(std::uint64_t generation) {
+    if (generation != voice_edit_generation_ || input_injector_ == nullptr) return;
+    input_injector_->ReplaceAllWithPaste(std::string());
+    last_injection_.reset();
+    last_voice_edit_.reset();
+    ++voice_edit_generation_;
+    LogCoordinatorLine("voice edit field_clear result=ok");
+    ui_->ShowTimedMessage(
+        Tr(StringId::kVoiceEditFieldCleared, EffectiveUiLanguage(ConfigSnapshot()->ui_language)),
+        kVoiceEditToastMs);
+}
+
+bool VoiceStickCoordinator::HandlePendingFieldClearIfMatched(const std::string& text) {
+    if (is_shutdown_) return false;
+    if (!pending_field_clear_.has_value()) return false;
+    const auto pending = *pending_field_clear_;
+    std::uintptr_t foreground_window = 0;
+    std::string foreground_process;
+    if (foreground_probe_) {
+        foreground_window = foreground_probe_->ForegroundWindow();
+        if (foreground_window != 0) {
+            foreground_process = foreground_probe_->ForegroundProcessName();
+        }
+    }
+    const auto age = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::steady_clock::now() - pending.created_at);
+    const bool app_changed = foreground_window != pending.foreground_window ||
+                             foreground_process != pending.foreground_process;
+    if (age.count() > 20 || app_changed || pending.generation != voice_edit_generation_) {
+        pending_field_clear_.reset();
+        return false;
+    }
+    const UiLanguage language = EffectiveUiLanguage(ConfigSnapshot()->ui_language);
+    if (IsFieldClearConfirmPhrase(text)) {
+        pending_field_clear_.reset();
+        pasted_final_text_ = true;
+        pending_clarification_.reset();
+        CancelStreamingRefinement();
+        FinishRecognitionCycle();
+        EnterReady("voice_edit_field_clear");
+        LogCoordinatorLine("voice edit field_clear confirm");
+        ExecuteFieldClearAll(pending.generation);
+        return true;
+    }
+    if (IsFieldClearCancelPhrase(text)) {
+        pending_field_clear_.reset();
+        pasted_final_text_ = true;
+        pending_clarification_.reset();
+        CancelStreamingRefinement();
+        FinishRecognitionCycle();
+        EnterReady("voice_edit_field_clear_cancel");
+        LogCoordinatorLine("voice edit field_clear cancelled");
+        ui_->ShowTimedMessage(Tr(StringId::kVoiceEditFieldClearCancelled, language),
+                              kVoiceEditToastMs);
+        return true;
+    }
+    pending_field_clear_.reset();
+    return false;
+}
+
 bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
     if (is_shutdown_) return false;
     // 只在 finalizing 内接受（迟到 final/取消后不误执行；watchdog 回 UI 线程后同样校验）。
@@ -1000,7 +1216,10 @@ bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
         return false;
     }
     const auto command =
-        ParseVoiceEditCommand(text, voice_edit.default_chars, voice_edit.max_chars);
+        ParseVoiceEditCommand(text, voice_edit.default_chars,
+                              voice_edit.field_scope
+                                  ? std::max(voice_edit.max_chars, 999)
+                                  : voice_edit.max_chars);
     if (!command.has_value()) return false;  // 非指令：走原链路（普通文本上屏）
 
     // 批次 2 交付 E：「撤销/撤回(刚才的)」按上下文分流——有可用撤销记录时优先
@@ -1059,6 +1278,19 @@ bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
         }
     }
 
+    // 2026-12-23：整框「删除全部」→ 只说口令不直接删，先挂起等下一句「确认」。
+    if (command->action == VoiceEditAction::kDeleteAll && IsWholeFieldClearPhrase(text)) {
+        pending_field_clear_ = PendingVoiceEditFieldClear{
+            foreground_window, foreground_process, now, voice_edit_generation_};
+        pending_clarification_.reset();
+        FinishRecognitionCycle();
+        EnterReady("voice_edit_field_clear_pending");
+        LogCoordinatorLine("voice edit command=field_clear_pending");
+        ui_->ShowTimedMessage(Tr(StringId::kVoiceEditFieldClearConfirm, language),
+                              kVoiceEditToastMs);
+        return true;
+    }
+
     // ---- 选区删除（2026-12-10「鼠标选中的内容可以删除 / 不要时限 / 不限字数」）----
     // 鼠标选中的任意长度文本 = 一次退格整段删除（天然不限字数），不依赖注入记录、
     // 不看任何时间窗。只读控件与密码框不进本分支：前者退格可能触发导航等意外行为，
@@ -1072,6 +1304,50 @@ bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
         EnterReady("voice_edit_selection");
         StartVoiceEditSelectionDelete(
             generation, Tr(StringId::kVoiceEditDeletedSelection, language));
+        return true;
+    }
+
+    // 2026-12-23 键盘平替：field_scope 开且字段可读 → 用全文 + 绝对光标做
+    // 不依赖 lastInjection 的字段级删除计划。既有 anchor 通道优先，只有它必败/
+    // 不够时才走此计划（deleteFirstSentences、100 字以上、记录为空/用完）。
+    std::optional<VoiceEditFieldScopePlan> field_scope_plan;
+    if (voice_edit.field_scope && focus_text_reader_ && field.readable &&
+        !field.is_password && !field.read_only && field.selection_collapsed) {
+        VoiceEditFieldState full_field;
+        if (focus_text_reader_->ReadFocusedFieldFullText(&full_field) &&
+            full_field.readable && !full_field.full_truncated &&
+            !full_field.is_password && full_field.selection_collapsed &&
+            full_field.caret_abs_utf16 != kCaretOutsideTail) {
+            field = std::move(full_field);
+            field_scope_plan = PlanVoiceEditFieldScope(*command, field.full_text,
+                                                        field.caret_abs_utf16,
+                                                        std::max(voice_edit.max_chars, 999));
+        }
+    }
+    bool must_use_field_scope = false;
+    if (command->action == VoiceEditAction::kDeleteFirstSentences) must_use_field_scope = true;
+    if (!last_injection_.has_value() || last_injection_->remaining_text.empty()) {
+        must_use_field_scope = true;
+    }
+    if (command->action == VoiceEditAction::kDeleteLastChars &&
+        command->count > voice_edit.max_chars) {
+        must_use_field_scope = true;
+    }
+    if (command->action == VoiceEditAction::kDeleteLastChars &&
+        last_injection_.has_value() &&
+        static_cast<std::size_t>(command->count) >
+            GraphemeCount(last_injection_->remaining_text)) {
+        must_use_field_scope = true;
+    }
+    if (must_use_field_scope && field_scope_plan.has_value()) {
+        const auto generation = voice_edit_generation_;
+        LogCoordinatorLine("voice edit field_scope action=" +
+                           VoiceEditActionName(command->action) + " char_count=" +
+                           std::to_string(field_scope_plan->char_count) + " backspace=" +
+                           std::to_string(field_scope_plan->backspace_count));
+        FinishRecognitionCycle();
+        EnterReady("voice_edit_field_scope");
+        ExecuteVoiceEditFieldScopePlan(*field_scope_plan, *command, generation);
         return true;
     }
 
@@ -1120,6 +1396,22 @@ bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
         if (reason == VoiceEditRejectReason::kUnverifiedNotAllowed &&
             voice_edit.unverified_seconds <= 0) {
             reason = VoiceEditRejectReason::kFieldUnreadable;
+        }
+        // 旧锚定通道失败时，再给 field_scope 字段级删除一次机会（键盘平替）。
+        if (voice_edit.field_scope && field_scope_plan.has_value() &&
+            (reason == VoiceEditRejectReason::kEmptyTarget ||
+             reason == VoiceEditRejectReason::kTextMismatch ||
+             reason == VoiceEditRejectReason::kAnchorAmbiguous ||
+             reason == VoiceEditRejectReason::kFieldUnreadable ||
+             reason == VoiceEditRejectReason::kUnverifiedNotAllowed)) {
+            const auto generation = voice_edit_generation_;
+            LogCoordinatorLine("voice edit field_scope fallback action=" +
+                               VoiceEditActionName(command->action) + " reason=" +
+                               std::string(VoiceEditRejectReasonName(reason)));
+            FinishRecognitionCycle();
+            EnterReady("voice_edit_field_scope");
+            ExecuteVoiceEditFieldScopePlan(*field_scope_plan, *command, generation);
+            return true;
         }
         reject_with_stage(VoiceEditRejectMessageId(reason),
                           VoiceEditRejectReasonName(reason),

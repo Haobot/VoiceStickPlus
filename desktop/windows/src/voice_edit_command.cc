@@ -38,6 +38,7 @@ constexpr std::string_view kVerbs[] = {
     "删除", "删掉", "删去", "删了", "去掉", "移除", "清除", "取消", "删",
 };
 constexpr std::string_view kPositionWords[] = {"最后", "末尾", "结尾", "后面"};
+constexpr std::string_view kLeadingPositionWords[] = {"最前面", "最开始", "开头", "前面", "前边", "前"};
 constexpr std::string_view kDemonstratives[] = {"这", "那"};
 constexpr std::string_view kClassifiers[] = {"个"};
 constexpr std::string_view kCharUnits[] = {"字符", "汉字", "文字", "字"};
@@ -230,7 +231,8 @@ struct ObjectMatch {
 // 解析 [POS] [DEMON] [QTY] [个] UNIT；数量对“字”类单位必填、对“句”类可缺省 1。
 std::optional<ObjectMatch> ParseObject(std::string_view text, std::size_t* index, int limit) {
     std::size_t pos = *index;
-    MatchFirstToken(text, &pos, kPositionWords);
+    const bool leading = MatchFirstToken(text, &pos, kLeadingPositionWords).has_value();
+    if (!leading) MatchFirstToken(text, &pos, kPositionWords);
     MatchFirstToken(text, &pos, kDemonstratives);
     const std::optional<int> quantity = ParseNumberAt(text, &pos);
     MatchFirstToken(text, &pos, kClassifiers);
@@ -238,6 +240,7 @@ std::optional<ObjectMatch> ParseObject(std::string_view text, std::size_t* index
 
     std::size_t probe = pos;
     if (MatchFirstToken(text, &probe, kCharUnits)) {
+        if (leading) return std::nullopt;
         if (!quantity.has_value()) return std::nullopt;
         if (*quantity < 1 || *quantity > limit) return std::nullopt;
         *index = probe;
@@ -249,7 +252,9 @@ std::optional<ObjectMatch> ParseObject(std::string_view text, std::size_t* index
         const int count = quantity.value_or(1);
         if (count < 1 || count > limit) return std::nullopt;
         *index = probe;
-        return ObjectMatch{VoiceEditAction::kDeleteLastSentences, count,
+        return ObjectMatch{leading ? VoiceEditAction::kDeleteFirstSentences
+                                  : VoiceEditAction::kDeleteLastSentences,
+                           count,
                            had_quantity ? VoiceEditCommandSource::kExplicitCount
                                         : VoiceEditCommandSource::kDefaultCount,
                            had_quantity};
@@ -391,6 +396,15 @@ std::vector<std::size_t> VoiceEditSentenceGraphemes(std::string_view text) {
         sentences.push_back(spans.size() - sentence_start);
     }
     return sentences;
+}
+
+std::size_t LeadingSentenceGraphemeCount(std::string_view text, int sentences) {
+    if (sentences <= 0) return 0;
+    const auto counts = VoiceEditSentenceGraphemes(text);
+    std::size_t total = 0;
+    const std::size_t take = std::min(counts.size(), static_cast<std::size_t>(sentences));
+    for (std::size_t i = 0; i < take; ++i) total += counts[i];
+    return total;
 }
 
 // ============================ 公开 API：解析器 ============================
@@ -629,6 +643,64 @@ bool IsVoiceEditUndoPhrase(std::string_view text) {
            normalized == "撤回刚才的";
 }
 
+namespace {
+
+std::string StripApprovalPoliteness(std::string_view text) {
+    std::string command = NormalizeCommandText(text);
+    if (command.empty()) return command;
+    for (const auto prefix : kPolitePrefixes) {
+        if (StartsWith(command, prefix)) {
+            command.erase(0, prefix.size());
+            break;
+        }
+    }
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto particle : kTrailingParticles) {
+            if (StripSuffix(&command, particle)) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    return command;
+}
+
+constexpr std::string_view kWholeFieldClearForms[] = {
+    "删除全部", "删除全部内容", "全部删除", "全部删掉", "删除所有", "删除所有内容",
+    "全部清空", "清空全部", "清空所有", "清空所有内容", "清空内容", "清空",
+    "清除全部", "全部清除", "全部清掉", "清除所有内容", "删除全部文字",
+};
+
+bool AnyExactForm(std::string_view text, std::span<const std::string_view> forms) {
+    for (const auto form : forms) {
+        if (text == form) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool IsWholeFieldClearPhrase(std::string_view text) {
+    return AnyExactForm(StripApprovalPoliteness(text), kWholeFieldClearForms);
+}
+
+bool IsFieldClearConfirmPhrase(std::string_view text) {
+    constexpr std::string_view kForms[] = {
+        "确认", "确定", "确认删除", "确认删除全部", "确认清空", "确认清除",
+        "是的", "是", "对",
+    };
+    return AnyExactForm(StripApprovalPoliteness(text), kForms);
+}
+
+bool IsFieldClearCancelPhrase(std::string_view text) {
+    constexpr std::string_view kForms[] = {
+        "取消", "取消删除", "算了", "不删了", "不要", "不用了",
+    };
+    return AnyExactForm(StripApprovalPoliteness(text), kForms);
+}
+
 // 选区删除资格（2026-12-10「鼠标选中的内容可以删除」）：字段可读 + 选区非空 +
 // 非密码框 + 非只读控件。密码框由读取层直接短路（readable=false），此处再判一次
 // 作纵深防御；只读控件上的退格可能触发导航等意外行为，一律不删。
@@ -840,6 +912,81 @@ VoiceEditPlan PlanVoiceEdit(std::string_view remaining_text, bool pressed_enter,
             : (field.caret_at_end && anchor_result.anchor.anchor_end == field.tail_utf16_length);
     plan.needs_caret_move = !caret_at_anchor;
     return plan;
+}
+
+namespace {
+
+std::size_t ByteOffsetAtUtf16(std::string_view text, std::size_t target_utf16) {
+    std::size_t utf16_offset = 0;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        if (utf16_offset >= target_utf16) return pos;
+        const auto decoded = DecodeUtf8(text, pos);
+        utf16_offset += decoded.value <= 0xFFFF ? 1 : 2;
+        pos += decoded.length;
+    }
+    return text.size();
+}
+
+std::string RemoveFirstGraphemes(std::string_view text, std::size_t count) {
+    const auto spans = SplitGraphemes(text);
+    if (count >= spans.size()) return {};
+    return std::string(text.substr(spans[count].offset));
+}
+
+int TrailingSentenceGraphemeCount(std::string_view text, int sentences) {
+    const auto counts = VoiceEditSentenceGraphemes(text);
+    const std::size_t take = std::min(counts.size(), static_cast<std::size_t>(std::max(0, sentences)));
+    int total = 0;
+    for (std::size_t i = counts.size() - take; i < counts.size(); ++i) {
+        total += static_cast<int>(counts[i]);
+    }
+    return total;
+}
+
+}  // namespace
+
+std::optional<VoiceEditFieldScopePlan> PlanVoiceEditFieldScope(
+    const VoiceEditCommand& command, std::string_view field_text,
+    std::size_t caret_utf16, int max_chars) {
+    const std::size_t clamped = std::min(caret_utf16, Utf16Length(field_text));
+    const std::size_t boundary = ByteOffsetAtUtf16(field_text, clamped);
+    const std::string prefix(field_text.substr(0, boundary));
+    const std::string suffix(field_text.substr(boundary));
+    const int cap = std::max(1, max_chars);
+    VoiceEditFieldScopePlan plan;
+    plan.action = command.action;
+    switch (command.action) {
+        case VoiceEditAction::kDeleteLastChars: {
+            const int take = std::min(std::min(std::max(0, command.count), cap),
+                                      static_cast<int>(GraphemeCount(prefix)));
+            if (take <= 0) return std::nullopt;
+            plan.char_count = take;
+            plan.backspace_count = take;
+            plan.new_field_text = DropLastGraphemes(prefix, take) + suffix;
+            return plan;
+        }
+        case VoiceEditAction::kDeleteLastSentences: {
+            const int take = TrailingSentenceGraphemeCount(prefix, command.count);
+            if (take <= 0) return std::nullopt;
+            plan.char_count = take;
+            plan.backspace_count = take;
+            plan.new_field_text = DropLastGraphemes(prefix, take) + suffix;
+            return plan;
+        }
+        case VoiceEditAction::kDeleteFirstSentences: {
+            const int take = static_cast<int>(
+                LeadingSentenceGraphemeCount(field_text, command.count));
+            if (take <= 0) return std::nullopt;
+            plan.char_count = take;
+            plan.backspace_count = 0;
+            plan.new_field_text = RemoveFirstGraphemes(field_text, take);
+            return plan;
+        }
+        case VoiceEditAction::kDeleteAll:
+            return std::nullopt;
+    }
+    return std::nullopt;
 }
 
 // ======================== 光标结构化删除 ========================

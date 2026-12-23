@@ -101,6 +101,11 @@ constexpr UINT kMenuHomeIconBase = 7100;
 constexpr UINT kMenuHomeIconEnd = 7199;
 constexpr UINT kMenuHomeIconResetBase = 7200;
 constexpr UINT kMenuHomeIconResetEnd = 7299;
+// 设备级 Wi-Fi 配网 / 经 Wi-Fi 更新固件入口：各设备一项（kMenuWifi*Base + 设备索引）。
+constexpr UINT kMenuWifiProvisionBase = 7300;
+constexpr UINT kMenuWifiProvisionEnd = 7399;
+constexpr UINT kMenuWifiOtaBase = 7400;
+constexpr UINT kMenuWifiOtaEnd = 7499;
 constexpr UINT kMenuOptionsPerDevice = 24;
 constexpr UINT kMenuTranslationsPerDevice = 24;
 constexpr UINT kMenuHotkeyEnabled = 5801;
@@ -1409,6 +1414,16 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                 if (index < paired_device_ids_.size()) {
                     StartFirmwareUpdateFromFile(paired_device_ids_[index]);
                 }
+            } else if (cmd >= kMenuWifiProvisionBase && cmd <= kMenuWifiProvisionEnd) {
+                std::size_t index = cmd - kMenuWifiProvisionBase;
+                if (index < paired_device_ids_.size()) {
+                    ShowWifiProvisionDialog(paired_device_ids_[index]);
+                }
+            } else if (cmd >= kMenuWifiOtaBase && cmd <= kMenuWifiOtaEnd) {
+                std::size_t index = cmd - kMenuWifiOtaBase;
+                if (index < paired_device_ids_.size()) {
+                    StartFirmwareUpdateViaWifi(paired_device_ids_[index]);
+                }
             } else if (cmd >= kMenuHomeIconBase && cmd <= kMenuHomeIconEnd) {
                 std::size_t index = cmd - kMenuHomeIconBase;
                 if (index < paired_device_ids_.size()) {
@@ -2455,6 +2470,12 @@ void Win32App::ShowTrayMenu() {
             AppendMenuW(submenu, MF_STRING,
                         kMenuUpdateFirmwareFromFileBase + static_cast<UINT>(i),
                         TrW(StringId::kMenuUpdateFirmwareFromFile, language).c_str());
+            AppendMenuW(submenu, MF_STRING,
+                        kMenuWifiProvisionBase + static_cast<UINT>(i),
+                        TrW(StringId::kMenuWifiProvision, language).c_str());
+            AppendMenuW(submenu, MF_STRING,
+                        kMenuWifiOtaBase + static_cast<UINT>(i),
+                        TrW(StringId::kMenuWifiOta, language).c_str());
             // 运行时主页图标替换（StickS3，固件需含 home_icon_* 协议；见 protocol.md）
             AppendMenuW(submenu, MF_STRING,
                         kMenuHomeIconBase + static_cast<UINT>(i),

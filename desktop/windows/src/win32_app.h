@@ -7,6 +7,7 @@
 #include "encoder_settings_dialog.h"
 #include "firmware_update_dialog.h"
 #include "feedback_dialog.h"
+#include "wifi_provision_dialog.h"
 #include "interaction_settings_dialog.h"
 #include "global_hotkey_win.h"
 #include "mic_mode_hotkey.h"
@@ -189,6 +190,9 @@ private:
     void ApplyOverlayStyle(const std::optional<std::string>& device_id);
     void StartFirmwareUpdate(const std::string& device_id);
     void StartFirmwareUpdateFromFile(const std::string& device_id);
+    // Wi-Fi 配网对话框 + 经 Wi-Fi 更新固件（托盘设备子菜单，仅已连接 StickS3）。
+    void ShowWifiProvisionDialog(const std::string& device_id);
+    void StartFirmwareUpdateViaWifi(const std::string& device_id);
     // 运行时主页图标替换（Windows 托盘「更换设备图标」）：文件对话框选 .ico →
     // WIC 解码 112×112 + 背景采样 → BLE 推送设备。仅 StickS3 显示入口。
     void StartHomeIconChange(const std::string& device_id);

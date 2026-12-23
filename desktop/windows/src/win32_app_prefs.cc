@@ -720,6 +720,27 @@ void Win32App::StartFirmwareUpdateFromFile(const std::string& device_id) {
     StartOtaFromFile(Utf8FromUtf16(path), device_id);
 }
 
+void Win32App::ShowWifiProvisionDialog(const std::string& device_id) {
+    if (!coordinator_) return;
+    const UiLanguage language = EffectiveUiLanguage(config_.ui_language);
+    WifiProvisionDialog dialog(instance_, hwnd_, language);
+    if (!dialog.Show()) return;
+    coordinator_->ProvisionWifi(device_id, dialog.ssid(), dialog.password());
+    SetStatus(Tr(StringId::kWifiProvisionSent, language));
+}
+
+void Win32App::StartFirmwareUpdateViaWifi(const std::string& device_id) {
+    if (!coordinator_) return;
+    const UiLanguage language = EffectiveUiLanguage(config_.ui_language);
+    const int result = MessageBoxW(
+        hwnd_, TrW(StringId::kWifiOtaConfirmMessage, language).c_str(),
+        TrW(StringId::kWifiOtaConfirmTitle, language).c_str(),
+        MB_OKCANCEL | MB_ICONINFORMATION);
+    if (result != IDOK) return;
+    coordinator_->UpdateFirmwareViaWifi(device_id);
+    SetStatus(Tr(StringId::kWifiOtaStarted, language));
+}
+
 void Win32App::StartOtaFromFile(const std::string& file_path,
                                 const std::optional<std::string>& device_id) {
     if (!coordinator_) return;

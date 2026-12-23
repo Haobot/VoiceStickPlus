@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 新增（Windows，补齐 macOS 对齐）：**Wi-Fi 配网 + 通过 Wi-Fi 更新固件**——已连接 StickS3 的托盘设备子菜单新增两项，位于「从本地文件更新固件...」之后。配网为模态对话框（SSID/密码，密码框 `ES_PASSWORD`；SSID 1–32 字节、密码 ≤63 字节，凭据不落日志）→ `wifi_provision`；Wi-Fi OTA 先确认（提示经 Wi-Fi 拉取 COS 清单并重启），再发送 `wifi_ota`（默认 COS manifest）。`BleCentral` / coordinator 新增字段级 WiFi 出口（仅 ready StickS3），统一日志补 `wifi_status` / `wifi_ota_status`。
+- 同步（Windows）：**短句/短语不再带尾随标点（≤12 grapheme）**——与 macOS `ShortUtterancePunctuation` 同口径：`上海。`→`上海`、`你好！`→`你好`、`hello.`→`hello`；长句、纯标点串/「句号」独词与末字非标点原样保留。在 `FinishWithFinalText` 入口先剥再走语音编辑/精修/翻译/粘贴，并打 `short utterance punctuation stripped` 日志。
+- 同步（Windows）：**语音删除升级为键盘平替**——与 macOS 2026-12-23 批次对齐：`field_scope` 下不再依赖 lastInjection，可用字段全文+光标直接做字/句级删除（「删除100个字」「删除前面三句话」）；`deleteFirstSentences` 走全选→粘贴新字段→读回终验；「删除全部 / 清空全部 / 删除所有内容」改为挂起等下一句「确认」（20s、同前台、同代际），「取消」/其它话不删；新增 `VoiceEditFieldScopePlan` 纯逻辑与确认/取消词表，L10n 同步。
+- 同步（Windows）：**搜狗 E1 遥控器 Mark/Stop 键（ATVV 0x0E）**——与 macOS 对齐：`0E <key> <pressed>` 的 Mark→`gateway_key=ok`、Stop→`gateway_key=back`（按下/抬起沿），未知键/短包忽略，不参与语音 tap/hold 状态机；既有按键映射与长按连发链路直接复用。
 - 新增（固件）：**屏幕右下角常驻显示当前固件版本号**（如 `v2.6.0`，Montserrat 10px 小字）——取 `esp_app_get_description()->version`；`ui_status` 启动创建，随 `render_scene_locked` 配色（深色/自定义背景也可见）；底部提示上移 4px 避让。
 - 新增（Windows）：**语音「我要反馈」关键词唤醒**——转写中按顺序出现「我、要、反、馈」四个字（字间允许空白、标点与少量语气词）即接管本轮，不再粘贴正文或写入语音注入记录，也不受 `[voice_edit].enabled`/输出目标限制。整段口述去掉四个唤醒字后交给现有 `llm_*` 配置梳理成简洁反馈摘要，摘要期间浮窗提示「正在梳理反馈…」，成功后预填到反馈窗口输入框等待用户确认提交；LLM 失败或返回空则回退去掉唤醒词后的原始口述，绝不丢内容。近形普通语句（「我要求反馈」「我想反馈」等）不误触发。验证：`build_win.bat` 通过 + Windows CTest 2/2 全绿；新增纯逻辑与协调器单测覆盖匹配/去唤醒词、摘要成功与回退、4000 码元裁剪以及命中后不粘贴。
 - 改进（Windows）：**「我要反馈…」入口上移至托盘图标右键菜单一级目录，位于「退出」正上方**——不再藏在各设备子菜单中；一级入口不再绑定具体设备，诊断元数据取首个已连接设备（否则首个已配对设备），无设备时 `device_id` 留空也可提交。验证：`build_win.bat` 通过，Windows CTest 2/2 全绿（`voicestick_windows_tests` + `voicestick_integration_tests`）。

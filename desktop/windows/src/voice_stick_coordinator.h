@@ -118,6 +118,12 @@ public:
                                       const std::optional<std::string>& device_id) = 0;
     // D10b：拉取当前路由表——回执经 gateway_keymap 分片回流，coordinator 攒全表。
     virtual void SendGatewayKeymapGet(const std::optional<std::string>& device_id) = 0;
+    // Wi-Fi 配网 + Wi-Fi OTA（protocol.md「Wi-Fi Provisioning & COS OTA」）：凭据只在
+    // 内存拼进 control_rx 的 wifi_provision JSON，由调用方保证不写日志。
+    virtual void SendWifiProvision(const std::string& ssid, const std::string& password,
+                                   const std::optional<std::string>& device_id) = 0;
+    virtual void SendWifiOta(const std::string& manifest_url,
+                             const std::optional<std::string>& device_id) = 0;
     // 原始控制帧下发（调试/自动化入口，见 cmd_line.h --control）。
     virtual void SendRawControl(const std::string& json,
                                 const std::optional<std::string>& device_id) = 0;
@@ -432,6 +438,12 @@ public:
                                const std::string& device_id,
                                std::function<void(FirmwareUpdateProgress)> progress,
                                std::function<void(bool, std::string)> completion);
+    // Wi-Fi 配网（BLE 下发 SSID/密码；不打印凭据）与经 Wi-Fi 的固件更新命令。
+    void ProvisionWifi(const std::string& device_id, const std::string& ssid,
+                       const std::string& password);
+    void UpdateFirmwareViaWifi(const std::string& device_id,
+                               std::string_view manifest_url =
+                                   BleProtocol::kDefaultWifiManifestUrl);
     void CancelFirmwareUpdate();
     // 当前已连接设备 ID 列表（on_connection_change 时刷新；只读访问，
     // 供 app shell 侧装配授权绑定键等设备相关查询）。
@@ -850,6 +862,8 @@ private:
     // 批次 2（交付 B）：追问「第几个」——pending 存在且有效（20 秒 + 同前台 + 同
     // 代际）且本句是序数应答 → 吞轮执行；非应答清 pending 放行正常链路。
     bool HandlePendingClarificationIfMatched(const std::string& text);
+    // 2026-12-23：「删除全部」→ 挂起等「确认」；确认/取消/其它话的应答分派。
+    bool HandlePendingFieldClearIfMatched(const std::string& text);
     void ExecuteClarifiedReply(const VoiceEditOrdinalReply& reply,
                                const PendingVoiceEditClarification& pending);
     // 尾删撤销素材（计划时刻算好；对齐 macOS TailUndoIngredients）。
@@ -886,6 +900,23 @@ private:
     // 选区删除（2026-12-10）：一次退格删掉整段选区；完成后重读字段决定注入记录
     // 去留（记录文本仍在框内保留，否则作废）。须在 UI 线程发起（读字段回 UI 线程）。
     void StartVoiceEditSelectionDelete(std::uint64_t generation, std::string message);
+    // 2026-12-23 键盘平替：field_scope 下不依赖 lastInjection 的字段级删除。
+    // backspace_count>0 直接连续退格；=0（删开头 N 句）全选 + 粘贴新全文 + 读回终验。
+    void ExecuteVoiceEditFieldScopePlan(const VoiceEditFieldScopePlan& plan,
+                                        const VoiceEditCommand& command,
+                                        std::uint64_t generation);
+    void StartVoiceEditFieldScopeBackspaces(int count, const VoiceEditCommand& command,
+                                            int char_count, std::uint64_t generation,
+                                            std::string message);
+    void ExecuteVoiceEditFieldRewrite(const VoiceEditFieldScopePlan& plan,
+                                      const VoiceEditCommand& command,
+                                      std::uint64_t generation);
+    void FinalizeVoiceEditFieldRewrite(const VoiceEditFieldScopePlan& plan,
+                                       const VoiceEditCommand& command,
+                                       std::uint64_t generation, int attempt);
+    void ExecuteFieldClearAll(std::uint64_t generation);
+    std::string VoiceEditFieldScopeSuccessMessage(const VoiceEditCommand& command,
+                                                   int char_count, UiLanguage language) const;
     // 批次 1（字段内定位）：尾删前置光标移动——MoveCaretTo(anchor_end) + 按读回
     // 节拍轮询确认（UIA 读取须在 UI 线程，经 RunOnUiThread 重入）；到位后转正常
     // 退格；耗尽 → caret_move_failed（零退格、记录保留）。须在 UI 线程调用。
@@ -1053,6 +1084,14 @@ private:
         std::uint64_t generation = 0;
     };
     std::optional<PendingVoiceEditClarification> pending_clarification_;
+    // 2026-12-23：「删除全部」挂起等「确认」（20 秒 + 同前台窗口/进程 + 同代际）。
+    struct PendingVoiceEditFieldClear {
+        std::uintptr_t foreground_window = 0;
+        std::string foreground_process;
+        std::chrono::steady_clock::time_point created_at{};
+        std::uint64_t generation = 0;
+    };
+    std::optional<PendingVoiceEditFieldClear> pending_field_clear_;
     // ---- 批次 2 交付 E：上下文撤销记录（最近一次成功语音编辑；UI 线程读写）----
     struct LastVoiceEditRecord {
         std::string post_edit_field_text;   // 编辑终验通过时的字段全文（LF 归一化）

@@ -96,6 +96,9 @@ public:
     void SendEncoderRecordingGate(bool, const std::optional<std::string>&) override {}
     void SendGatewayKeymapSet(const std::string&, bool,
                               const std::optional<std::string>&) override {}
+    void SendWifiProvision(const std::string&, const std::string&,
+                           const std::optional<std::string>&) override {}
+    void SendWifiOta(const std::string&, const std::optional<std::string>&) override {}
     void SendRawControl(const std::string&, const std::optional<std::string>&) override {}
     void RequestBatteryStatus(const std::optional<std::string>& device_id) override {
         battery_status_requests.push_back(device_id);
