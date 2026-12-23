@@ -221,7 +221,8 @@ final class SubtitleController {
         let visibleFrame = screen.visibleFrame
         let width = currentWindowWidth
         let measuredHeight = lanes.values.reduce(CGFloat(0)) { total, lane in
-            total + laneHeight(for: lane.text, width: width - 2 * windowPadding, font: preferredFont)
+            // 每条 lane 用各自的宽度算高度（多设备堆叠时与 makeLaneView 的 lane 高度一致）。
+            total + laneHeight(for: lane.text, width: laneWidth(for: lane.text), font: preferredFont)
         } + CGFloat(max(0, lanes.count - 1)) * laneGap + 2 * windowPadding
         // 高度随实际行数增长；封顶到屏幕可用高度（保留底部边距），避免超出屏幕。
         let maxHeight = max(minLaneHeight, visibleFrame.height - bottomScreenMargin)
