@@ -156,7 +156,8 @@ private:
     void ShowGatewayKeymapDialog();
     // 打开指定设备的电池电压监测窗口（托盘设备子菜单「电池电压监测…」，仅连接设备）。
     void ShowBatteryMonitorDialog(const std::string& device_id);
-    // 打开设备反馈窗口：设备编号和当前固件版本随用户输入一并提交。
+    // 打开托盘一级「我要反馈」窗口：有设备时把编号和当前固件版本随用户输入一并提交
+    //（无设备可传空字符串，device_id 在接口中为可选诊断字段）。
     void ShowFeedbackDialog(const std::string& device_id);
     void ShowAirMouseTuning();
     void SaveInputOptions();

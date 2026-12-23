@@ -59,6 +59,7 @@ constexpr UINT kMenuAutoEnter = 1011;
 constexpr UINT kMenuLaunchAtLogin = 1014;
 constexpr UINT kMenuRelaunchElevated = 1015;
 constexpr UINT kMenuSelectionHotword = 1016;
+constexpr UINT kMenuFeedback = 1017;
 constexpr UINT kMenuOutputFocusedApp = 1012;
 constexpr UINT kMenuOutputSubtitle = 1013;
 constexpr UINT kMenuForgetBase = 2100;
@@ -98,9 +99,6 @@ constexpr UINT kMenuHomeIconBase = 7100;
 constexpr UINT kMenuHomeIconEnd = 7199;
 constexpr UINT kMenuHomeIconResetBase = 7200;
 constexpr UINT kMenuHomeIconResetEnd = 7299;
-// 设备级「我要反馈」入口：每设备一项，设备 ID 随反馈提交用于定位问题。
-constexpr UINT kMenuFeedbackBase = 7300;
-constexpr UINT kMenuFeedbackEnd = 7399;
 constexpr UINT kMenuOptionsPerDevice = 24;
 constexpr UINT kMenuTranslationsPerDevice = 24;
 constexpr UINT kMenuHotkeyEnabled = 5801;
@@ -1343,6 +1341,18 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
         case kMenuAirMouseTuning:
             ShowAirMouseTuning();
             return 0;
+        case kMenuFeedback: {
+            // 反馈入口位于托盘一级菜单，不绑定具体设备；有设备时仍带上首个已连接
+            //（否则首个已配对）设备的编号与固件版本，便于定位问题。
+            std::string device_id;
+            if (!connected_devices_.empty()) {
+                device_id = connected_devices_.front().id;
+            } else if (!paired_device_ids_.empty()) {
+                device_id = paired_device_ids_.front();
+            }
+            ShowFeedbackDialog(device_id);
+            return 0;
+        }
         case kMenuQuit:
             ShutdownAndQuit();
             return 0;
@@ -1451,11 +1461,6 @@ LRESULT Win32App::HandleMessage(UINT message, WPARAM w_param, LPARAM l_param) {
                 std::size_t index = cmd - kMenuHomeIconResetBase;
                 if (index < paired_device_ids_.size()) {
                     StartHomeIconReset(paired_device_ids_[index]);
-                }
-            } else if (cmd >= kMenuFeedbackBase && cmd <= kMenuFeedbackEnd) {
-                std::size_t index = cmd - kMenuFeedbackBase;
-                if (index < paired_device_ids_.size()) {
-                    ShowFeedbackDialog(paired_device_ids_[index]);
                 }
             } else if (cmd >= kMenuThemeColorBase && cmd <= kMenuThemeColorEnd) {
                 const std::size_t offset = cmd - kMenuThemeColorBase;
@@ -2275,8 +2280,6 @@ void Win32App::ShowTrayMenu() {
                 : (firmware_it != firmware_info_map_.end() ? firmware_it->second.current_version : std::string{});
         auto identity_text = FirmwareIdentityText(hardware, firmware_version);
         AppendMenuW(submenu, MF_STRING | MF_DISABLED, 0, identity_text.c_str());
-        AppendMenuW(submenu, MF_STRING, kMenuFeedbackBase + static_cast<UINT>(i),
-                    TrW(StringId::kMenuFeedback, language).c_str());
         // 设备状态显示：麦克风模式启用时明确标识（与复选框勾选态一致）。
         // virtual_mic（直通）与 wechat_input_method（第三方输入法）都算麦克风模式启用。
         if (config_.OutputProfileForDevice(id).target == OutputTarget::kVirtualMic ||
@@ -2585,6 +2588,8 @@ void Win32App::ShowTrayMenu() {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuRelaunchElevated,
                 TrW(StringId::kMenuRelaunchElevated, language).c_str());
+    AppendMenuW(menu, MF_STRING, kMenuFeedback,
+                TrW(StringId::kMenuFeedback, language).c_str());
     AppendMenuW(menu, MF_STRING, kMenuQuit, TrW(StringId::kMenuQuit, language).c_str());
     POINT point{};
     GetCursorPos(&point);
@@ -2816,4 +2821,3 @@ void Win32App::ShowHotwordActivityDialog() {
 }
 
 } // namespace voicestick
-

@@ -7,7 +7,7 @@
 
 namespace voicestick {
 
-// 设备子菜单「我要反馈」的非模态窗口。提交在后台线程执行，结果经 PostMessage
+// 托盘一级菜单「我要反馈」的非模态窗口。提交在后台线程执行，结果经 PostMessage
 // 回 UI 线程；失败保留原文，关闭后迟到的响应由请求序号丢弃。
 class FeedbackDialog {
 public:
