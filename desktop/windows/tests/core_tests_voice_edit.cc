@@ -2387,12 +2387,12 @@ void TestCaretDeleteSentence() {
     config.refine_enabled = false;
     config.auto_enter = false;
     VoiceTargetedHarness harness(config);
-    assert(harness.PasteText("第一句。第二句。第三句。", 371));
+    assert(harness.PasteText("第一句。第二句。第三句。第四句。", 371));
     harness.field().sel_start = 5;  // 「第二句」中间
     harness.field().sel_len = 0;
     harness.ops().clear();
     assert(harness.RunCommand("删掉这句话", 372));
-    assert(harness.field().doc == L"第一句。第三句。");
+    assert(harness.field().doc == L"第一句。第三句。第四句。");
 }
 
 // 无光标（微信剪贴板通道）：明确拒绝，不降级为「删最后一句」。
@@ -2401,12 +2401,12 @@ void TestCaretDeleteNoCaretRejects() {
     config.refine_enabled = false;
     config.auto_enter = false;
     VoiceTargetedHarness harness(config);
-    assert(harness.PasteText("第一句。第二句。", 375));
+    assert(harness.PasteText("第一句。第二句。第三句。第四句。", 375));
     harness.reader().caret_missing = true;
     harness.ops().clear();
     assert(harness.RunCommand("删掉这句话", 376, 6000));
     assert(harness.ops().empty());
-    assert(harness.field().doc == L"第一句。第二句。");
+    assert(harness.field().doc == L"第一句。第二句。第三句。第四句。");
 }
 
 // 「删掉这句话」整段只有一句（无句末标点）→ 允许删空（清空输入框）。
@@ -2601,18 +2601,18 @@ void TestTargetedCoordinatorUnscopedReplace() {
     config.refine_enabled = false;
     config.auto_enter = false;
     VoiceTargetedHarness harness(config);
-    assert(harness.PasteText("我今天去北京上班。", 206));
+    assert(harness.PasteText("我今天早上九点去北京上班。", 206));
     assert(harness.RunCommand("把北京改成上海。", 207));
-    assert(harness.field().doc == L"我今天去上海上班。");
+    assert(harness.field().doc == L"我今天早上九点去上海上班。");
     assert(harness.input().pasted_text == "上海");
-    // 最近注入已是“我今天去上海上班。”，杭州指令中的“上海”虽存在，但目标
+    // 最近注入已是“我今天早上九点去上海上班。”，杭州指令中的“上海”虽存在，但目标
     // “广州”不存在时必须作为普通正文，不得吞掉或误改。
     assert(harness.PasteText("把广州改成杭州", 208));
     assert(harness.input().pasted_text == "把广州改成杭州");
     // 整框域不再做 UIA 光标恢复（Chromium TextRange.Select 会让后续字符输入
     // 失效，2026-11-05 真机复刻）：第一次替换走 UIA 选区路径后光标留在编辑点
     //（「上海」之后），后续普通正文粘贴落在这里——不再跳到全文末尾。
-    assert(harness.field().doc == L"我今天去上海把广州改成杭州上班。");
+    assert(harness.field().doc == L"我今天早上九点去上海把广州改成杭州上班。");
 }
 
 // 长文档终验：tail 恰为 512 窗口、替换变长使 expected_tail=514（>512）时，公共后缀
