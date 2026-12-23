@@ -329,24 +329,24 @@ void TestCoordinatorLocalMicSessionCrossTurnRefinement() {
     {   // 场景 A：开关开——轮 2 走纠正指令管线（system 切换 + 续写块携带
         //     轮 1 的 raw 原句与当轮指令「无」），守卫放行纠正
         const auto r = run_two_turns(true, {"无", "鱼器渍→语气词"});
-        assert(r.pasted1 == "我们刚才测了语气词过滤");  // 规则删「嗯，」；短句去尾随句号
+        assert(r.pasted1 == "我们刚才测了语气词过滤。");  // 规则删「嗯，」
         assert(r.pasted2 == "那些语气词已经被过滤掉了。");
         assert(r.users.size() == 2);
         assert(r.systems[1].find("参考上文") != std::string::npos);
         assert(r.users[1].find(
-                   "输入：嗯，我们刚才测了语气词过滤\n处理：无\n") !=
+                   "输入：嗯，我们刚才测了语气词过滤。\n处理：无\n") !=
                std::string::npos);
         assert(r.users[1].find("输入：那些鱼器渍已经被过滤掉了。\n处理：") !=
                std::string::npos);
         // 轮 1 无历史：单句续写（cross 管线、空历史也不带续写块）
         assert(r.systems[0].find("参考上文") != std::string::npos);
-        assert(r.users[0].find("输入：我们刚才测了语气词过滤\n处理：") !=
+        assert(r.users[0].find("输入：我们刚才测了语气词过滤。\n处理：") !=
                std::string::npos);
     }
     {   // 场景 B：开关关（默认）——两轮独立 few-shot 管线，无续写块
         const auto r = run_two_turns(
             false, {"无", "那些鱼器渍已经被过滤掉了。"});
-        assert(r.pasted1 == "我们刚才测了语气词过滤");
+        assert(r.pasted1 == "我们刚才测了语气词过滤。");
         assert(r.pasted2 == "那些鱼器渍已经被过滤掉了。");
         assert(r.users.size() == 2);
         assert(r.systems[1].find("参考上文") == std::string::npos);
