@@ -3,5 +3,5 @@ idf_component_register(
     INCLUDE_DIRS "include" "."
     EMBED_FILES
         "assets/sea_lantern_argb8888.bin"
-    REQUIRES driver esp_driver_ledc esp_lcd esp_timer stick_s3_board lvgl
+    REQUIRES driver esp_driver_ledc esp_lcd esp_timer stick_s3_board lvgl esp_app_format
 )

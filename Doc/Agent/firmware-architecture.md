@@ -9,7 +9,7 @@
  - `components/gateway/`：小米遥控器网关（central）：HOGP/HID 报告、ATVV 语音会话、按键路由；纯逻辑部分有 host 单测。
  - `components/voice_net/`：Wi-Fi STA 配网 / 状态上报 / COS HTTPS OTA（与 BLE OTA 互斥、共用 OTA 槽）。
 - `components/voice_ble/`：GATT 服务、通知、控制写入、BLE OTA。
-- `components/ui_status/`：ST7789/LVGL 渲染、亮度、休眠、OTA 进度。
+- `components/ui_status/`：ST7789/LVGL 渲染、亮度、休眠、OTA 进度、右下角固件版本号（`esp_app_get_description()->version`）。
 - `components/bmi270/`：BMI270 IMU 驱动。
 - `components/mini_encoder_c/`：MiniEncoderC 编码器驱动（I2C @0x42，顶部 Hat 排针 SDA=G8/SCL=G0 第二路总线，按钮/旋转增量/SK6812 LED，轮询式；探测失败优雅降级）。
 - `components/stick_s3_board/`：板级初始化，引脚定义在 `include/stick_s3_board.h`。

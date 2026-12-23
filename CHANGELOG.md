@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 新增（固件）：**屏幕右下角常驻显示当前固件版本号**（如 `v2.6.0`，Montserrat 10px 小字）——取 `esp_app_get_description()->version`；`ui_status` 启动创建，随 `render_scene_locked` 配色（深色/自定义背景也可见）；底部提示上移 4px 避让。
 - 新增（Windows）：**语音「我要反馈」关键词唤醒**——转写中按顺序出现「我、要、反、馈」四个字（字间允许空白、标点与少量语气词）即接管本轮，不再粘贴正文或写入语音注入记录，也不受 `[voice_edit].enabled`/输出目标限制。整段口述去掉四个唤醒字后交给现有 `llm_*` 配置梳理成简洁反馈摘要，摘要期间浮窗提示「正在梳理反馈…」，成功后预填到反馈窗口输入框等待用户确认提交；LLM 失败或返回空则回退去掉唤醒词后的原始口述，绝不丢内容。近形普通语句（「我要求反馈」「我想反馈」等）不误触发。验证：`build_win.bat` 通过 + Windows CTest 2/2 全绿；新增纯逻辑与协调器单测覆盖匹配/去唤醒词、摘要成功与回退、4000 码元裁剪以及命中后不粘贴。
 - 改进（Windows）：**「我要反馈…」入口上移至托盘图标右键菜单一级目录，位于「退出」正上方**——不再藏在各设备子菜单中；一级入口不再绑定具体设备，诊断元数据取首个已连接设备（否则首个已配对设备），无设备时 `device_id` 留空也可提交。验证：`build_win.bat` 通过，Windows CTest 2/2 全绿（`voicestick_windows_tests` + `voicestick_integration_tests`）。
 - 移除（固件 + macOS + Windows）：**网关目标主机切换器（P1 切换器）**——用户实测后认为没有使用场景：键盘 / 鼠标跨主机穿越与远控已有更成熟的替代方案（如 myKVM、ToDesk），不需要在 StickS3 这个板子上再做主机切换。删除固件 `gateway_switcher` 状态机、`gateway_targets` 目标表与主机名命名、侧键切换器（预览浮窗 / 轮换）、目标选择菜单及 `gateway_select_target` / `gateway_side_switch` / `gateway_target_info` 控制事件；桌面端移除主机名上报与 Windows `--gateway-target` 入口；网关模式（小米遥控器语音 / 按键中转、`gateway_keymap_*`、HOGP 直通）保留，侧键恢复普通 500ms 双击窗口语义。验证：固件 host 单测 7/7 目标全过；macOS `swift build` + `VoiceStickTests` 2742/2742 全绿；Windows MSVC 构建 / CTest 待 Windows 机验证。设计史见 `Doc/Plan/xiaomi-gateway-p1-switcher.md` §0。

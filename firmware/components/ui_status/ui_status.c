@@ -10,6 +10,7 @@
 
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
+#include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_err.h"
 #include "esp_lcd_panel_io.h"
@@ -151,6 +152,7 @@ static lv_obj_t *s_ble_dot;
 static lv_obj_t *s_imu_label;
 static lv_obj_t *s_status_label;
 static lv_obj_t *s_hint_label;
+static lv_obj_t *s_version_label;
 static lv_obj_t *s_battery_shell;
 static lv_obj_t *s_battery_fill;
 static lv_obj_t *s_battery_tip;
@@ -265,11 +267,11 @@ static void render_scene_locked(ui_status_icon_scene_t scene, const char *status
     if (scene == UI_STATUS_ICON_ERROR) {
         lv_obj_set_height(s_hint_label, 42);
         lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_DOT);
-        lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, -10);
+        lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, -14);
     } else {
         lv_obj_set_height(s_hint_label, LV_SIZE_CONTENT);
         lv_label_set_long_mode(s_hint_label, LV_LABEL_LONG_WRAP);
-        lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, -10);
+        lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, -14);
     }
 
     const bool resting = scene == UI_STATUS_ICON_RESTING;
@@ -303,6 +305,7 @@ static void render_scene_locked(ui_status_icon_scene_t scene, const char *status
     lv_obj_set_style_bg_color(s_battery_tip, muted, 0);
     lv_obj_set_style_text_color(s_imu_label, text, 0);
     lv_obj_set_style_text_color(s_gateway_label, muted, 0);
+    lv_obj_set_style_text_color(s_version_label, muted, 0);
 
     ui_status_icons_start_anim(&s_icons, scene);
 }
@@ -380,10 +383,20 @@ static void create_status_ui(void)
     lv_obj_set_style_text_align(s_hint_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(s_hint_label, lv_color_hex(0x000000), 0);
     lv_label_set_text(s_hint_label, "Starting up");
-    lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, -10);
+    lv_obj_align(s_hint_label, LV_ALIGN_BOTTOM_MID, 0, -14);
+
+    // 当前固件版本号：常驻屏幕右下角（10px 小字，给底部提示留出 4px 间距）。
+    const esp_app_desc_t *app_desc = esp_app_get_description();
+    s_version_label = lv_label_create(s_screen);
+    lv_label_set_text_fmt(s_version_label, "v%s",
+                          (app_desc && app_desc->version[0]) ? app_desc->version : "?");
+    lv_obj_set_style_text_font(s_version_label, &lv_font_montserrat_10, 0);
+    lv_obj_set_style_text_color(s_version_label, lv_color_hex(0x000000), 0);
+    lv_obj_align(s_version_label, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
 
     // 提到最顶图层，确保 IMU 数值不被状态图标等后创建的元素遮挡。
     lv_obj_move_foreground(s_imu_label);
+    lv_obj_move_foreground(s_version_label);
 
     s_ready = true;
     render_current_locked();
