@@ -18,8 +18,9 @@ jobs:
     name: macOS build + tests
     # 2026-12-24：macos-14 的 hosted runner 配置已被取消（The configuration
     # 'macos-14-arm64-us-default' is not supported，整体 conclusion=cancelled）。
-    # macos-latest 实测排队不派 runner；改显式 macos-15（社区 2026 年可用替代）。
-    runs-on: macos-15
+    # macos-latest 排队不派 runner；macos-15 能跑但 Xcode 16.4/Swift 6.1.2 不满足
+    # mlx-audio-swift 的 swift-tools-version 6.3.0。macos-26 镜像带 Swift 6.3。
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: toolchain info
