@@ -68,7 +68,7 @@ InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 res
   `InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 restore_ms=1000`
   → `voice_edit record: len=5 app=com.youqu.todesk.mac` → 被控端记事本出现「一二三四。」（截图/日志均留存）。
 - 未验证：其它远控 app（AnyDesk/RustDesk/TeamViewer/RDP/屏幕共享等已在判据里，但未实测）；
-  语音删除/编辑（当日晚已另修：见下「追加」节）；Windows 端 `input_injector_win.cc` 未改。
+  语音删除/编辑（当日晚已另修：见下「追加」节）；Windows 端当时未改（2026-12-24 已同步，见「追加六」）。
 
 ## 长期技术记忆
 
@@ -161,7 +161,7 @@ InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 res
   4. `deleteFirstSentences` 的整框重写：selectAll → 0.05s → inputInjector.paste(newFieldText) → settle+0.15s → 探针读回 == newFieldText（重试 [0.1,0.2,0.4]）。tail field-scope 直接 injectVoiceEditBackspaces(n)（100 字 = 100×12ms ≈1.2s）。
   5. 新 L10n：voiceEditDeletedLeadingSentence(s), voiceEditFieldClearConfirm/Cleared/Cancelled。
 - 验证：`swift run --arch arm64 --scratch-path .build VoiceStickTests` → **2742/2742**（新增 runVoiceEditFieldScopeKeyboardTests：parser 100字/前面3句、field planner 边界、无记录连续删除、100字、前面3句、删除全部→确认/取消）。release 149.63s；11:28 安装 PID 28354 已重连 VS-53A8。**真机待用户复测。**
-- 边界：Windows 端未改；只测 macOS；「删除全部」以外的 deleteAll 短语（删除刚才的等）保持旧语义。
+- 边界：当时 Windows 端未改（2026-12-24 已同步，见「追加六」）；只测 macOS；「删除全部」以外的 deleteAll 短语（删除刚才的等）保持旧语义。
 
 ---
 
@@ -172,3 +172,17 @@ InputInjector paste remote_desktop bundle=com.youqu.todesk.mac settle_ms=500 res
 - 证据：11:07:19 说「上海」→ DebugAudio sidecar finalText=「上海。」（9 bytes）→ `Enter pending confirmation text_len=9` → 注入「上海。」。ASR final 自带标点；旧逻辑只在 <12 字跳过 LLM 精修，没处理尾标点。
 - 修：新 `VoiceStickCore/ShortUtterancePunctuation.swift`（≤12 grapheme 去掉末尾 。．.！!？?；;，,、：:…～~ 的连续标点；整串标点/「句号」独词不剥；长句不动）。`finishWithFinalText(_ rawText:)` 入口先 `let text = ...strippingTrailingPunctuation(rawText)` 再走 voice edit/精修/翻译/粘贴；日志 `short utterance punctuation stripped raw_len=… out_len=…`。阈值与既有 `kRefineMinChars=12` 一致。
 - 验证：`swift run ... VoiceStickTests` → **2752/2752**（新增短句标点测试；既有 midline/align 用例的短文本改为 >12 字并关精修，保持原测试意图）。release 128.63s；11:41 安装 PID 39202 已重连 VS-53A8。真机待测。
+
+---
+
+## 追加六（2026-12-24）：Windows 端同步 ToDesk 远控窗口探针（v2.7.0 前置）
+
+用户：「ToDesk 远控窗口探针需要同步给Windows，验收无误后可以发布v2.7.0」。
+
+- 新增 `desktop/windows/src/remote_desktop_clipboard.{h,cc}`：Windows 进程名小写子串判据（todesk / anydesk / rustdesk / teamviewer / sunlogin / mstsc / rdclient / splashtop / vncviewer / winvnc / vmware / virtualbox / parallels）；settle 500ms、restore 1000ms、成对符号 150+settle=650ms；probed/selected state（`selection_collapsed=false` 表示有选区）；剪贴板文本先 CRLF→LF 归一。
+- 新增 `desktop/windows/src/remote_desktop_field_probe.{h,cc}`：`ProbeState()` 先 Ctrl+C 读选区（100ms 窗，有文本即返回 selected state）；无选区 Ctrl+A → 50ms → Ctrl+C → 最多 600ms 读全文 → Ctrl+End；`SelectAll()`。不 snapshot/restore 剪贴板（对齐 macOS 二轮修复的异步同步竞态语义）。仅语音编辑指令轮调用，普通正文不调。
+- 协调器接线：主语音编辑读链、field_scope 全文读、targeted 门控与全文读、clarify 读链、`ReadFieldFullTextWithFallback` 的 UIA 失败后、targeted 尾窗终验等，在前台命中远控词表时走 probe；`ExecuteVoiceTargetedEdit` 命中远控时改走 `TryWholeFieldPasteRewrite`（Ctrl+A → ReplaceAllWithPaste 终态全文 → 探针读回终验）。
+- `input_injector_win.cc`：读前台窗口 exe 名（QueryFullProcessImageName）判远控 → Paste pre-CtrlV 等待 40→500ms、restore 150→1000ms；ReplaceAllWithPaste 累计等满 500ms 再 Ctrl+V；成对符号 Left 回移 150→650ms。日志 `InputInjector paste remote_desktop settle_ms=500 restore_ms=1000`。
+- 解析器补齐 `kSelectionDeleteForms`（与 macOS `selectionDeleteForms` 逐字一致，27 条）；Win32App 装配 `SetRemoteDesktopFieldProbe(CreateRemoteDesktopFieldProbe(&input_injector_))`。
+- 验证：GitHub Actions CI run `51495740479` → Windows build + ctest **success**（`voicestick_windows_tests` Passed 154.79s；`100% tests passed out of 2`，integration 无 key SKIP）；新增单测覆盖远控全字段删除、远控选区删除、普通正文 0 probe、远控 targeted 整字段重写（不走 UIA select）、词表/延时/state/选区短语。**尚无 Windows 真机 ToDesk 复测**。
+- CI 门禁：`macos-14` hosted runner 已不可用（`The configuration 'macos-14-arm64-us-default' is not supported`，macOS job 0s 被取消）；改 `runs-on: macos-latest`（commit `61982136`）。

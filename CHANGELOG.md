@@ -1,7 +1,10 @@
 # CHANGELOG.md
 
-## Unreleased
+## v2.7.0
 
+完整发布轮（固件 2.7.0 + macOS + Windows MSI，2026-12-24 发布；GitHub Release / COS 国内源 / 网页+AppCast 三渠道同步）。本版包含 Wi-Fi 配网与 Wi-Fi OTA 的 Windows 端对齐、语音编辑键盘平替、ToDesk 远控窗口探针双端同步、语音「我要反馈」与标点/字幕多项修复；建议 app 与固件一起升。
+
+- 同步（Windows）：**ToDesk 等远控窗口的剪贴板异步同步 + 语音编辑字段探针**（对齐 macOS 2026-12-23）——前台为 ToDesk/AnyDesk/RustDesk/TeamViewer/Sunlogin/mstsc 等远控主控端时，`Paste` 写剪贴板后等 500ms 再 Ctrl+V、1000ms 后还原（此前立即粘贴会粘到旧剪贴板），成对符号左移延至 650ms；UIA 读不到被控端字段时，语音编辑指令轮改走 Ctrl+C（先选区）→ Ctrl+A→Ctrl+C 读全文→Ctrl+End 的剪贴板探针，支持「删除」、删选区、「把 X 改成 Y」整字段重写与终验；普通正文不调探针。新增 `remote_desktop_clipboard` / `remote_desktop_field_probe`，并补齐 Windows `selectionDeleteForms` 词表。验证：Windows CI build + CTest 2/2 全绿（新单测覆盖词表/延时/state、全字段/选区删除、0 probe、targeted 重写）；**Windows 真机 ToDesk 复测待做**。
 - 新增（Windows，补齐 macOS 对齐）：**Wi-Fi 配网 + 通过 Wi-Fi 更新固件**——已连接 StickS3 的托盘设备子菜单新增两项，位于「从本地文件更新固件...」之后。配网为模态对话框（SSID/密码，密码框 `ES_PASSWORD`；SSID 1–32 字节、密码 ≤63 字节，凭据不落日志）→ `wifi_provision`；Wi-Fi OTA 先确认（提示经 Wi-Fi 拉取 COS 清单并重启），再发送 `wifi_ota`（默认 COS manifest）。`BleCentral` / coordinator 新增字段级 WiFi 出口（仅 ready StickS3），统一日志补 `wifi_status` / `wifi_ota_status`。
 - 同步（Windows）：**短句/短语不再带尾随标点（≤12 grapheme）**——与 macOS `ShortUtterancePunctuation` 同口径：`上海。`→`上海`、`你好！`→`你好`、`hello.`→`hello`；长句、纯标点串/「句号」独词与末字非标点原样保留。在 `FinishWithFinalText` 入口先剥再走语音编辑/精修/翻译/粘贴，并打 `short utterance punctuation stripped` 日志。
 - 同步（Windows）：**语音删除升级为键盘平替**——与 macOS 2026-12-23 批次对齐：`field_scope` 下不再依赖 lastInjection，可用字段全文+光标直接做字/句级删除（「删除100个字」「删除前面三句话」）；`deleteFirstSentences` 走全选→粘贴新字段→读回终验；「删除全部 / 清空全部 / 删除所有内容」改为挂起等下一句「确认」（20s、同前台、同代际），「取消」/其它话不删；新增 `VoiceEditFieldScopePlan` 纯逻辑与确认/取消词表，L10n 同步。
