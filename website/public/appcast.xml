@@ -6,35 +6,35 @@
     <description>VoiceStick app updates</description>
     <language>zh-CN</language>
     <item>
-      <title>Version 2.6.0</title>
+      <title>Version 2.7.0</title>
       <description><![CDATA[
-        <div style="background:#ffffff;color:#1a1a1a;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;padding:6px 10px;"><div># VoiceStick 2.6.0</div><b>新增</b><b>改进</b><b>修复</b><b>说明</b><ul><li><b>运行时自定义设备主页图标（固件 + Windows）</b>：Windows 托盘新增「更换设备图标 / 恢复默认主页图标」（每设备一组），可上传任意 <code>.ico</code>（自动取最大帧并缩放至 112×112，生成图标数据经 BLE 分块下发，CRC32 校验）；固件校验后写入设备并立即重绘，重启自动恢复；恢复默认即回到海晶灯主页图。</li><li><b>腾讯 Hy-ASR 成为默认识别引擎（双端）</b>：混元大模型实时识别替代通用引擎 <code>16k_zh</code>（设置中仍可切回），51 条合成语料字错率 3.44% → 0.73%；旧配置自动迁移。配套静音能量门控、连接上限滚动换连、账号未开通时自动回退 <code>16k_zh</code>；修复腾讯热词表自动同步 <code>InvalidAction</code> 与 ASR 日志泄露签名。</li><li><b>语音编辑增强（双端）</b>：整框检索成为默认、支持批量「全部 / 第 A 到第 B」替换与删除、按光标结构化删除「删掉这句话 / 这一段 / 这一行」；新增「选区可删 + 去时限 + 不限字数」；新增语音 WIN 命令「复制 / 粘贴 / 剪切」；标点独词补「空格」与左右方向词同音归一。</li><li><b>本地离线识别升级</b>：新增可选第二模型 Cohere Transcribe 2.0 Nano（约 0.66GB，设置页模型下拉 + 下载向导）；流式 partial 节流 600→300ms 并可配 <code>partial_interval_ms</code>；macOS 新增 MLX（Apple GPU）离线引擎选项（实验）。</li><li><b>VoiceStickFlash CLI 无头烧录（Windows）</b>：<code>VoiceStickFlash.exe --file &lt;bin&gt; [--port COMx] [--mode full|app|erase] [--baud N]</code>，结构化 stdout 事件 + 退出码，供程序无人值守烧录；无参数仍为原 GUI。</li><li><b>蓝牙扫描失明自愈与故障指引（Windows）</b>：配对窗口捕获蓝牙异常停止与连续零广播并给出指引；扫描看门狗连续 3 轮零广告升级 radio reset，穷尽后如实提示用户干预。</li><li><b>设置页更紧凑</b>：长说明文字收进标签旁 ⓘ 悬停提示；Windows 新增「腾讯引擎模型」下拉（不再限开发者模式）。</li><li><b>音频调试页</b>：设备麦 vs 电脑麦同框对比（双轨共享时间轴、服务端 ffmpeg 抓主机麦、跨轨时基比 A/B 指标）；macOS 会话自动标注来源（VS-/VG-/RC-）并保存侧车 json 与增强前原件。</li><li><b>Windows</b>：BLE OTA 断连崩溃（<code>CloseSession</code> 与在途写协程竞态空指针）；小米遥控器按键映射 F4/F5（方向键扩展键注入、恒等映射长按连发）；语音编辑多场景修复——记事本光标定位与整框编辑后无法输入、Chromium 系目标 UIA 异步写入改小步轮询、ZCode/Electron 改走 Ctrl+A 全选粘贴整框替换、微信 4.x 剪贴板回读定点编辑与 a11y 冷态全文读重试、前台高完整性窗口注入提示提权、删句定位回退与删空处理。</li><li><b>Windows + macOS</b>：安装包内频谱调试页「找不到脚本」修复。</li><li><b>macOS</b>：网关模式支持搜狗 E1 遥控器 Mark/Stop 键（ATVV 0x0E → OK/Back）；MLX 离线识别固定中文语言提示消除外语言乱词、补拷资源 bundle 修复闪退、引擎跨会话复用消除约 1.4s 首字延迟；音频调试端口被占用时顺延并校验页面身份。</li><li>本版本包含固件 2.6.0（运行时自定义主页图标）：已安装设备 OTA 会自动提示升级，建议 app 与固件一起升。</li><li>本轮仅发布 Windows 安装包与固件；macOS 安装包未随本轮构建（macOS 相关改动已入库，将在下一 macOS 发布轮打包），网站 macOS 下载按钮暂不可用。</li><li>网站下载按钮按版本号拼直链；若某平台安装包暂未就绪，请直接在本 Release 页面下载对应资产。</li></ul></div>
+        <div style="background:#ffffff;color:#1a1a1a;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;padding:6px 10px;"><div># VoiceStick 2.7.0</div><b>新增</b><b>改进</b><b>修复</b><b>说明</b><ul><li><b>ToDesk 远控窗口也支持语音编辑（macOS + Windows）</b>：聚焦 ToDesk 等远控主控窗口时，语音输入会适配远控剪贴板异步同步后再粘贴；「删除」「把 X 改成 Y」、删选区等语音编辑通过剪贴板探针读取被控端字段并校验，不再提示「无法确认光标位置」。</li><li><b>Wi-Fi 配网 + 通过 Wi-Fi 更新固件（Windows）</b>：已连接设备托盘子菜单新增「Wi-Fi 配网…」与「通过 Wi-Fi 更新固件…」，配网后可从 Wi-Fi 拉取 COS 固件清单并更新。</li><li><b>语音编辑键盘平替（macOS + Windows）</b>：不依赖最近一次语音输入，直接用字段全文＋光标做字/句级删除（「删除100个字」「删除前面三句话」）；「删除全部 / 清空全部 / 删除所有内容」需再说一句「确认」；选区删除与新文本直接覆盖选区。</li><li><b>语音「回车 / 换行 / 发送」命令（macOS + Windows）</b>：整句说出即可向前台应用注入一次 Return，含多种等价说法与礼貌前缀；整句命中才生效。</li><li><b>标点语音输入增强（macOS + Windows）</b>：裸词成对符号直接上屏并回移光标到中间；补百分号、等号、括号、加减乘除、不等号等数学/技术符号名；标点名进入 ASR 热词并补同音归一与整词近音兜底。</li><li><b>语音「我要反馈」（Windows）</b>：说「我要反馈…」唤起反馈窗口并自动整理成反馈摘要；入口在托盘右键一级菜单。</li><li><b>字幕字号可配置（macOS + Windows）</b>：<code>subtitle_font_size</code>（20–120，默认 64），字幕窗宽度最多占屏幕 90%，行数自适应。</li><li><b>搜狗 E1 遥控器 Mark / Stop 键（macOS + Windows）</b>：ATVV 0x0E 的 Mark → OK、Stop → Back。</li><li><b>「我要反馈…」入口上移</b>：Windows 托盘右键一级菜单，位于「退出」正上方。</li><li><b>固件屏幕右下角常驻显示版本号</b>。</li><li><b>移除网关目标主机切换器</b>（固件 + macOS + Windows）：相关目标选择、侧键切换和菜单入口均已删除。</li><li><b>语音编辑多轮优化</b>：标点独词更准，短句/短语不再带尾随标点，语音输入响应与校验体验改进。</li><li><b>ToDesk 远控窗口粘贴旧剪贴板 / 语音删除和替换失败</b>：远控剪贴板 settle 等待、粘贴后延迟还原；扩展选区删除及 targeted 替换（macOS + Windows）。</li><li><b>macOS 字幕未到 90% 宽就提前换行</b>；修复字幕窗口宽度测量偏差。</li><li><b>标点独词被识别成近音词</b>（如「乘号」「小于号」）的整词别名兜底。</li><li>其他语音编辑与设置项细节修复（见仓库 CHANGELOG）。</li><li>本版本包含固件 2.7.0（屏幕右下角版本号）：已安装设备 OTA 会自动提示升级，建议 app 与固件一起升。</li><li>自签内测安装包首次打开可能需用右键 → 打开。</li><li>网站下载按钮按版本号拼直链；若某平台资产仍在上传，请直接在本 Release 页面下载对应资产。</li></ul></div>
       ]]></description>
-      <pubDate>Thu, 17 Dec 2026 23:06:05 +0000</pubDate>
+      <pubDate>Thu, 24 Dec 2026 07:15:44 +0000</pubDate>
       <enclosure
-        url="https://dl.davenger.cloud/software/windows/v2.6.0/VoiceStick_2.6.0_zh-CN.msi"
+        url="https://dl.davenger.cloud/software/windows/v2.7.0/VoiceStick_2.7.0_zh-CN.msi"
         sparkle:os="windows"
-        sparkle:version="2.6.0"
-        sparkle:shortVersionString="2.6.0"
+        sparkle:version="2.7.0"
+        sparkle:shortVersionString="2.7.0"
         sparkle:installerArguments="/passive"
-        length="36220928"
+        length="36134912"
         type="application/octet-stream"
       />
     </item>
     <item>
-      <title>Version 2.6.0</title>
+      <title>Version 2.7.0</title>
       <description><![CDATA[
-        <div style="background:#ffffff;color:#1a1a1a;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;padding:6px 10px;"><div># VoiceStick 2.6.0</div><b>新增</b><b>改进</b><b>修复</b><b>说明</b><ul><li><b>运行时自定义设备主页图标（固件 + Windows）</b>：Windows 托盘新增「更换设备图标 / 恢复默认主页图标」（每设备一组），可上传任意 <code>.ico</code>（自动取最大帧并缩放至 112×112，生成图标数据经 BLE 分块下发，CRC32 校验）；固件校验后写入设备并立即重绘，重启自动恢复；恢复默认即回到海晶灯主页图。</li><li><b>腾讯 Hy-ASR 成为默认识别引擎（双端）</b>：混元大模型实时识别替代通用引擎 <code>16k_zh</code>（设置中仍可切回），51 条合成语料字错率 3.44% → 0.73%；旧配置自动迁移。配套静音能量门控、连接上限滚动换连、账号未开通时自动回退 <code>16k_zh</code>；修复腾讯热词表自动同步 <code>InvalidAction</code> 与 ASR 日志泄露签名。</li><li><b>语音编辑增强（双端）</b>：整框检索成为默认、支持批量「全部 / 第 A 到第 B」替换与删除、按光标结构化删除「删掉这句话 / 这一段 / 这一行」；新增「选区可删 + 去时限 + 不限字数」；新增语音 WIN 命令「复制 / 粘贴 / 剪切」；标点独词补「空格」与左右方向词同音归一。</li><li><b>本地离线识别升级</b>：新增可选第二模型 Cohere Transcribe 2.0 Nano（约 0.66GB，设置页模型下拉 + 下载向导）；流式 partial 节流 600→300ms 并可配 <code>partial_interval_ms</code>；macOS 新增 MLX（Apple GPU）离线引擎选项（实验）。</li><li><b>VoiceStickFlash CLI 无头烧录（Windows）</b>：<code>VoiceStickFlash.exe --file &lt;bin&gt; [--port COMx] [--mode full|app|erase] [--baud N]</code>，结构化 stdout 事件 + 退出码，供程序无人值守烧录；无参数仍为原 GUI。</li><li><b>蓝牙扫描失明自愈与故障指引（Windows）</b>：配对窗口捕获蓝牙异常停止与连续零广播并给出指引；扫描看门狗连续 3 轮零广告升级 radio reset，穷尽后如实提示用户干预。</li><li><b>设置页更紧凑</b>：长说明文字收进标签旁 ⓘ 悬停提示；Windows 新增「腾讯引擎模型」下拉（不再限开发者模式）。</li><li><b>音频调试页</b>：设备麦 vs 电脑麦同框对比（双轨共享时间轴、服务端 ffmpeg 抓主机麦、跨轨时基比 A/B 指标）；macOS 会话自动标注来源（VS-/VG-/RC-）并保存侧车 json 与增强前原件。</li><li><b>Windows</b>：BLE OTA 断连崩溃（<code>CloseSession</code> 与在途写协程竞态空指针）；小米遥控器按键映射 F4/F5（方向键扩展键注入、恒等映射长按连发）；语音编辑多场景修复——记事本光标定位与整框编辑后无法输入、Chromium 系目标 UIA 异步写入改小步轮询、ZCode/Electron 改走 Ctrl+A 全选粘贴整框替换、微信 4.x 剪贴板回读定点编辑与 a11y 冷态全文读重试、前台高完整性窗口注入提示提权、删句定位回退与删空处理。</li><li><b>Windows + macOS</b>：安装包内频谱调试页「找不到脚本」修复。</li><li><b>macOS</b>：网关模式支持搜狗 E1 遥控器 Mark/Stop 键（ATVV 0x0E → OK/Back）；MLX 离线识别固定中文语言提示消除外语言乱词、补拷资源 bundle 修复闪退、引擎跨会话复用消除约 1.4s 首字延迟；音频调试端口被占用时顺延并校验页面身份。</li><li>本版本包含固件 2.6.0（运行时自定义主页图标）：已安装设备 OTA 会自动提示升级，建议 app 与固件一起升。</li><li>本轮仅发布 Windows 安装包与固件；macOS 安装包未随本轮构建（macOS 相关改动已入库，将在下一 macOS 发布轮打包），网站 macOS 下载按钮暂不可用。</li><li>网站下载按钮按版本号拼直链；若某平台安装包暂未就绪，请直接在本 Release 页面下载对应资产。</li></ul></div>
+        <div style="background:#ffffff;color:#1a1a1a;font-family:'Segoe UI',Arial,sans-serif;font-size:12px;padding:6px 10px;"><div># VoiceStick 2.7.0</div><b>新增</b><b>改进</b><b>修复</b><b>说明</b><ul><li><b>ToDesk 远控窗口也支持语音编辑（macOS + Windows）</b>：聚焦 ToDesk 等远控主控窗口时，语音输入会适配远控剪贴板异步同步后再粘贴；「删除」「把 X 改成 Y」、删选区等语音编辑通过剪贴板探针读取被控端字段并校验，不再提示「无法确认光标位置」。</li><li><b>Wi-Fi 配网 + 通过 Wi-Fi 更新固件（Windows）</b>：已连接设备托盘子菜单新增「Wi-Fi 配网…」与「通过 Wi-Fi 更新固件…」，配网后可从 Wi-Fi 拉取 COS 固件清单并更新。</li><li><b>语音编辑键盘平替（macOS + Windows）</b>：不依赖最近一次语音输入，直接用字段全文＋光标做字/句级删除（「删除100个字」「删除前面三句话」）；「删除全部 / 清空全部 / 删除所有内容」需再说一句「确认」；选区删除与新文本直接覆盖选区。</li><li><b>语音「回车 / 换行 / 发送」命令（macOS + Windows）</b>：整句说出即可向前台应用注入一次 Return，含多种等价说法与礼貌前缀；整句命中才生效。</li><li><b>标点语音输入增强（macOS + Windows）</b>：裸词成对符号直接上屏并回移光标到中间；补百分号、等号、括号、加减乘除、不等号等数学/技术符号名；标点名进入 ASR 热词并补同音归一与整词近音兜底。</li><li><b>语音「我要反馈」（Windows）</b>：说「我要反馈…」唤起反馈窗口并自动整理成反馈摘要；入口在托盘右键一级菜单。</li><li><b>字幕字号可配置（macOS + Windows）</b>：<code>subtitle_font_size</code>（20–120，默认 64），字幕窗宽度最多占屏幕 90%，行数自适应。</li><li><b>搜狗 E1 遥控器 Mark / Stop 键（macOS + Windows）</b>：ATVV 0x0E 的 Mark → OK、Stop → Back。</li><li><b>「我要反馈…」入口上移</b>：Windows 托盘右键一级菜单，位于「退出」正上方。</li><li><b>固件屏幕右下角常驻显示版本号</b>。</li><li><b>移除网关目标主机切换器</b>（固件 + macOS + Windows）：相关目标选择、侧键切换和菜单入口均已删除。</li><li><b>语音编辑多轮优化</b>：标点独词更准，短句/短语不再带尾随标点，语音输入响应与校验体验改进。</li><li><b>ToDesk 远控窗口粘贴旧剪贴板 / 语音删除和替换失败</b>：远控剪贴板 settle 等待、粘贴后延迟还原；扩展选区删除及 targeted 替换（macOS + Windows）。</li><li><b>macOS 字幕未到 90% 宽就提前换行</b>；修复字幕窗口宽度测量偏差。</li><li><b>标点独词被识别成近音词</b>（如「乘号」「小于号」）的整词别名兜底。</li><li>其他语音编辑与设置项细节修复（见仓库 CHANGELOG）。</li><li>本版本包含固件 2.7.0（屏幕右下角版本号）：已安装设备 OTA 会自动提示升级，建议 app 与固件一起升。</li><li>自签内测安装包首次打开可能需用右键 → 打开。</li><li>网站下载按钮按版本号拼直链；若某平台资产仍在上传，请直接在本 Release 页面下载对应资产。</li></ul></div>
       ]]></description>
-      <pubDate>Thu, 17 Dec 2026 23:06:05 +0000</pubDate>
+      <pubDate>Thu, 24 Dec 2026 07:15:44 +0000</pubDate>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://dl.davenger.cloud/software/macos/v2.6.0/VoiceStick-2.6.0.zip"
+        url="https://dl.davenger.cloud/software/macos/v2.7.0/VoiceStick-2.7.0.zip"
         sparkle:os="macos"
-        sparkle:version="2.6.0"
-        sparkle:shortVersionString="2.6.0"
-        sparkle:edSignature="LRpJPNKPWmmF5mtRhWvrVk16HUxnsJhvswN2/m3JhERjcsqiveBvUKWKhjHAiXqhvJpc+9Zdyy5Nwrz9Aqz+Cg=="
-        length="18241013"
+        sparkle:version="2.7.0"
+        sparkle:shortVersionString="2.7.0"
+        sparkle:edSignature="Zgbr+7QQirDSTfGFSATacB8yvTuIj9sfo4OVy8dN92dYMPEcEyGTxDfCaSkBPDcj7D5sMk8aebtxiJD0tkbGAg=="
+        length="18284547"
         type="application/octet-stream"
       />
     </item>
