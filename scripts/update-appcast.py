@@ -11,6 +11,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mirror_urls import mirror_asset_url
 
+# 2026-12-24：Sparkle 2.9.1 on macOS 26 用默认 URLSession 连接池。抓完 appcast 后，
+# 紧接着用同一个 host（dl.davenger.cloud）下载 ZIP 会命中已失活/被服务端无通知关闭的
+# HTTP/1.1 连接：返回 errSSLClosedNoNotify（CFNetwork -1200），用户看到「自动更新失败」。
+# 实测改从同一 COS 桶的默认直出域名下载 ZIP 即可（同对象、同内容；主机名不同 → 独立
+# 连接池）。appcast 本身仍走主域名；Windows MSI / downloads.json 不走 Sparkle，不需改。
+MACOS_ZIP_MIRROR_BASE = "https://voicestick-dl-1329978361.cos.ap-shanghai.myqcloud.com"
+
 
 def existing_item(path: Path, sparkle_os: str) -> str:
     """返回 appcast 中匹配 sparkle:os 的单个 <item> 块（含行尾换行）。
@@ -99,7 +106,11 @@ def main() -> None:
         if args.msi_url:
             args.msi_url = mirror_asset_url(args.msi_url, args.mirror_base)
         if args.zip_url:
-            args.zip_url = mirror_asset_url(args.zip_url, args.mirror_base)
+            zip_mirror_base = args.mirror_base
+            # 正式域名同主机连接复用会卡住 Sparkle 下载（见上）；ZIP 改走同桶默认域名。
+            if zip_mirror_base.rstrip("/") == "https://dl.davenger.cloud":
+                zip_mirror_base = MACOS_ZIP_MIRROR_BASE
+            args.zip_url = mirror_asset_url(args.zip_url, zip_mirror_base)
 
     has_macos = args.zip_url or args.signature or args.length is not None
     has_windows = args.msi_url or args.msi_length is not None

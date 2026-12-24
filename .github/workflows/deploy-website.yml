@@ -143,3 +143,25 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Sync appcast and downloads.json to COS
+        # 2026-12-24：macOS Sparkle 自动更新修复需要把带新 ZIP 域名的 appcast 同步到
+        # COS 主源（Mac 客户端 SUFeedURL 指向 dl.davenger.cloud/appcast.xml）。
+        # 只上传这两个小文件（小文件跨境可行）；整站/大固件仍由签名机流程。
+        env:
+          TENCENT_COS_SECRET_ID: ${{ secrets.TENCENT_COS_SECRET_ID }}
+          TENCENT_COS_SECRET_KEY: ${{ secrets.TENCENT_COS_SECRET_KEY }}
+          TENCENTCLOUD_SECRET_ID: ${{ secrets.TENCENTCLOUD_SECRET_ID }}
+          TENCENTCLOUD_SECRET_KEY: ${{ secrets.TENCENTCLOUD_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          pip install --quiet cos-python-sdk-v5
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, "scripts")
+          from cos_uploader import upload_files
+          upload_files("voicestick-dl-1329978361", "ap-shanghai", [
+              ("website/public/appcast.xml", "appcast.xml"),
+              ("website/public/downloads.json", "downloads.json"),
+          ])
+          PY

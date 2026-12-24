@@ -136,6 +136,26 @@ class UpdateAppcastTests(unittest.TestCase):
         path = self.seed(("macos", "2.3.9"), ("windows", "2.4.0"))
         self.assertEqual(appcast.newest_version_in_appcast(path), (2, 4, 0))
 
+    def test_macos_zip_mirror_uses_alternate_cos_host(self):
+        # 2026-12-24 回归：Sparkle 抓 appcast 后复用 dl.davenger.cloud 的同 host
+        # 连接会 errSSLClosedNoNotify；只有 macOS ZIP enclosure 要改用同桶默认域名。
+        path = self.seed(("macos", "2.3.9"))
+        self.run_main(path, "2.4.0", [
+            "--zip-url", "https://github.com/Haobot/VoiceStickPlus/releases/download/v2.4.0/VoiceStick-2.4.0.zip",
+            "--signature", "c2lnbmF0dXJl",
+            "--length", "1234",
+            "--msi-url", "https://github.com/Haobot/VoiceStickPlus/releases/download/v2.4.0/VoiceStick_2.4.0_zh-CN.msi",
+            "--msi-length", "234",
+            "--mirror-base", "https://dl.davenger.cloud",
+        ])
+        content = path.read_text(encoding="utf-8")
+        self.assertIn(
+            'url="https://voicestick-dl-1329978361.cos.ap-shanghai.myqcloud.com/'
+            'software/macos/v2.4.0/VoiceStick-2.4.0.zip"', content)
+        self.assertIn(
+            'url="https://dl.davenger.cloud/software/windows/v2.4.0/'
+            'VoiceStick_2.4.0_zh-CN.msi"', content)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
