@@ -17,9 +17,9 @@ jobs:
   macos:
     name: macOS build + tests
     # 2026-12-24：macos-14 的 hosted runner 配置已被取消（The configuration
-    # 'macos-14-arm64-us-default' is not supported，整体 conclusion=cancelled）；
-    # 改用滚动 macos-latest 让 release 门禁可拿到 completed success。
-    runs-on: macos-latest
+    # 'macos-14-arm64-us-default' is not supported，整体 conclusion=cancelled）。
+    # macos-latest 实测排队不派 runner；改显式 macos-15（社区 2026 年可用替代）。
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: toolchain info
