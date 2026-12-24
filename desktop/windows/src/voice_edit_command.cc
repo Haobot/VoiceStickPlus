@@ -74,6 +74,18 @@ constexpr std::string_view kDeleteAllForms[] = {
 // 指令文本长度上限（grapheme）：避免长句里偶然出现白名单词形（Doc §5.3 #2）。
 constexpr std::size_t kMaxCommandGraphemes = 24;
 
+// 选区删除短语白名单（2026-12-23，与 macOS selectionDeleteForms 逐字一致）：
+// 与裸「删除」同一 action——有选区时由 VoiceEditSelectionDeleteEligible 先走
+// 「删选区」分支；无选区回落 defaultChars 尾删。
+constexpr std::string_view kSelectionDeleteForms[] = {
+    "删除选中", "删除选中内容", "删除选中的", "删除选中的内容", "删除选中的文字",
+    "删除选中文字", "删掉选中", "删掉选中内容", "删掉选中的", "删掉选中的内容",
+    "删掉选中的文字", "选中删除", "选中删除内容", "选中删掉", "选中删除掉",
+    "删除所选", "删除所选内容", "删掉所选", "删掉所选内容", "删除选区",
+    "把选中的删掉", "把选中的删除", "把选中的内容删掉", "把选中的内容删除",
+    "把选中内容删掉", "把选中内容删除", "把选中内容删除掉",
+};
+
 struct DigitToken {
     std::string_view token;
     int value = 0;
@@ -443,6 +455,13 @@ std::optional<VoiceEditCommand> ParseVoiceEditCommand(std::string_view text,
 
     // 1) 单独“删除/删掉/去掉”（含“一下”变体）→ default_chars（D1：默认 1）。
     for (const auto form : kBareDeleteForms) {
+        if (command == form) {
+            return VoiceEditCommand{VoiceEditAction::kDeleteLastChars, default_count,
+                                    VoiceEditCommandSource::kDefaultCount};
+        }
+    }
+    // 1b) 选区删除短语：同裸删除 action；有选区时上游先命中删选区分支。
+    for (const auto form : kSelectionDeleteForms) {
         if (command == form) {
             return VoiceEditCommand{VoiceEditAction::kDeleteLastChars, default_count,
                                     VoiceEditCommandSource::kDefaultCount};

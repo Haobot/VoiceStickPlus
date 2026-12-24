@@ -176,6 +176,10 @@ add_library(voicestick_core STATIC
     # 剪贴板回读通道（微信 4.x MMUI 等无 UIA 自绘编辑框的兜底读通道；
     # Doc/Plan/wechat-clipboard-readback.md）。
     src/clipboard_field_reader.cc
+    # ToDesk 远控窗口剪贴板字段探针（2026-12-24，对齐 macOS RemoteDesktopFieldProbe）：
+    # 纯逻辑判据/延时 + Win32 实现（Ctrl+C 选区、Ctrl+A/C 全文、Ctrl+End 文末）。
+    src/remote_desktop_clipboard.cc
+    src/remote_desktop_field_probe.cc
     # targeted 语音编辑（删除/替换最近一次输入中的指定词；Doc targeted 章节）：
     # 纯逻辑解析/匹配/计划（零 Win32），与 macOS VoiceTargetedEdit.swift 同向量；
     # 批次 2 域解析/序数应答/光标平移（voice_targeted_domain，与

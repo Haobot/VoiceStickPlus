@@ -2,16 +2,60 @@
 
 #include "clipboard_vault.h"
 #include "log.h"
+#include "remote_desktop_clipboard.h"
 
 #include <optional>
 #include <vector>
 
 namespace voicestick {
 
+namespace {
+
+// 远控窗口（ToDesk 等）的剪贴板经网络异步同步到被控端：立即 Ctrl+V 会粘到上一份
+// 旧剪贴板（macOS 2026-12-23 同款实测）。用前台窗口进程名判据（对齐 mac
+// NSWorkspace.frontmostApplication.bundleIdentifier 的用途）。
+std::string ForegroundProcessPathUtf8() {
+    const HWND foreground = GetForegroundWindow();
+    if (foreground == nullptr) return {};
+    DWORD pid = 0;
+    GetWindowThreadProcessId(foreground, &pid);
+    if (pid == 0) return {};
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (process == nullptr) {
+        process = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
+    }
+    if (process == nullptr) return {};
+    std::vector<wchar_t> buffer(32768);
+    DWORD length = static_cast<DWORD>(buffer.size());
+    const BOOL ok = QueryFullProcessImageNameW(process, 0, buffer.data(), &length);
+    CloseHandle(process);
+    if (!ok || length == 0) return {};
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, buffer.data(),
+                                          static_cast<int>(length), nullptr, 0,
+                                          nullptr, nullptr);
+    if (bytes <= 0) return {};
+    std::string path(static_cast<std::size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, buffer.data(), static_cast<int>(length),
+                        path.data(), bytes, nullptr, nullptr);
+    return path;
+}
+
+bool ForegroundIsRemoteDesktopViewer() {
+    return IsRemoteDesktopViewerProcess(ForegroundProcessPathUtf8());
+}
+
+}  // namespace
+
 void InputInjectorWin::Paste(const std::string& text, bool press_enter) {
     if (text.empty()) return;
     const std::wstring wide = Utf16FromUtf8(text);
     if (wide.empty()) return;
+    const bool remote_desktop = ForegroundIsRemoteDesktopViewer();
+    if (remote_desktop) {
+        LogApp("InputInjector paste remote_desktop settle_ms=" +
+               std::to_string(kRemoteDesktopSettleDelayMs) + " restore_ms=" +
+               std::to_string(kRemoteDesktopRestoreDelayMs));
+    }
 
     // 注入借道剪贴板，粘贴后须完整还原用户原内容（文本以外的格式不做恢复会被
     // 永久覆盖，P1 clipboard_vault 真机验证语义）。快照拿不到就不恢复——不能
@@ -34,7 +78,7 @@ void InputInjectorWin::Paste(const std::string& text, bool press_enter) {
         return;
     }
 
-    Sleep(40);
+    Sleep(remote_desktop ? kRemoteDesktopSettleDelayMs : 40);
     SendCtrlV();
     if (press_enter) {
         Sleep(120);
@@ -43,7 +87,7 @@ void InputInjectorWin::Paste(const std::string& text, bool press_enter) {
 
     if (clipboard_snapshot) {
         // 目标应用异步读剪贴板，立即恢复会粘贴出旧内容（P1 restore_delay=150ms）。
-        Sleep(150);
+        Sleep(remote_desktop ? kRemoteDesktopRestoreDelayMs : 150);
         ClipboardVault().Restore(*clipboard_snapshot);
     }
 }
@@ -61,6 +105,7 @@ void InputInjectorWin::ReplaceAllWithPaste(const std::string& text) {
     }
     const std::wstring wide = Utf16FromUtf8(text);
     if (wide.empty()) return;
+    const bool remote_desktop = ForegroundIsRemoteDesktopViewer();
 
     std::optional<ClipboardSnapshot> clipboard_snapshot;
     try {
@@ -79,10 +124,12 @@ void InputInjectorWin::ReplaceAllWithPaste(const std::string& text) {
     Sleep(40);
     SendCtrlA();
     Sleep(40);
+    // 远控：从写剪贴板起累计等满 settle（已 40+40），再发 Ctrl+V。
+    if (remote_desktop) Sleep(kRemoteDesktopSettleDelayMs - 80);
     SendCtrlV();
     if (clipboard_snapshot) {
         // 与 Paste 同款 restore_delay：目标应用异步读剪贴板。
-        Sleep(150);
+        Sleep(remote_desktop ? kRemoteDesktopRestoreDelayMs : 150);
         ClipboardVault().Restore(*clipboard_snapshot);
     }
 }

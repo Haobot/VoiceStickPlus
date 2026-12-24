@@ -5,6 +5,7 @@
 #include "ble_central_win.h"
 #include "focus_text_reader.h"
 #include "feedback_wake.h"
+#include "remote_desktop_field_probe.h"
 #include "hotword_extractor.h"
 #include "hotword_selector.h"  // ValidateHotword（B14 统一口径）
 #include "license_runtime.h"
@@ -715,6 +716,10 @@ int Win32App::Run() {
         // 注入剪贴板回读通道（微信 4.x MMUI 等不暴露 UIA 的自绘编辑框兜底；
         // 仅 UI 线程调用，内部 SendInput Ctrl+A/C，读完恢复剪贴板并取消选区）。
         coordinator_->SetClipboardFieldReader(CreateClipboardFieldReader());
+        // 2026-12-24：ToDesk 等远控窗口的 UIA 读不到被控端字段 → 剪贴板字段探针
+        // （Ctrl+C 选区 / Ctrl+A+C 全文 / Ctrl+End 文末）。仅语音编辑指令轮启用。
+        coordinator_->SetRemoteDesktopFieldProbe(
+            CreateRemoteDesktopFieldProbe(&input_injector_));
 #ifdef VOICESTICK_LOCAL_ASR_ENABLED
         // 本机麦克风模式（[local_asr]，Doc/Plan/local-mic-mode.md）：安装 WASAPI
         // 采集器 + 本地 SenseVoice ASR 与按住说话热键。模型缺失不在启动期报错

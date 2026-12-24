@@ -6,6 +6,7 @@
 #include "encoder_speed.h"
 #include "localization.h"
 #include "log.h"
+#include "remote_desktop_clipboard.h"
 #include "feedback_wake.h"
 #include "voice_edit_command.h"
 #include "voice_edit_anchor.h"
@@ -791,8 +792,12 @@ void VoiceStickCoordinator::CompletePendingPaste(const std::string& raw_text, bo
     // 比较只在 UI 线程，与退格注入同款模式）。
     if (!should_press_enter && IsSpokenPunctuationPairSymbol(text)) {
         const auto generation = voice_edit_generation_;
-        std::thread([this, alive = alive_, generation, len = text.size()]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        const std::string fg_process =
+            foreground_probe_ ? foreground_probe_->ForegroundProcessName() : std::string();
+        const int caret_delay_ms = RemoteDesktopPairSymbolCaretDelayMs(fg_process);
+        std::thread([this, alive = alive_, generation, len = text.size(),
+                     caret_delay_ms]() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(caret_delay_ms));
             if (!alive->load()) return;
             RunOnUiThread([this, generation, len]() {
                 if (is_shutdown_ || generation != voice_edit_generation_) return;
@@ -1255,9 +1260,16 @@ bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
     // 因此必须早于 L0 注入记录闸（手打文本 + 鼠标全选时根本没有注入记录）。
     // verify_mode=off 按定义不读字段（排障模式，不提供选区删除）。
     VoiceEditFieldState field;
-    if (voice_edit.verify_mode != VoiceEditVerifyMode::kOff && focus_text_reader_) {
-        if (!focus_text_reader_->ReadFocusedField(&field)) {
+    bool remote_probe_used = false;
+    if (voice_edit.verify_mode != VoiceEditVerifyMode::kOff) {
+        const bool local_read =
+            focus_text_reader_ != nullptr && focus_text_reader_->ReadFocusedField(&field);
+        if (!local_read) {
+            const bool blocked = field.is_password || field.full_truncated;
             field = VoiceEditFieldState{};  // 不可验证（auto/strict 拒绝由 planner 决定）
+            // 2026-12-24：ToDesk 等远控窗口的 UIA 只能看到主控窗口、读不到被控端
+            // 字段（ToDesk 真机表现）→ 改走剪贴板探针（先选区，再全文）。
+            if (!blocked) remote_probe_used = TryProbeRemoteDesktopFieldState(&field);
         }
     }
 
@@ -1311,14 +1323,19 @@ bool VoiceStickCoordinator::HandleVoiceEditIfMatched(const std::string& text) {
     // 不依赖 lastInjection 的字段级删除计划。既有 anchor 通道优先，只有它必败/
     // 不够时才走此计划（deleteFirstSentences、100 字以上、记录为空/用完）。
     std::optional<VoiceEditFieldScopePlan> field_scope_plan;
-    if (voice_edit.field_scope && focus_text_reader_ && field.readable &&
-        !field.is_password && !field.read_only && field.selection_collapsed) {
-        VoiceEditFieldState full_field;
-        if (focus_text_reader_->ReadFocusedFieldFullText(&full_field) &&
-            full_field.readable && !full_field.full_truncated &&
-            !full_field.is_password && full_field.selection_collapsed &&
-            full_field.caret_abs_utf16 != kCaretOutsideTail) {
-            field = std::move(full_field);
+    if (voice_edit.field_scope && field.readable && !field.is_password &&
+        !field.read_only && field.selection_collapsed) {
+        bool have_full_field = remote_probe_used;
+        if (!have_full_field && focus_text_reader_ != nullptr) {
+            VoiceEditFieldState full_field;
+            have_full_field =
+                focus_text_reader_->ReadFocusedFieldFullText(&full_field) &&
+                full_field.readable && !full_field.full_truncated &&
+                !full_field.is_password && full_field.selection_collapsed &&
+                full_field.caret_abs_utf16 != kCaretOutsideTail;
+            if (have_full_field) field = std::move(full_field);
+        }
+        if (have_full_field) {
             field_scope_plan = PlanVoiceEditFieldScope(*command, field.full_text,
                                                         field.caret_abs_utf16,
                                                         std::max(voice_edit.max_chars, 999));
@@ -1766,10 +1783,15 @@ bool VoiceStickCoordinator::HandleVoiceTargetedEditIfMatched(const std::string& 
                             .empty();
         }
         if (!in_recent) {
-            if (voice_edit.field_scope && focus_text_reader_) {
+            if (voice_edit.field_scope) {
                 VoiceEditFieldState gate_field;
-                if (focus_text_reader_->ReadFocusedFieldFullText(&gate_field) &&
-                    gate_field.readable && !gate_field.full_truncated &&
+                bool gate_read =
+                    focus_text_reader_ != nullptr &&
+                    focus_text_reader_->ReadFocusedFieldFullText(&gate_field);
+                if (!gate_read && !gate_field.is_password) {
+                    gate_read = TryProbeRemoteDesktopFieldState(&gate_field);
+                }
+                if (gate_read && gate_field.readable && !gate_field.full_truncated &&
                     !gate_field.is_password) {
                     const std::string gate_text =
                         NormalizeVoiceEditLineBreaks(gate_field.full_text);
@@ -1857,6 +1879,9 @@ bool VoiceStickCoordinator::TakeOverTargetedCommand(
         if (focus_text_reader_) {
             focus_text_reader_->ReadFocusedField(&field);
         }
+        if (!field.readable && !field.is_password) {
+            TryProbeRemoteDesktopFieldState(&field);
+        }
         if (field.is_password) {
             reject(VoiceTargetedFailure::kVerifyUnavailable);
             return true;
@@ -1934,6 +1959,9 @@ bool VoiceStickCoordinator::TakeOverTargetedCommand(
     bool field_read = false;
     if (focus_text_reader_) {
         field_read = focus_text_reader_->ReadFocusedFieldFullText(&field);
+    }
+    if (!field_read && !field.is_password) {
+        field_read = TryProbeRemoteDesktopFieldState(&field);
     }
     if (field.is_password) {
         reject(VoiceTargetedFailure::kVerifyUnavailable);
@@ -2196,6 +2224,13 @@ void VoiceStickCoordinator::ExecuteVoiceTargetedEdit(
     const VoiceTargetedCommand& command, const VoiceTargetedPlan& plan,
     std::size_t tail_utf16_length, const TargetedExecutionContext& exec) {
     const auto generation = voice_edit_generation_;
+    // 2026-12-24：ToDesk 等远控窗口的 UIA 选区写不到被控端字段 → 与 macOS 同策略
+    // 改走「全选 → 粘贴整段终态文本 → 探针读回终验」的整字段重写路径。
+    if (IsForegroundRemoteDesktopViewer()) {
+        LogCoordinatorLine("voice_targeted remote_rewrite=1");
+        TryWholeFieldPasteRewrite(command, plan, exec, generation);
+        return;
+    }
     auto* editor = targeted_field_editor_.get();
     if (editor == nullptr || tail_utf16_length == 0) {
         // 平台能力缺失 = 不可验证：targeted 恒 verified → 拒绝（不修改）。
@@ -2559,11 +2594,16 @@ void VoiceStickCoordinator::FinalizeVoiceTargetedEdit(
             // 空字段容忍编辑器占位换行（Chromium contenteditable GetText="\n"）。
             verified = VoiceTargetedWholeFieldMatches(actual, expected_tail);
         }
-    } else if (focus_text_reader_ &&
-               focus_text_reader_->ReadFocusedField(&field) && field.readable) {
-        actual = NormalizeVoiceEditLineBreaks(field.tail_text);
-        read_ok = true;
-        verified = VoiceTargetedTailOverlaps(actual, expected_tail);
+    } else {
+        bool tail_read =
+            focus_text_reader_ && focus_text_reader_->ReadFocusedField(&field) &&
+            field.readable;
+        if (!tail_read) tail_read = TryProbeRemoteDesktopFieldState(&field);
+        if (tail_read && field.readable) {
+            actual = NormalizeVoiceEditLineBreaks(field.tail_text);
+            read_ok = true;
+            verified = VoiceTargetedTailOverlaps(actual, expected_tail);
+        }
     }
     if (verified) {
         // 批次 2 交付 C：注入记录维护（lastInjection 域写新 remaining；整框域
@@ -2744,8 +2784,13 @@ void VoiceStickCoordinator::ExecuteClarifiedReply(
         // caret_abs 缺失不再连坐拒绝（2026-11-04 微信 GetSelection 间歇失败）：
         // 「文本已变化」防篡改由下方匹配数比对判定，与光标无关。
         VoiceEditFieldState field;
-        if (!focus_text_reader_ || !focus_text_reader_->ReadFocusedFieldFullText(&field) ||
-            !field.readable || field.full_truncated || field.is_password) {
+        bool field_read =
+            focus_text_reader_ != nullptr &&
+            focus_text_reader_->ReadFocusedFieldFullText(&field);
+        if (!field_read && !field.is_password) {
+            field_read = TryProbeRemoteDesktopFieldState(&field);
+        }
+        if (!field_read || !field.readable || field.full_truncated || field.is_password) {
             reject_changed();
             return;
         }
@@ -2804,8 +2849,12 @@ void VoiceStickCoordinator::ExecuteClarifiedReply(
         return;
     }
     VoiceEditFieldState field;
-    if (!focus_text_reader_ || !focus_text_reader_->ReadFocusedField(&field) ||
-        !field.readable || field.is_password ||
+    bool field_read =
+        focus_text_reader_ != nullptr && focus_text_reader_->ReadFocusedField(&field);
+    if (!field_read && !field.is_password) {
+        field_read = TryProbeRemoteDesktopFieldState(&field);
+    }
+    if (!field_read || !field.readable || field.is_password ||
         field.caret_tail_utf16 == kCaretOutsideTail) {
         reject_changed();
         return;

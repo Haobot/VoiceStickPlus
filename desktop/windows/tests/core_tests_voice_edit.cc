@@ -7,6 +7,8 @@
 #include "app_config.h"
 #include "clipboard_field_reader.h"
 #include "focus_text_reader.h"
+#include "remote_desktop_clipboard.h"
+#include "remote_desktop_field_probe.h"
 #include "test_support.h"  // 协调器 Fake（FakeBleCentral/FakeAsrClient/FakeUi/FakeInputInjector…）
 
 #include <chrono>
@@ -1184,6 +1186,23 @@ std::string WithToastDuration(std::string message) {
     return message + ":3000";
 }
 
+// 远控窗口字段探针 Fake：测试里用回调随字段变化动态返回 probed state。
+class FakeRemoteDesktopFieldProbe : public IRemoteDesktopFieldProbe {
+public:
+    std::optional<VoiceEditFieldState> ProbeState() override {
+        ++probe_calls;
+        return probe ? probe() : std::optional<VoiceEditFieldState>{};
+    }
+    void SelectAll() override {
+        ++select_all_calls;
+        if (select_all) select_all();
+    }
+    std::function<std::optional<VoiceEditFieldState>()> probe;
+    std::function<void()> select_all;
+    int probe_calls = 0;
+    int select_all_calls = 0;
+};
+
 // U1：注入“你好世界”+ auto_enter → 说“删掉最后两个字” → 3 次退格（换行+2 字），
 // 不调用 Paste、状态回 ready、记录更新（后续“删除”按剩余文本继续删）。
 void TestVoiceEditCoordinatorDeletesWithBackspace() {
@@ -1867,6 +1886,8 @@ public:
     VoiceTargetedFakeEditor& editor() { return *editor_; }
     VoiceTargetedFakeFocusReader& reader() { return *reader_; }
     VoiceTargetedFakeClipboardReader& clip_reader() { return *clip_; }
+    VoiceEditFakeForegroundProbe& probe() { return *probe_; }
+    VoiceStickCoordinator& coordinator() { return *coordinator_; }
     UiLanguage language() const { return EffectiveUiLanguage(config_.ui_language); }
 
     bool PumpOnce() {
@@ -3381,6 +3402,139 @@ void TestWifiProvisionAndOtaCoordinator() {
     assert(harness.ble().sent_wifi_otas.size() == 2);
     assert(harness.ble().sent_wifi_otas[1].first == "https://example.test/m.json");
 }
+
+// 2026-12-24：ToDesk 远控窗口字段探针（Windows 对齐 macOS 2026-12-23）。
+// UIA 读不到被控端字段 → 仅语音编辑指令轮走剪贴板探针（先选区、再全文）。
+void TestRemoteDesktopProbeCoordinator() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+
+    // 1) 全字段 probe → 「删除」照常 verified 退格一次（不再 verify_unavailable）。
+    {
+        VoiceEditHarness harness(config);
+        harness.probe().process = "ToDesk.exe";
+        harness.focus().state = VerifiedField("你好世界");
+        assert(harness.PasteText("你好世界", 601));
+        harness.focus().state = VoiceEditFieldState{};  // UIA 读不到被控端字段
+        auto probe = std::make_unique<FakeRemoteDesktopFieldProbe>();
+        auto* fake = probe.get();
+        fake->probe = [] { return RemoteDesktopProbedFieldState("你好世界"); };
+        harness.coordinator().SetRemoteDesktopFieldProbe(std::move(probe));
+        harness.input().sent_key_combos.clear();
+        harness.ui().timed_messages.clear();
+        assert(harness.RunCommand("删除", 602));
+        assert(fake->probe_calls == 1);
+        assert(harness.input().sent_key_combos.size() == 1);
+        assert(harness.input().sent_key_combos[0] == "Backspace");
+        std::string expected = Tr(StringId::kVoiceEditDeletedChars, harness.language());
+        const auto marker = expected.find("%d");
+        assert(marker != std::string::npos);
+        expected.replace(marker, 2, "1");
+        assert(harness.ui().timed_messages.back() == WithToastDuration(expected));
+    }
+
+    // 2) 先 Ctrl+C 探到选区 → 说「删除」走删选区（一次 Backspace，不 Ctrl+A）。
+    {
+        VoiceEditHarness harness(config);
+        harness.probe().process = "ToDesk.exe";
+        harness.focus().state = VoiceEditFieldState{};
+        auto probe = std::make_unique<FakeRemoteDesktopFieldProbe>();
+        auto* fake = probe.get();
+        fake->probe = [] { return RemoteDesktopSelectedFieldState("世界"); };
+        harness.coordinator().SetRemoteDesktopFieldProbe(std::move(probe));
+        harness.input().sent_key_combos.clear();
+        harness.ui().timed_messages.clear();
+        assert(harness.RunCommand("删除", 603));
+        assert(fake->probe_calls == 1);
+        assert(harness.input().sent_key_combos.size() == 1);
+        assert(harness.input().sent_key_combos[0] == "Backspace");
+        assert(harness.ui().timed_messages.back() ==
+               WithToastDuration(Tr(StringId::kVoiceEditDeletedSelection,
+                                    harness.language())));
+    }
+
+    // 3) 普通正文不走探针：用户选区留给 Ctrl+V 自然覆盖。
+    {
+        VoiceEditHarness harness(config);
+        harness.probe().process = "ToDesk.exe";
+        harness.focus().state = VoiceEditFieldState{};
+        auto probe = std::make_unique<FakeRemoteDesktopFieldProbe>();
+        auto* fake = probe.get();
+        fake->probe = [] { return RemoteDesktopSelectedFieldState("世界"); };
+        harness.coordinator().SetRemoteDesktopFieldProbe(std::move(probe));
+        assert(harness.PasteText("新的内容", 604));
+        assert(fake->probe_calls == 0);
+        assert(harness.input().pasted_text == "新的内容");
+    }
+}
+
+void TestRemoteDesktopProbeTargetedReplace() {
+    AppConfig config = AppConfig::Defaults();
+    config.refine_enabled = false;
+    config.auto_enter = false;
+    VoiceTargetedHarness harness(config);
+    harness.probe().process = "ToDesk.exe";
+    assert(harness.PasteText("我去北京上班", 611));
+    harness.reader().readable = false;  // ToDesk 主控窗口的 UIA 读不到被控端字段
+    auto probe = std::make_unique<FakeRemoteDesktopFieldProbe>();
+    auto* fake = probe.get();
+    fake->probe = [&harness] {
+        harness.field().sel_start = harness.field().doc.size();
+        harness.field().sel_len = 0;
+        return RemoteDesktopProbedFieldState(
+            Utf8FromUtf16ForTest(harness.field().doc));
+    };
+    harness.coordinator().SetRemoteDesktopFieldProbe(std::move(probe));
+    harness.ops().clear();
+    harness.ui().timed_messages.clear();
+    assert(harness.RunCommand("把刚才的北京改成上海", 612, 5000));
+    assert(Utf8FromUtf16ForTest(harness.field().doc) == "我去上海上班");
+    assert(fake->probe_calls >= 1);
+    bool saw_paste_all = false;
+    bool saw_uia_select = false;
+    for (const auto& op : harness.ops()) {
+        if (op == "paste_all") saw_paste_all = true;
+        if (op == "select") saw_uia_select = true;
+    }
+    assert(saw_paste_all);
+    assert(!saw_uia_select);  // 远控 targeted 不走 UIA 选区写，改整字段重写。
+    assert(!harness.ui().timed_messages.empty());
+}
+
+void TestRemoteDesktopClipboardLogic() {
+    assert(IsRemoteDesktopViewerProcess("ToDesk.exe"));
+    assert(IsRemoteDesktopViewerProcess("C:\\Program Files\\ToDesk\\ToDesk.exe"));
+    assert(IsRemoteDesktopViewerProcess("AnyDesk.EXE"));
+    assert(!IsRemoteDesktopViewerProcess("notepad.exe"));
+    assert(RemoteDesktopSettleDelayMs("ToDesk.exe") == 500);
+    assert(RemoteDesktopSettleDelayMs("notepad.exe") == 0);
+    assert(RemoteDesktopRestoreDelayMs("ToDesk.exe") == 1000);
+    assert(RemoteDesktopPairSymbolCaretDelayMs("ToDesk.exe") == 650);
+    assert(RemoteDesktopPairSymbolCaretDelayMs("notepad.exe") == 150);
+    const VoiceEditFieldState probed = RemoteDesktopProbedFieldState("你好\r\n世界");
+    assert(probed.readable && probed.selection_collapsed);
+    assert(probed.full_text == "你好\n世界");
+    assert(probed.full_utf16_length == probed.caret_abs_utf16);
+    assert(probed.tail_utf16_length == probed.caret_tail_utf16);
+    const VoiceEditFieldState selected = RemoteDesktopSelectedFieldState("世界");
+    assert(selected.readable && !selected.selection_collapsed);
+    assert(VoiceEditSelectionDeleteEligible(selected));
+}
+
+void TestVoiceEditSelectionDeleteForms() {
+    const char* forms[] = {"删除选中内容", "删掉选中的文字", "选中删除", "删除选区",
+                           "把选中的内容删掉", "把选中内容删除掉"};
+    for (const char* form : forms) {
+        const auto command = ParseVoiceEditCommand(form, 1, 30);
+        assert(command.has_value());
+        assert(command->action == VoiceEditAction::kDeleteLastChars);
+        assert(command->count == 1);
+        assert(command->source == VoiceEditCommandSource::kDefaultCount);
+    }
+    assert(!ParseVoiceEditCommand("删除选区里面的东西", 1, 30).has_value());
+}
+
 #endif
 
 }  // namespace
@@ -3468,6 +3622,10 @@ void RunVoiceEditTests() {
     TestTargetedCoordinatorScopeAndInvalid();
     TestTargetedCoordinatorUnscopedReplace();
     TestTargetedCoordinatorLongDocLengtheningReplace();
+    TestRemoteDesktopProbeCoordinator();
+    TestRemoteDesktopClipboardLogic();
+    TestRemoteDesktopProbeTargetedReplace();
+    TestVoiceEditSelectionDeleteForms();
     std::printf(">> voice edit + targeted coordinator integration tests done\n");
 #endif
     std::printf(">> voice edit pure logic tests done\n");

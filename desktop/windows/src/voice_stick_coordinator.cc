@@ -4,6 +4,7 @@
 #include "localization.h"
 #include "log.h"
 #include "short_utterance_punctuation.h"
+#include "remote_desktop_clipboard.h"
 #include "spoken_punctuation.h"
 #include "voice_edit_command.h"
 #include "xiaomi_buttons.h"
@@ -1308,6 +1309,33 @@ void VoiceStickCoordinator::SetClipboardFieldReader(
     clipboard_field_reader_ = std::move(reader);
 }
 
+void VoiceStickCoordinator::SetRemoteDesktopFieldProbe(
+    std::unique_ptr<IRemoteDesktopFieldProbe> probe) {
+    remote_desktop_field_probe_ = std::move(probe);
+}
+
+bool VoiceStickCoordinator::IsForegroundRemoteDesktopViewer() const {
+    if (!foreground_probe_) return false;
+    return IsRemoteDesktopViewerProcess(foreground_probe_->ForegroundProcessName());
+}
+
+bool VoiceStickCoordinator::TryProbeRemoteDesktopFieldState(VoiceEditFieldState* out) {
+    if (out == nullptr || !remote_desktop_field_probe_ || !foreground_probe_) return false;
+    const std::string process = foreground_probe_->ForegroundProcessName();
+    if (!IsRemoteDesktopViewerProcess(process)) return false;
+    auto state = remote_desktop_field_probe_->ProbeState();
+    if (!state.has_value() || !state->readable) {
+        LogCoordinatorLine("voice_edit remote_probe=0 bundle=" + process);
+        return false;
+    }
+    *out = std::move(*state);
+    LogCoordinatorLine("voice_edit remote_probe=1 field_len=" +
+                       std::to_string(out->full_utf16_length) + " caret=" +
+                       std::to_string(out->caret_abs_utf16) + " sel=" +
+                       (out->selection_collapsed ? "0" : "1"));
+    return true;
+}
+
 // 剪贴板回读通道填充整框域字段状态：只能拿全文，拿不到光标/选区——caret 双哨兵
 // （跳过 recent 域直接整框域），读取后右方向键已取消选区、光标落末尾。
 bool VoiceStickCoordinator::FillFieldStateFromClipboard(VoiceEditFieldState* out) {
@@ -1343,6 +1371,9 @@ bool VoiceStickCoordinator::ReadFieldFullTextWithFallback(VoiceEditFieldState* o
     }
     // 密码框/超长不降级（剪贴板通道无法判密码；超长不该整框替换）。
     if (out->is_password || out->full_truncated) return false;
+    // 2026-12-24：ToDesk 等远控窗口的 UIA 读不到被控端字段，改走远控剪贴板字段
+    // 探针（先选区、再全文）。普通窗口不命中远控词表，直接落回原有剪贴板回读。
+    if (TryProbeRemoteDesktopFieldState(out)) return true;
     return FillFieldStateFromClipboard(out);
 }
 

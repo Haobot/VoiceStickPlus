@@ -8,6 +8,7 @@
 #include "audio_opus_encoder.h"
 #include "ble_protocol.h"
 #include "clipboard_field_reader.h"
+#include "remote_desktop_field_probe.h"
 #include "correction_pairs.h"
 #include "session_history.h"
 #include "default_audio_device_controller.h"
@@ -333,6 +334,9 @@ public:
     // 行为逐字节不变）。须在 Start 前调用。设计见
     // Doc/Plan/wechat-clipboard-readback.md。
     void SetClipboardFieldReader(std::unique_ptr<IClipboardFieldReader> reader);
+    // 2026-12-24：ToDesk 等远控窗口字段探针（外壳注入；UIA 读不到被控端字段时
+    // 用 Ctrl+C / Ctrl+A / Ctrl+C / Ctrl+End + 剪贴板读回）。须在 Start 前调用。
+    void SetRemoteDesktopFieldProbe(std::unique_ptr<IRemoteDesktopFieldProbe> probe);
     // 注入本机麦克风模式运行件（local-mic 会话，须在 Start 前调用，对齐
     // SetForegroundProbe 的注入模式）：采集器 + 本地 ASR 客户端。二者缺一或
     // config [local_asr] enabled=false 时按住说话热键完全旁路。
@@ -835,6 +839,11 @@ private:
     // caret_at_end 置 true（读后右方向键取消选区、光标落末尾）。全通道不可用
     // 返回 false，out 保持不可读。须在 UI 线程调用（内部 SendInput）。
     bool ReadFieldFullTextWithFallback(VoiceEditFieldState* out);
+    // 远控窗口字段探针：只在当前前台是远控主控端且已注入 probe 时尝试探测；
+    // 成功写入 out 并打 `voice_edit remote_probe=1 ...` 日志。
+    bool TryProbeRemoteDesktopFieldState(VoiceEditFieldState* out);
+    // 前台进程名是否命中远控主控端词表（ToDesk / AnyDesk / ...）。
+    bool IsForegroundRemoteDesktopViewer() const;
     // 用剪贴板回读通道填充整框域字段状态（UIA 不可用时的兜底；读取后光标落
     // 末尾、caret 双哨兵）。未注入 clipboard_field_reader_ 或读取失败返回 false。
     // 须在 UI 线程调用（内部 SendInput）。
@@ -1112,6 +1121,8 @@ private:
     std::unique_ptr<ITargetedFieldEditor> targeted_field_editor_;
     // 剪贴板回读通道（外壳注入；nullptr = 不启用）。
     std::unique_ptr<IClipboardFieldReader> clipboard_field_reader_;
+    // 远控窗口字段探针（外壳注入；nullptr = 不启用）。
+    std::unique_ptr<IRemoteDesktopFieldProbe> remote_desktop_field_probe_;
     std::atomic_bool waiting_for_audio_end_{false};
     std::atomic_uint64_t audio_end_wait_generation_{0};
     // recording 硬超时兜底（可经构造注入，测试用短值；默认 kRecordingHardTimeout）。
